@@ -9,6 +9,9 @@ import { FID, OVERLAY_SOURCE, Renderer, sourceId, toRenderFeature } from './map/
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
+import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
+import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
+import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
 import { FeatureStore, type StoreEvents } from './store/store.js';
 import { DrawTool } from './tools/draw.js';
 import { MoveTool } from './tools/move.js';
@@ -29,6 +32,8 @@ export interface MapEditorOptions {
   center?: [number, number];
   zoom?: number;
   snapping?: Partial<SnapConfig>;
+  /** Tolerancias y reglas de la validación de geometrías. */
+  validation?: Partial<ValidationConfig>;
   /** Autoguardado en IndexedDB. `false` para desactivarlo. */
   autosave?: AutosaveOptions | false;
   io?: IoConfig;
@@ -52,6 +57,9 @@ export function setMapLibreWorkerUrl(url: string): void {
 
 export type MessageLevel = 'info' | 'warning' | 'error';
 
+/** Qué se valida: la capa activa, las capas visibles, todas o las entidades seleccionadas. */
+export type ValidationScope = 'active' | 'visible' | 'all' | 'selection';
+
 export interface EditorEvents extends Record<string, unknown> {
   ready: { editor: MapEditor };
   'layers-changed': { layers: LayerInfo[] };
@@ -72,7 +80,15 @@ export interface EditorEvents extends Record<string, unknown> {
   'busy-changed': { busy: boolean; label: string | null };
   /** Herramientas utilizables con la capa activa (las de dibujo dependen de su tipo de geometría). */
   'available-tools-changed': { tools: ToolId[] };
+  /** Han cambiado las incidencias de calidad (al validar, al editar, al ignorar o al corregir). */
+  'validation-changed': ValidationSummary;
+  'validation-config-changed': { config: ValidationConfig };
+  /** Incidencia marcada en el mapa (`null` si ninguna). */
+  'issue-focused': { id: string | null };
 }
+
+/** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
+const POINT_RULES = new Set(['duplicate-vertex', 'stacked-vertex', 'spike', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
 
 const DRAW_KIND: Partial<Record<ToolId, Exclude<GeometryKind, 'Mixed'>>> = {
   'draw-point': 'Point',
@@ -133,12 +149,15 @@ export class MapEditor {
   private disposers: Array<() => void> = [];
   private destroyed = false;
   private previewed = new Set<string>();
+  private readonly validator: Validator;
+  private focusedIssue: string | null = null;
 
   constructor(options: MapEditorOptions) {
     this.options = options;
     this.basemaps = options.basemaps ?? defaultBasemaps({ ...(options.osmTileUrl ? { osmTileUrl: options.osmTileUrl } : {}) });
     this.basemapId = this.basemaps.some((b) => b.id === options.basemap) ? options.basemap! : (this.basemaps[0]?.id ?? 'osm');
     this.snapper = new Snapper(normalizeSnapConfig(options.snapping));
+    this.validator = new Validator(normalizeValidationConfig(options.validation));
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
     const container = typeof options.container === 'string' ? document.querySelector<HTMLElement>(options.container) : options.container;
@@ -173,6 +192,7 @@ export class MapEditor {
       this.map.once('load', async () => {
         this.styleReady = true;
         this.renderer.ensureAll();
+        this.renderIssues();
         this.bindMap();
         this.tool.activate(this.context);
         await this.initAutosave();
@@ -550,6 +570,237 @@ export class MapEditor {
     if (v) this.map.easeTo({ center: [v[0]!, v[1]!], zoom: Math.max(this.map.getZoom(), 17), duration: 400 });
   }
 
+  // --- Validación de geometrías --------------------------------------------------------------
+
+  getValidationConfig(): ValidationConfig {
+    return structuredClone(this.validator.config);
+  }
+
+  /** Cambia tolerancias o reglas. Si ya se había validado, se repite la validación con la nueva configuración. */
+  async setValidationConfig(patch: Partial<ValidationConfig>): Promise<void> {
+    const cur = this.validator.config;
+    this.validator.config = normalizeValidationConfig({ ...cur, ...patch, rules: { ...cur.rules, ...patch.rules } });
+    this.events.emit('validation-config-changed', { config: this.getValidationConfig() });
+    this.autosaver?.schedule();
+    if (this.validator.ran) await this.runValidation(this.validator.targets());
+  }
+
+  /**
+   * Valida las geometrías (por defecto, de la capa activa). Sustituye la validación anterior y, a
+   * partir de ahí, cada edición vuelve a comprobar solo las entidades que cambian.
+   */
+  async validate(opts: { scope?: ValidationScope; layerIds?: string[] } = {}): Promise<ValidationSummary> {
+    const targets = this.validationTargets(opts);
+    if (!targets.length) {
+      this.message('warning', opts.scope === 'selection' ? 'No hay entidades seleccionadas que validar.' : 'No hay capas que validar.');
+      return this.getValidationSummary();
+    }
+    const summary = await this.runValidation(targets);
+    const n = summary.errors + summary.warnings;
+    this.message(n ? 'warning' : 'info', n ? `Validación: ${summary.errors} error${summary.errors === 1 ? '' : 'es'} y ${summary.warnings} aviso${summary.warnings === 1 ? '' : 's'}.` : 'Validación: no hay incidencias.');
+    return summary;
+  }
+
+  private validationTargets(opts: { scope?: ValidationScope; layerIds?: string[] }): ValidationTarget[] {
+    if (opts.layerIds) return opts.layerIds.filter((id) => this.store.hasLayer(id)).map((layerId) => ({ layerId }));
+    const layers = this.store.getLayers();
+    switch (opts.scope ?? 'active') {
+      case 'all':
+        return layers.map((l) => ({ layerId: l.id }));
+      case 'visible':
+        return layers.filter((l) => l.visible).map((l) => ({ layerId: l.id }));
+      case 'selection': {
+        const by = new Map<string, string[]>();
+        for (const r of this.selection) by.set(r.layerId, [...(by.get(r.layerId) ?? []), r.featureId]);
+        return [...by].map(([layerId, featureIds]) => ({ layerId, featureIds }));
+      }
+      default:
+        return this.activeLayer ? [{ layerId: this.activeLayer }] : [];
+    }
+  }
+
+  private runValidation(targets: ValidationTarget[]): Promise<ValidationSummary> {
+    return this.withBusy('Validando geometrías…', async () => {
+      await this.validator.run(this.store, targets, () => new Promise((r) => setTimeout(r, 0)));
+      this.focusedIssue = null;
+      this.emitValidation();
+      return this.getValidationSummary();
+    });
+  }
+
+  getValidationSummary(): ValidationSummary {
+    return this.validator.summary();
+  }
+
+  /** Incidencias de la última validación (al día con las ediciones posteriores). */
+  getIssues(opts: { includeIgnored?: boolean } = {}): ValidationIssue[] {
+    return this.validator.list(opts);
+  }
+
+  getIssue(id: string): ValidationIssue | null {
+    return this.validator.get(id);
+  }
+
+  /** Incidencias (no ignoradas) de una entidad. */
+  getFeatureIssues(layerId: string, featureId: string): ValidationIssue[] {
+    return this.validator.featureIssues(layerId, featureId);
+  }
+
+  /** Da una incidencia por buena (o deja de hacerlo). Se recuerda en la sesión. */
+  setIssueIgnored(id: string, ignored = true): void {
+    if (ignored === this.validator.ignored.has(id)) return;
+    if (ignored) this.validator.ignored.add(id);
+    else this.validator.ignored.delete(id);
+    if (ignored && this.focusedIssue === id) this.focusedIssue = null;
+    this.emitValidation();
+    this.autosaver?.schedule();
+  }
+
+  /** Olvida la validación (las incidencias y sus marcadores; las ignoradas se siguen recordando). */
+  clearValidation(): void {
+    if (!this.validator.ran) return;
+    this.validator.clear();
+    this.focusedIssue = null;
+    this.emitValidation();
+  }
+
+  /** Aplica el arreglo automático de una incidencia. */
+  fixIssue(id: string): boolean {
+    return this.fixIssues([id]) > 0;
+  }
+
+  /**
+   * Aplica los arreglos automáticos de varias incidencias en una sola operación (se deshace de una
+   * vez). Se saltan las ignoradas, las que no tienen arreglo y las de capas bloqueadas. Devuelve
+   * cuántas se han corregido.
+   */
+  fixIssues(ids: string[]): number {
+    const groups = new Map<string, { layerId: string; featureId: string; ids: Set<string> }>();
+    let locked = 0;
+    for (const id of ids) {
+      const issue = this.validator.get(id);
+      if (!issue || !issue.fixable || issue.ignored) continue;
+      if (!this.store.getLayer(issue.layerId)?.editable) {
+        locked++;
+        continue;
+      }
+      const key = issue.layerId + '\u0000' + issue.featureId;
+      const g = groups.get(key) ?? { layerId: issue.layerId, featureId: issue.featureId, ids: new Set<string>() };
+      g.ids.add(id);
+      groups.set(key, g);
+    }
+    if (locked) this.message('warning', `${locked} incidencia${locked === 1 ? '' : 's'} de capas bloqueadas sin corregir.`);
+    const changes: Array<{ layerId: string; featureId: string; geometry: Geometry | null; count: number }> = [];
+    for (const g of groups.values()) {
+      const layer = this.store.getLayer(g.layerId)!;
+      const f = this.store.getFeature(g.layerId, g.featureId);
+      if (!f || f.status === 'deleted') continue;
+      const next = this.validator.fixedGeometry(layer, f, g.ids);
+      if (next !== undefined) changes.push({ layerId: g.layerId, featureId: g.featureId, geometry: next, count: g.ids.size });
+    }
+    if (!changes.length) {
+      if (ids.length && !locked) this.message('warning', 'No se ha podido aplicar el arreglo automático.');
+      return 0;
+    }
+    const count = changes.reduce((n, c) => n + c.count, 0);
+    const first = this.validator.get([...groups.values()][0]!.ids.values().next().value!);
+    const label = count === 1 && first ? `Corregir: ${RULE_INFO[first.rule].label.toLowerCase()}` : `Corregir ${count} incidencias`;
+    const deleted = changes.filter((c) => c.geometry === null);
+    if (deleted.length) this.setSelection(this.selection.filter((r) => !deleted.some((d) => d.layerId === r.layerId && d.featureId === r.featureId)));
+    this.store.transact(label, (tx) => {
+      for (const c of changes) {
+        if (c.geometry === null) tx.delete(c.layerId, c.featureId);
+        else tx.setGeometry(c.layerId, c.featureId, c.geometry);
+      }
+    });
+    this.message('info', count === 1 ? 'Incidencia corregida.' : `${count} incidencias corregidas.`);
+    return count;
+  }
+
+  /** Lleva el mapa a una incidencia, selecciona su entidad y la marca (y su vértice, si lo tiene). */
+  focusIssue(id: string | null): void {
+    const issue = id ? this.validator.get(id) : null;
+    this.focusedIssue = issue ? issue.id : null;
+    this.renderIssues();
+    this.events.emit('issue-focused', { id: this.focusedIssue });
+    if (!issue) return;
+    const ref = { layerId: issue.layerId, featureId: issue.featureId };
+    const f = this.store.getFeature(ref.layerId, ref.featureId);
+    if (f && f.status !== 'deleted') {
+      if (this.tool.id !== 'select' && this.tool.id !== 'vertices' && this.tool.id !== 'move') this.setTool('select');
+      this.setSelection([ref]);
+      if (issue.path && this.tool instanceof SelectTool) this.tool.focusVertex(ref, issue.path);
+    }
+    if (issue.location && POINT_RULES.has(issue.rule)) {
+      this.map.easeTo({ center: [issue.location[0]!, issue.location[1]!], zoom: Math.max(this.map.getZoom(), 19), duration: 400 });
+    } else {
+      const b = f ? bbox(f.geometry) : null;
+      if (b) this.fitBounds(b);
+      else if (issue.location) this.map.easeTo({ center: [issue.location[0]!, issue.location[1]!], zoom: Math.max(this.map.getZoom(), 17), duration: 400 });
+    }
+  }
+
+  getFocusedIssue(): string | null {
+    return this.focusedIssue;
+  }
+
+  /**
+   * Número de errores (no avisos) de una capa: de la validación si la capa está validada entera, o
+   * comprobándola ahora sin cambiar la validación en curso. Para avisar antes de exportar.
+   */
+  async layerErrorCount(layerId: string): Promise<number> {
+    const layer = this.store.getLayer(layerId);
+    if (!layer) return 0;
+    if (this.validator.isFullyValidated(layerId)) return this.validator.list().filter((i) => i.layerId === layerId && i.severity === 'error').length;
+    const features = this.store.getFeatures(layerId);
+    let n = 0;
+    let k = 0;
+    for (const f of features) {
+      n += checkFeature(layer, f, this.validator.config).filter((i) => i.severity === 'error' && !this.validator.ignored.has(i.id)).length;
+      if (++k % 500 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    return n;
+  }
+
+  /** Informe de incidencias en CSV o GeoJSON. */
+  issueReport(format: 'csv' | 'geojson' = 'csv', opts: { includeIgnored?: boolean } = {}): { data: string; fileName: string; mimeType: string } {
+    const rows = this.validator.list({ includeIgnored: opts.includeIgnored ?? true }).map((issue) => {
+      const sourceId = this.store.getFeature(issue.layerId, issue.featureId)?.sourceId;
+      return { issue, layerName: this.store.getLayer(issue.layerId)?.name ?? issue.layerId, ...(sourceId !== undefined ? { sourceId } : {}) };
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    return format === 'csv'
+      ? { data: issuesToCsv(rows), fileName: `incidencias-${stamp}.csv`, mimeType: 'text/csv;charset=utf-8' }
+      : { data: JSON.stringify(issuesToGeoJson(rows)), fileName: `incidencias-${stamp}.geojson`, mimeType: 'application/geo+json' };
+  }
+
+  downloadIssueReport(format: 'csv' | 'geojson' = 'csv'): void {
+    const r = this.issueReport(format);
+    downloadBlob(new Blob([r.data], { type: r.mimeType }), r.fileName, r.mimeType);
+  }
+
+  private emitValidation(): void {
+    if (this.focusedIssue && !this.validator.get(this.focusedIssue)) {
+      this.focusedIssue = null;
+      this.events.emit('issue-focused', { id: null });
+    }
+    this.renderIssues();
+    this.events.emit('validation-changed', this.getValidationSummary());
+  }
+
+  /** Marcadores de las incidencias (de capas visibles, sin las ignoradas). */
+  private renderIssues(): void {
+    if (!this.styleReady) return;
+    const visible = new Set(this.store.getLayers().filter((l) => l.visible).map((l) => l.id));
+    const features: Feature[] = [];
+    for (const i of this.validator.list()) {
+      if (!i.location || !visible.has(i.layerId)) continue;
+      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: i.location }, properties: { id: i.id, severity: i.severity, active: i.id === this.focusedIssue } });
+      if (features.length >= 5000) break;
+    }
+    this.renderer.setIssues(features);
+  }
+
   private emitEditState(): void {
     this.events.emit('edit-state-changed', this.getEditState());
   }
@@ -627,6 +878,7 @@ export class MapEditor {
       this.renderer.ensureAll();
       for (const l of this.store.getLayers()) this.renderer.reload(l.id);
       for (const r of this.selection) this.setFeatureState(r, { selected: true });
+      this.renderIssues();
       this.redraw();
     });
     this.map.setStyle(this.styleFor(id), { diff: false });
@@ -668,6 +920,15 @@ export class MapEditor {
       idMap.set(l.info.id, info.id);
     }
     if (s.history && [...idMap].every(([a, b]) => a === b)) this.store.importHistory(s.history);
+    if (s.validation) {
+      this.validator.config = normalizeValidationConfig(s.validation.config);
+      this.validator.ignored.clear();
+      for (const id of s.validation.ignored ?? []) {
+        const [rule, layerId, ...rest] = id.split('|');
+        this.validator.ignored.add([rule, idMap.get(layerId ?? '') ?? layerId, ...rest].join('|'));
+      }
+      this.events.emit('validation-config-changed', { config: this.getValidationConfig() });
+    }
     this.setActiveLayer(idMap.get(s.activeLayerId ?? '') ?? this.store.getLayers().at(-1)?.id ?? null);
     // Misma ubicación y zoom que al guardar; si la sesión es antigua y no los tiene, encuadrar las capas
     if (isValidView(s.view)) this.map.jumpTo({ center: s.view.center, zoom: s.view.zoom, bearing: s.view.bearing, pitch: s.view.pitch });
@@ -769,11 +1030,16 @@ export class MapEditor {
     s.on('layer-removed', ({ layerId }) => {
       this.renderer.removeLayer(layerId);
       this.snapper.removeLayer(layerId);
+      if (this.validator.removeLayer(layerId)) this.emitValidation();
       layersChanged();
       this.autosaver?.schedule();
     });
     s.on('layer-updated', ({ layer }) => {
       if (this.map.getSource(sourceId(layer.id))) this.renderer.applyStyle(layer);
+      if (this.validator.needsRefresh(layer)) {
+        this.validator.refreshLayer(this.store, layer.id);
+        this.emitValidation();
+      } else if (this.validator.has(layer.id)) this.renderIssues(); // visibilidad de los marcadores
       this.refreshAvailableTools();
       layersChanged();
       this.autosaver?.schedule();
@@ -801,6 +1067,7 @@ export class MapEditor {
       // Refrescar estados de selección (updateData los conserva, pero un setData completo no siempre)
       for (const r of this.selection) if (r.layerId === e.layerId) this.setFeatureState(r, { selected: true });
       this.redraw();
+      if (this.validator.update(this.store, e.layerId, e.featureIds)) this.emitValidation();
       this.events.emit('features-changed', e);
       if (e.reason !== 'load') this.autosaver?.schedule();
       else this.events.emit('layers-changed', { layers: this.store.getLayers() });
@@ -1139,6 +1406,7 @@ export class MapEditor {
         view: this.currentView(),
         layers: this.store.getLayers().map((info) => ({ info, features: this.store.getFeatures(info.id, { includeDeleted: true }).map((f) => structuredClone(f)) })),
         ...(historyEntries > 0 ? { history: this.store.exportHistory(historyEntries) } : {}),
+        validation: { config: this.getValidationConfig(), ignored: [...this.validator.ignored] },
       }),
       (savedAt) => this.events.emit('autosaved', { savedAt }),
       (err) => this.message('error', `No se pudo guardar la sesión: ${err instanceof Error ? err.message : err}`),

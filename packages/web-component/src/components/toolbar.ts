@@ -17,6 +17,9 @@ export const TOOL_HELP = Object.fromEntries(TOOLS.map((t) => [t.id, t.help])) as
 
 /** Barra de herramientas de edición. */
 export class MeToolbar extends EditorConsumer {
+  static override properties = { ...EditorConsumer.properties, issuesOpen: { type: Boolean } };
+  /** El panel de validación está abierto (botón pulsado). */
+  declare issuesOpen: boolean;
   static override styles = [
     theme,
     controls,
@@ -42,6 +45,26 @@ export class MeToolbar extends EditorConsumer {
       button.snap[aria-pressed='false'] {
         opacity: 0.6;
       }
+      .issues {
+        position: relative;
+      }
+      .issues .count {
+        position: absolute;
+        top: 0;
+        right: 0;
+        min-width: 16px;
+        padding: 0 4px;
+        border-radius: 8px;
+        font-size: 10px;
+        line-height: 16px;
+        text-align: center;
+        color: #fff;
+        background: var(--me-modified);
+        pointer-events: none;
+      }
+      .issues .count.error {
+        background: var(--me-deleted);
+      }
       @media (max-width: 640px) {
         .bar {
           flex-direction: row;
@@ -64,7 +87,8 @@ export class MeToolbar extends EditorConsumer {
 
   constructor() {
     super();
-    this.watch = ['tool-changed', 'history-changed', 'selection-changed', 'snap-config-changed', 'active-layer-changed', 'layers-changed', 'available-tools-changed'];
+    this.issuesOpen = false;
+    this.watch = ['validation-changed', 'tool-changed', 'history-changed', 'selection-changed', 'snap-config-changed', 'active-layer-changed', 'layers-changed', 'available-tools-changed'];
   }
 
   override render() {
@@ -88,6 +112,17 @@ export class MeToolbar extends EditorConsumer {
         ${icons.magnet}
       </button>
       <button class="icon" title="Configurar snapping" aria-label="Configurar snapping" @click=${() => this.fire('me-open-snap-settings')}>${icons.settings}</button>
+      <div class="sep"></div>
+      ${this.issuesButton()}
     </div>`;
+  }
+
+  private issuesButton() {
+    const s = this.editor!.getValidationSummary();
+    const n = s.errors + s.warnings;
+    const title = s.ran ? `Validación: ${s.errors} errores y ${s.warnings} avisos` : 'Validar geometrías';
+    return html`<button class="icon issues" title=${title} aria-label="Validar geometrías" aria-pressed=${!!this.issuesOpen} @click=${() => this.fire('me-toggle-issues-panel')}>
+      ${icons.shield}${s.ran && n ? html`<span class="count ${s.errors ? 'error' : ''}" aria-hidden="true">${n > 999 ? '999+' : n}</span>` : ''}
+    </button>`;
   }
 }

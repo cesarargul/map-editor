@@ -78,3 +78,22 @@ await save(
     { name: 'operativo', type: 'boolean' },
   ],
 );
+
+// Geometrías con errores típicos, para probar la validación (2D, ETRS89 / UTM 30N)
+const sqr = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]];
+await save(
+  'errores_geometria',
+  { format: 'geojson', fileName: 'errores_geometria', crs: 'EPSG:25830', hasZ: false },
+  [
+    { geometry: wgs({ type: 'Polygon', coordinates: [[[440500, 4474000], [440560, 4474060], [440560, 4474000], [440500, 4474060], [440500, 4474000]]] }), properties: { nombre: 'Pajarita (se corta a sí mismo)' }, id: 1 },
+    { geometry: wgs({ type: 'Polygon', coordinates: [sqr(440600, 4474000, 50).reverse()] }), properties: { nombre: 'Exterior en sentido horario' }, id: 2 },
+    { geometry: wgs({ type: 'Polygon', coordinates: [sqr(440700, 4474000, 50), sqr(440770, 4474010, 15).reverse()] }), properties: { nombre: 'Hueco fuera del contorno' }, id: 3 },
+    { geometry: wgs({ type: 'Polygon', coordinates: [[[440500, 4474100], [440550, 4474100], [440550, 4474100], [440550, 4474150], [440500, 4474150], [440500, 4474100]]] }), properties: { nombre: 'Vértice repetido' }, id: 4 },
+    { geometry: wgs({ type: 'Polygon', coordinates: [[[440500, 4474100], [440550, 4474100], [440550, 4474100], [440550, 4474150], [440500, 4474150], [440500, 4474100]]] }), properties: { nombre: 'Copia de la anterior' }, id: 5 },
+    { geometry: wgs({ type: 'LineString', coordinates: [[440600, 4474120], [440680, 4474120], [440620, 4474120.2]] }), properties: { nombre: 'Línea con pico' }, id: 6 },
+    { geometry: wgs({ type: 'LineString', coordinates: [[440700, 4474100], [440760, 4474160], [440760, 4474100], [440700, 4474160]] }), properties: { nombre: 'Línea que se cruza' }, id: 7 },
+    { geometry: wgs({ type: 'LineString', coordinates: [[440800, 4474100], [440800.005, 4474100]] }), properties: { nombre: 'Línea minúscula (5 mm)' }, id: 8 },
+    { geometry: wgs({ type: 'Polygon', coordinates: [sqr(440800, 4474000, 50)] }), properties: { nombre: 'Correcta' }, id: 9 },
+  ],
+  [{ name: 'nombre', type: 'string' }],
+);

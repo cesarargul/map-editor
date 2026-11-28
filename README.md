@@ -22,7 +22,8 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Snapping a vértice, extremo, arista, punto medio e intersección, con matriz configurable entre capas y tipos por capa
 - [x] Snapping 3D: hereda la Z del vértice o la interpola en la arista; marca los cruces en planta que no coinciden en cota
 - [x] Autoguardado en IndexedDB con recuperación de la sesión: capas, cambios, historial de deshacer y vista del mapa (ubicación, zoom y orientación; las sesiones antiguas sin vista encuadran las capas)
-- [ ] Fase 2: grafo de conectividad 3D y herramientas de calidad/topología
+- [x] Fase 2 (1.ª entrega): validación de geometrías con panel de incidencias, arreglos automáticos y tolerancias XY y Z
+- [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
 - [ ] Fase 3: geometría avanzada (dividir, unir, rotar…) y productividad (copiar/pegar, medir…)
 - [ ] Fase 4: WMS dinámicos, proxy CORS, catálogo recolectado con IA y buscador
 
@@ -146,6 +147,42 @@ La herramienta **Vértices** (botón de lista en la barra, atajo `E`) funciona c
 - En una capa bloqueada la tabla es de solo lectura. La Z solo se edita en capas 3D.
 
 API: `editor.updateVertex(capa, entidad, ruta, { x, y, z }, crs)`, `deleteVertex`, `insertVertexAfter`, `focusVertex`, `zoomToVertex`, y los cálculos puros `describeVertices(geometría)` y `lengthM(geometría)`.
+
+## Validación de geometrías
+
+El botón del escudo (último de la barra) abre abajo el panel de **Validación**. Se elige qué validar (capa activa, capas visibles, todas o la selección) y se pulsa *Validar*. A partir de ahí, cada edición vuelve a comprobar solo las entidades que cambian: al corregir algo a mano, su incidencia desaparece sola. El botón muestra cuántas quedan.
+
+Las reglas solo miran la geometría, no lo que representa cada objeto:
+
+| Regla | Nivel | Arreglo automático |
+|---|---|---|
+| Geometría vacía | Error | Borrar la entidad |
+| Coordenadas no válidas (no numéricas o fuera de rango) | Error | — |
+| Pocos vértices (línea < 2 distintos, anillo < 3) | Error | Quitar la parte |
+| Anillo sin cerrar (en planta o en cota) | Error | Cerrar el anillo |
+| Anillo que se corta o se toca a sí mismo | Error | — |
+| Anillos o partes que se cruzan | Error | — |
+| Hueco fuera del exterior o dentro de otro hueco | Error | — |
+| Parte de un multipolígono dentro de otra | Error | — |
+| Orientación del anillo (RFC 7946: exterior antihorario, huecos horarios) | Aviso | Invertir el anillo |
+| Vértice repetido (dentro de las tolerancias XY y Z) | Aviso | Quitar el vértice |
+| Vértices superpuestos en planta con distinta Z | Aviso | — |
+| Pico (el trazado vuelve sobre sí mismo) | Aviso | Quitar el vértice |
+| Línea que se cruza consigo misma | Aviso | — |
+| Elemento minúsculo (longitud o área bajo el mínimo) | Aviso | Quitar la parte |
+| Z incompleta en capa 3D | Aviso | Completar la Z |
+| Entidad duplicada en la misma capa | Aviso | Borrar la copia |
+
+- **Ir a una incidencia:** al tocarla en la lista, el mapa va a ella, selecciona la entidad y marca el punto (el cruce, el vértice…). En el mapa, los errores se ven en rojo y los avisos en naranja.
+- **Arreglar:** una incidencia o *todas* las de una regla, en una sola operación que se deshace de una vez. Las entidades corregidas quedan marcadas como modificadas, igual que al editarlas a mano.
+- **Ignorar:** da una incidencia por buena. Se recuerda en la sesión y se puede volver a ver con *Ver ignoradas*.
+- **Configuración** (engranaje del panel): tolerancia **XY** y tolerancia **Z** en metros (1 mm por defecto), longitud y área mínimas, ángulo de pico y reglas activas. Al guardar se repite la validación.
+- **Informe:** se descarga en CSV o en GeoJSON (un punto por incidencia).
+- **Al descargar una capa con errores** (no avisos) se pide confirmación, sin bloquear la descarga.
+
+En el móvil el panel ocupa la parte inferior y se puede plegar. En la demo, *Geometrías con errores* carga un fichero de prueba.
+
+API: `editor.validate({ scope })`, `getIssues()`, `getValidationSummary()`, `focusIssue(id)`, `fixIssue(id)`, `fixIssues(ids)`, `setIssueIgnored(id)`, `setValidationConfig({ xyTolerance, zTolerance, … })`, `issueReport('csv' | 'geojson')`, `layerErrorCount(capa)` y el evento `validation-changed`. Las reglas también se pueden usar sin mapa: `checkGeometry(geometría, { config, hasZ })` y la clase `Validator`. En el Web Component y en Angular, la configuración inicial se pasa con la propiedad o entrada `validation`.
 
 ## Paneles
 

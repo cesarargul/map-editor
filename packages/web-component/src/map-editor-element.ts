@@ -8,6 +8,7 @@ import {
   type MessageLevel,
   type SessionSummary,
   type SnapConfig,
+  type ValidationConfig,
 } from '@map-editor/core';
 import { icons } from './icons.js';
 import { controls, theme } from './styles.js';
@@ -30,7 +31,7 @@ type UiPart = (typeof ALL_UI)[number];
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
  * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `ui` (partes visibles),
  * `theme` (light|dark).
- * Propiedades: `snapping` (SnapConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
+ * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
  * Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message`.
  */
 export class MapEditorElement extends LitElement {
@@ -46,6 +47,7 @@ export class MapEditorElement extends LitElement {
     workerUrl: { type: String, attribute: 'worker-url' },
     ui: { type: String },
     snapping: { attribute: false },
+    validation: { attribute: false },
     basemaps: { attribute: false },
     toasts: { state: true },
     dragging: { state: true },
@@ -56,6 +58,8 @@ export class MapEditorElement extends LitElement {
     attrDismissed: { state: true },
     attrExpanded: { state: true },
     recoverable: { state: true },
+    issuesOpen: { state: true },
+    issuesCollapsed: { state: true },
     busyLabel: { state: true },
   };
 
@@ -70,10 +74,16 @@ export class MapEditorElement extends LitElement {
   declare workerUrl: string;
   declare ui: string;
   declare snapping: Partial<SnapConfig> | undefined;
+  /** Tolerancias XY/Z y reglas de la validación de geometrías. */
+  declare validation: Partial<ValidationConfig> | undefined;
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | null;
+  /** Panel de validación abierto (ocupa la zona inferior). */
+  declare issuesOpen: boolean;
+  /** Panel de validación plegado (móvil): solo la cabecera. */
+  declare issuesCollapsed: boolean;
   declare tableOpen: boolean;
   declare panelOpen: boolean;
   /** Pantalla estrecha (móvil): los paneles se muestran como hoja inferior. */
@@ -201,7 +211,11 @@ export class MapEditorElement extends LitElement {
         min-width: 0;
         overflow: hidden;
       }
-      me-attribute-table {
+      .table.issues.collapsed {
+        height: auto;
+      }
+      me-attribute-table,
+      me-issues-panel {
         flex: 1;
         min-height: 0;
         min-width: 0;
@@ -380,6 +394,7 @@ export class MapEditorElement extends LitElement {
     this.workerUrl = '';
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
+    this.validation = undefined;
     this.basemaps = undefined;
     this.toasts = [];
     this.dragging = false;
@@ -391,6 +406,8 @@ export class MapEditorElement extends LitElement {
     this.attrDismissed = false;
     this.attrExpanded = false;
     this.recoverable = null;
+    this.issuesOpen = false;
+    this.issuesCollapsed = false;
     this.busyLabel = null;
     this.whenReady = new Promise((r) => (this.resolveReady = r));
   }
@@ -424,6 +441,7 @@ export class MapEditorElement extends LitElement {
       ...(center.length === 2 ? { center: center as [number, number] } : {}),
       ...(Number.isFinite(this.zoom) ? { zoom: this.zoom } : {}),
       ...(this.snapping ? { snapping: this.snapping } : {}),
+      ...(this.validation ? { validation: this.validation } : {}),
       ...(this.workerUrl ? { workerUrl: this.workerUrl } : {}),
       autosave: this.noAutosave ? false : { key: this.storageKey },
       // El teclado se gestiona en el propio componente para que funcione con el foco en cualquier panel
@@ -439,7 +457,12 @@ export class MapEditorElement extends LitElement {
       ed.on('message', (m) => this.toast(m.level, m.text)),
       ed.on('session-recoverable', (s) => (this.recoverable = s)),
       ed.on('busy-changed', (b) => this.onBusy(b.busy, b.label)),
-      ed.on('tool-changed', () => this.requestUpdate()), // la herramienta «Vértices» abre su tabla abajo
+      ed.on('tool-changed', ({ tool }) => {
+        // la herramienta «Vértices» abre su tabla abajo, en lugar de la validación
+        if (tool === 'vertices') this.issuesOpen = false;
+        this.requestUpdate();
+      }),
+      ed.on('validation-changed', () => this.requestUpdate()),
       ed.on('selection-changed', () => {
         this.attrDismissed = false; // una selección nueva vuelve a mostrar los atributos
         this.requestUpdate();
@@ -490,7 +513,8 @@ export class MapEditorElement extends LitElement {
     if (!ed) return;
     if (changed.has('basemap') && changed.get('basemap') !== undefined) ed.setBasemap(this.basemap);
     if (changed.has('snapping') && this.snapping && changed.get('snapping') !== undefined) ed.setSnapConfig(this.snapping);
-    if (changed.has('tableOpen')) requestAnimationFrame(() => ed.map.resize());
+    if (changed.has('validation') && this.validation && changed.get('validation') !== undefined) void ed.setValidationConfig(this.validation);
+    if (changed.has('tableOpen') || changed.has('issuesOpen') || changed.has('issuesCollapsed')) requestAnimationFrame(() => ed.map.resize());
   }
 
   override disconnectedCallback(): void {
@@ -511,6 +535,14 @@ export class MapEditorElement extends LitElement {
     } catch (err) {
       this.toast('error', err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /** Abre o cierra el panel de validación (ocupa la zona inferior, en lugar de las tablas). */
+  toggleIssues(open = !this.issuesOpen): void {
+    this.issuesOpen = open;
+    if (!open) return;
+    this.issuesCollapsed = false;
+    if (this._editor?.getTool() === 'vertices') this._editor.setTool('select');
   }
 
   /** Muestra el aviso de «ocupado» al menos un instante, para que no parpadee en operaciones rápidas. */
@@ -535,12 +567,20 @@ export class MapEditorElement extends LitElement {
         <div id="map"></div>
         ${ed
           ? html`
-              ${this.has('toolbar') ? html`<me-toolbar class="toolbar" .editor=${ed} @me-open-snap-settings=${() => (this.dialog = { kind: 'snap' })}></me-toolbar>` : nothing}
+              ${this.has('toolbar')
+                ? html`<me-toolbar
+                    class="toolbar"
+                    .editor=${ed}
+                    .issuesOpen=${this.issuesOpen}
+                    @me-open-snap-settings=${() => (this.dialog = { kind: 'snap' })}
+                    @me-toggle-issues-panel=${() => this.toggleIssues()}
+                  ></me-toolbar>`
+                : nothing}
               ${this.renderSide(ed)}
               <div class="bottom-left">
                 ${this.has('basemaps') ? html`<me-basemap-switcher .editor=${ed}></me-basemap-switcher>` : nothing}
-                ${this.has('table') && !this.tableOpen && ed.getTool() !== 'vertices'
-                  ? html`<button class="panel" title="Tabla de atributos" @click=${() => (this.tableOpen = true)}>${icons.table} Tabla</button>`
+                ${this.has('table') && (!this.tableOpen || this.issuesOpen) && ed.getTool() !== 'vertices'
+                  ? html`<button class="panel" title="Tabla de atributos" @click=${() => ((this.tableOpen = true), (this.issuesOpen = false))}>${icons.table} Tabla</button>`
                   : nothing}
                 ${this.has('status') ? html`<me-status-bar .editor=${ed}></me-status-bar>` : nothing}
               </div>
@@ -559,8 +599,20 @@ export class MapEditorElement extends LitElement {
           ? html`<me-export-dialog .editor=${ed} .layerId=${this.dialog.layerId} @me-close-dialog=${() => (this.dialog = null)}></me-export-dialog>`
           : nothing}
         ${ed && this.dialog?.kind === 'snap' ? html`<me-snap-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-snap-settings>` : nothing}
+        ${ed && this.dialog?.kind === 'validation' ? html`<me-validation-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-validation-settings>` : nothing}
       </div>
-      ${ed && ed.getTool() === 'vertices'
+      ${ed && this.issuesOpen
+        ? html`<div class="table issues ${this.narrow && this.issuesCollapsed ? 'collapsed' : ''}">
+            <me-issues-panel
+              .editor=${ed}
+              .collapsible=${this.narrow}
+              .collapsed=${this.narrow && this.issuesCollapsed}
+              @me-toggle-issues=${() => (this.issuesCollapsed = !this.issuesCollapsed)}
+              @me-close-issues=${() => (this.issuesOpen = false)}
+              @me-open-validation-settings=${() => (this.dialog = { kind: 'validation' })}
+            ></me-issues-panel>
+          </div>`
+        : ed && ed.getTool() === 'vertices'
         ? html`<div class="table"><me-vertex-table .editor=${ed} @me-close-vertices=${() => ed.setTool('select')}></me-vertex-table></div>`
         : ed && this.tableOpen
           ? html`<div class="table"><me-attribute-table .editor=${ed} @me-close-table=${() => (this.tableOpen = false)}></me-attribute-table></div>`

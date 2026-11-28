@@ -29,5 +29,6 @@ export const icons = {
   close: icon(svg`<path d="M6 6l12 12M18 6L6 18"/>`),
   up: icon(svg`<path d="M6 15l6-6 6 6"/>`),
   down: icon(svg`<path d="M6 9l6 6 6-6"/>`),
+  shield: icon(svg`<path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>`),
   info: icon(svg`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>`),
 };

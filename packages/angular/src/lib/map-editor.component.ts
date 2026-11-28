@@ -12,7 +12,7 @@ import {
   type OnInit,
 } from '@angular/core';
 import '@map-editor/web-component';
-import type { EditorEvents, FeatureRef, LayerInfo, MapEditor, MapEditorElement, SnapConfig } from '@map-editor/web-component';
+import type { EditorEvents, FeatureRef, LayerInfo, MapEditor, MapEditorElement, SnapConfig, ValidationConfig } from '@map-editor/web-component';
 import { MAP_EDITOR_CONFIG } from './config';
 
 /**
@@ -61,6 +61,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   readonly ui = input<string>('toolbar layers attributes table basemaps status');
   /** Configuración de snapping (reactiva). */
   readonly snapping = input<Partial<SnapConfig>>();
+  /** Tolerancias XY/Z y reglas de la validación (reactiva). */
+  readonly validation = input<Partial<ValidationConfig>>();
   readonly theme = input<'light' | 'dark'>();
   readonly workerUrl = input<string>();
   readonly sqlWasmUrl = input<string>();
@@ -95,6 +97,10 @@ export class MapEditorComponent implements OnInit, OnDestroy {
       if (this.el && snapping) untracked(() => (this.el!.snapping = snapping));
     });
     effect(() => {
+      const validation = this.validation();
+      if (this.el && validation) untracked(() => (this.el!.validation = validation));
+    });
+    effect(() => {
       const theme = this.theme();
       if (!this.el) return;
       if (theme) this.el.setAttribute('theme', theme);
@@ -117,6 +123,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
     el.workerUrl = this.workerUrl() ?? c.workerUrl ?? '';
     const snapping = this.snapping() ?? c.snapping;
     if (snapping) el.snapping = snapping;
+    const validation = this.validation() ?? c.validation;
+    if (validation) el.validation = validation;
     if (c.basemaps) el.basemaps = c.basemaps;
     const theme = this.theme();
     if (theme) el.setAttribute('theme', theme);

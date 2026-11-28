@@ -1,4 +1,4 @@
-export { MapEditor, setMapLibreWorkerUrl, type MapEditorOptions, type EditorEvents, type MessageLevel } from './editor.js';
+export { MapEditor, setMapLibreWorkerUrl, type MapEditorOptions, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
 export * from './types.js';
 export { FeatureStore, inferFields, type HistoryEntry, type StoreEvents, type NewLayerInput, Transaction } from './store/store.js';
 export { Snapper, type SnapResult, type SnapQuery, lerpCoord } from './snapping/snapper.js';
@@ -29,3 +29,7 @@ export { IndexedDbSessionStorage, MemorySessionStorage, isValidView, type Sessio
 export { installDropZone, downloadBlob, filesFromDataTransfer, type DropZoneOptions } from './util/dropzone.js';
 export { Emitter } from './util/emitter.js';
 export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState } from './tools/tool.js';
+export * from './quality/types.js';
+export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type FixContext } from './quality/rules.js';
+export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';
+export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';

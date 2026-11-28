@@ -236,3 +236,31 @@ test('móvil: dibujar con toques, terminar con botón, arrastrar y borrar vérti
   await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
   await expect(page.locator('map-editor .toast', { hasText: 'muy pocos vértices' })).toBeVisible();
 });
+
+test('móvil: panel de validación (ir a una incidencia, plegar y cerrar)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="errores_geometria.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').tap();
+  const panel = page.locator('me-issues-panel');
+  await panel.locator('button:has-text("Validar")').tap();
+  await expect(panel.locator('.badge.error')).toHaveText('2');
+
+  const item = panel.locator('section[data-rule="hole-outside"] li');
+  await item.tap();
+  await expect(item).toHaveClass(/active/);
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(1);
+  // El panel no se sale de la pantalla y el mapa sigue visible encima
+  const box = await page.locator('map-editor .table.issues').boundingBox();
+  const vh = page.viewportSize()!.height;
+  expect(box!.y + box!.height).toBeLessThanOrEqual(vh + 1);
+  expect(box!.y).toBeGreaterThan(vh * 0.4);
+
+  await panel.locator('button[aria-label="Ocultar incidencias"]').tap();
+  await expect(panel.locator('li')).toHaveCount(0);
+  await panel.locator('button[aria-label="Mostrar incidencias"]').tap();
+  await expect(panel.locator('li').first()).toBeVisible();
+  await panel.locator('button[aria-label="Cerrar la validación"]').tap();
+  await expect(panel).toHaveCount(0);
+});
