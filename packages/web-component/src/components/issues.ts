@@ -1,0 +1,507 @@
+import { css, html, nothing } from 'lit';
+import { DEFAULT_VALIDATION_CONFIG, RULE_INFO, RULES, type IssueSeverity, type RuleId, type ValidationConfig, type ValidationIssue, type ValidationScope } from '@map-editor/core';
+import { EditorConsumer } from '../base.js';
+import { icons } from '../icons.js';
+import { controls, theme } from '../styles.js';
+
+/** Incidencias que se listan por grupo antes de «ver más». */
+const GROUP_LIMIT = 100;
+
+const SCOPES: Array<{ id: ValidationScope; label: string }> = [
+  { id: 'active', label: 'Capa activa' },
+  { id: 'visible', label: 'Capas visibles' },
+  { id: 'all', label: 'Todas las capas' },
+  { id: 'selection', label: 'Selección' },
+];
+
+/**
+ * Panel de validación: valida las geometrías, lista las incidencias agrupadas por regla y permite
+ * ir a cada una, arreglarla (una o todas las de la regla) o darla por buena.
+ */
+export class MeIssuesPanel extends EditorConsumer {
+  static override properties = {
+    ...EditorConsumer.properties,
+    collapsible: { type: Boolean },
+    collapsed: { type: Boolean },
+    scope: { state: true },
+    severity: { state: true },
+    showIgnored: { state: true },
+    expanded: { state: true },
+  };
+  /** En pantallas estrechas el panel se puede plegar (solo cabecera). */
+  declare collapsible: boolean;
+  declare collapsed: boolean;
+  declare scope: ValidationScope;
+  declare severity: IssueSeverity | 'all';
+  declare showIgnored: boolean;
+  /** Grupos en los que se ha pedido ver todas las incidencias. */
+  declare expanded: Set<RuleId>;
+
+  static override styles = [
+    theme,
+    controls,
+    css`
+      :host {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        min-width: 0;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--me-border);
+        flex-wrap: wrap;
+      }
+      header .spacer {
+        flex: 1;
+      }
+      .counts {
+        display: inline-flex;
+        gap: 4px;
+      }
+      .badge.error {
+        background: var(--me-deleted);
+      }
+      .badge.warning {
+        background: var(--me-modified);
+      }
+      .badge.ignored {
+        background: var(--me-fg-muted);
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 6px 10px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--me-border);
+        flex-wrap: wrap;
+      }
+      .controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .scroll {
+        overflow: auto;
+        flex: 1;
+        min-height: 0;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+      }
+      .empty {
+        padding: 14px 12px;
+        margin: 0;
+      }
+      .group {
+        border-bottom: 1px solid var(--me-border);
+      }
+      .group-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        background: var(--me-bg-alt);
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        flex-wrap: wrap;
+      }
+      .group-head strong {
+        flex: 1;
+        min-width: 12em;
+      }
+      .group-head small {
+        display: block;
+        font-weight: normal;
+        color: var(--me-fg-muted);
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 10px;
+        border-top: 1px solid var(--me-border);
+        cursor: pointer;
+      }
+      li:hover {
+        background: var(--me-bg-alt);
+      }
+      li.active {
+        background: color-mix(in srgb, #ffb400 28%, transparent);
+      }
+      li.ignored .text {
+        opacity: 0.55;
+        text-decoration: line-through;
+      }
+      .dot {
+        flex: none;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--me-modified);
+      }
+      .dot.error {
+        background: var(--me-deleted);
+      }
+      .text {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .text small {
+        display: block;
+        color: var(--me-fg-muted);
+      }
+      .item-actions {
+        display: flex;
+        gap: 2px;
+        flex: none;
+      }
+      .more {
+        padding: 6px 10px;
+      }
+      .ok {
+        color: var(--me-new);
+        font-weight: 600;
+      }
+      @media (max-width: 640px) {
+        .group-head small {
+          display: none;
+        }
+        li {
+          padding: 6px 10px;
+        }
+        .item-actions button {
+          padding: 8px;
+        }
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.collapsible = false;
+    this.collapsed = false;
+    this.scope = 'active';
+    this.severity = 'all';
+    this.showIgnored = false;
+    this.expanded = new Set();
+    this.watch = ['validation-changed', 'issue-focused', 'layers-changed', 'active-layer-changed', 'selection-changed'];
+  }
+
+  override render() {
+    const ed = this.editor;
+    if (!ed) return nothing;
+    const s = ed.getValidationSummary();
+    return html`
+      <header>
+        <h3>Validación</h3>
+        ${s.ran
+          ? html`<span class="counts">
+              <span class="badge error" title="Errores">${s.errors}</span>
+              <span class="badge warning" title="Avisos">${s.warnings}</span>
+              ${s.ignored ? html`<span class="badge ignored" title="Ignoradas">${s.ignored}</span>` : nothing}
+            </span>`
+          : nothing}
+        <span class="spacer"></span>
+        <button class="icon" title="Configurar la validación" aria-label="Configurar la validación" @click=${() => this.fire('me-open-validation-settings')}>${icons.settings}</button>
+        ${this.collapsible
+          ? html`<button class="icon" title=${this.collapsed ? 'Mostrar incidencias' : 'Ocultar incidencias'} aria-label=${this.collapsed ? 'Mostrar incidencias' : 'Ocultar incidencias'} aria-expanded=${!this.collapsed} @click=${() => this.fire('me-toggle-issues')}>
+              ${this.collapsed ? icons.up : icons.down}
+            </button>`
+          : nothing}
+        <button class="icon" title="Cerrar la validación" aria-label="Cerrar la validación" @click=${() => this.fire('me-close-issues')}>${icons.close}</button>
+      </header>
+      ${this.collapsed ? nothing : html`${this.renderControls(s.ran)}<div class="scroll">${this.renderBody(s.ran)}</div>`}
+    `;
+  }
+
+  private renderControls(ran: boolean) {
+    const ed = this.editor!;
+    const hasSel = ed.getSelection().length > 0;
+    return html`<div class="controls">
+      <select aria-label="Qué validar" .value=${this.scope} @change=${(e: Event) => (this.scope = (e.target as HTMLSelectElement).value as ValidationScope)}>
+        ${SCOPES.map((o) => html`<option value=${o.id} ?selected=${o.id === this.scope} ?disabled=${o.id === 'selection' && !hasSel}>${o.label}</option>`)}
+      </select>
+      <button class="primary" @click=${() => void ed.validate({ scope: this.scope })}>${icons.shield} Validar</button>
+      ${ran
+        ? html`
+            <select aria-label="Nivel" .value=${this.severity} @change=${(e: Event) => (this.severity = (e.target as HTMLSelectElement).value as IssueSeverity | 'all')}>
+              <option value="all">Errores y avisos</option>
+              <option value="error">Solo errores</option>
+              <option value="warning">Solo avisos</option>
+            </select>
+            <label><input type="checkbox" .checked=${this.showIgnored} @change=${(e: Event) => (this.showIgnored = (e.target as HTMLInputElement).checked)} /> Ver ignoradas</label>
+            <select
+              aria-label="Descargar informe"
+              title="Descargar el informe de incidencias"
+              @change=${(e: Event) => {
+                const sel = e.target as HTMLSelectElement;
+                if (sel.value === 'csv' || sel.value === 'geojson') ed.downloadIssueReport(sel.value);
+                sel.value = '';
+              }}
+            >
+              <option value="" selected>Descargar informe…</option>
+              <option value="csv">CSV (hoja de cálculo)</option>
+              <option value="geojson">GeoJSON (puntos en el mapa)</option>
+            </select>
+          `
+        : nothing}
+    </div>`;
+  }
+
+  private renderBody(ran: boolean) {
+    const ed = this.editor!;
+    if (!ran) {
+      return html`<p class="empty muted">
+        Elige qué validar y pulsa <strong>Validar</strong>. Después, cada vez que edites una entidad se vuelve a comprobar sola. Las tolerancias XY y Z se cambian en
+        ${icons.settings}.
+      </p>`;
+    }
+    const issues = ed.getIssues({ includeIgnored: this.showIgnored }).filter((i) => this.severity === 'all' || i.severity === this.severity);
+    const layers = ed.getValidationSummary().layerIds.map((id) => ed.getLayer(id)?.name).filter(Boolean);
+    const where = html`<p class="empty muted">Validado: ${layers.join(', ') || '—'}.</p>`;
+    if (!issues.length) {
+      return html`<p class="empty"><span class="ok">✓ Sin incidencias</span>${this.severity !== 'all' ? ' de este nivel' : ''}.</p>
+        ${where}`;
+    }
+    const groups = new Map<RuleId, ValidationIssue[]>();
+    for (const i of issues) groups.set(i.rule, [...(groups.get(i.rule) ?? []), i]);
+    const focused = ed.getFocusedIssue();
+    return html`${RULES.filter((r) => groups.has(r.id)).map((r) => this.renderGroup(r.id, groups.get(r.id)!, focused))} ${where}`;
+  }
+
+  private renderGroup(rule: RuleId, issues: ValidationIssue[], focused: string | null) {
+    const ed = this.editor!;
+    const info = RULE_INFO[rule];
+    const fixable = issues.filter((i) => i.fixable && !i.ignored && ed.getLayer(i.layerId)?.editable);
+    const shown = this.expanded.has(rule) ? issues : issues.slice(0, GROUP_LIMIT);
+    return html`<section class="group" data-rule=${rule}>
+      <div class="group-head">
+        <span class="dot ${info.severity}" aria-hidden="true"></span>
+        <strong title=${info.description}>${info.label} (${issues.length})<small>${info.description}</small></strong>
+        ${fixable.length > 1
+          ? html`<button class="outline" title=${`${info.fixLabel} en todas (se deshace de una vez)`} @click=${() => ed.fixIssues(fixable.map((i) => i.id))}>Arreglar todas (${fixable.length})</button>`
+          : nothing}
+      </div>
+      <ul>
+        ${shown.map((i) => this.renderIssue(i, i.id === focused))}
+      </ul>
+      ${shown.length < issues.length
+        ? html`<div class="more"><button class="outline" @click=${() => (this.expanded = new Set([...this.expanded, rule]))}>Ver las ${issues.length - shown.length} restantes</button></div>`
+        : nothing}
+    </section>`;
+  }
+
+  private renderIssue(i: ValidationIssue, active: boolean) {
+    const ed = this.editor!;
+    const layer = ed.getLayer(i.layerId);
+    const f = ed.store.getFeature(i.layerId, i.featureId);
+    const who = f?.sourceId !== undefined ? `id ${f.sourceId}` : f?.status === 'new' ? 'entidad nueva' : 'entidad';
+    const canFix = i.fixable && !i.ignored && !!layer?.editable;
+    return html`<li class="${active ? 'active' : ''} ${i.ignored ? 'ignored' : ''}" data-issue=${i.id} @click=${() => ed.focusIssue(i.id)}>
+      <span class="dot ${i.severity}" aria-hidden="true"></span>
+      <span class="text">${i.message}<small>${layer?.name ?? ''} · ${who}${i.path ? ` · vértice ${(i.path.at(-1) ?? 0) + 1}` : ''}</small></span>
+      <span class="item-actions" @click=${(e: Event) => e.stopPropagation()}>
+        ${canFix ? html`<button class="outline" title=${RULE_INFO[i.rule].fixLabel ?? 'Arreglar'} @click=${() => ed.fixIssue(i.id)}>Arreglar</button>` : nothing}
+        <button class="icon" title=${i.ignored ? 'Volver a tener en cuenta' : 'Ignorar (darla por buena)'} aria-label=${i.ignored ? 'No ignorar' : 'Ignorar'} @click=${() => ed.setIssueIgnored(i.id, !i.ignored)}>
+          ${i.ignored ? icons.eye : icons.eyeOff}
+        </button>
+      </span>
+    </li>`;
+  }
+
+  protected override updated(): void {
+    // Mantener visible la incidencia marcada (p. ej. tras elegirla en el mapa o por API)
+    const id = this.editor?.getFocusedIssue();
+    if (id && id !== this.lastFocused) {
+      const li = [...this.renderRoot.querySelectorAll<HTMLElement>('li[data-issue]')].find((el) => el.dataset.issue === id);
+      li?.scrollIntoView({ block: 'nearest' });
+    }
+    this.lastFocused = id ?? null;
+  }
+
+  private lastFocused: string | null = null;
+}
+
+const NUMBERS: Array<{ key: 'xyTolerance' | 'zTolerance' | 'minLength' | 'minArea' | 'spikeAngle'; label: string; unit: string; hint: string }> = [
+  { key: 'xyTolerance', label: 'Tolerancia XY', unit: 'm', hint: 'Dos posiciones más cerca que esto en planta se consideran la misma.' },
+  { key: 'zTolerance', label: 'Tolerancia Z', unit: 'm', hint: 'Dos cotas que difieren menos que esto se consideran la misma.' },
+  { key: 'minLength', label: 'Longitud mínima', unit: 'm', hint: 'Líneas más cortas se marcan como minúsculas.' },
+  { key: 'minArea', label: 'Área mínima', unit: 'm²', hint: 'Anillos con menos área se marcan como minúsculos.' },
+  { key: 'spikeAngle', label: 'Ángulo de pico', unit: '°', hint: 'Vértices con un ángulo menor se marcan como picos.' },
+];
+
+/** Configuración de la validación: tolerancias XY y Z, mínimos y reglas activas. */
+export class MeValidationSettings extends EditorConsumer {
+  static override properties = { ...EditorConsumer.properties, draft: { state: true } };
+  declare draft: ValidationConfig | null;
+
+  static override styles = [
+    theme,
+    controls,
+    css`
+      :host {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: rgba(0, 0, 0, 0.35);
+        z-index: 20;
+        padding: 16px;
+      }
+      .dialog {
+        width: min(620px, 100%);
+        max-height: calc(100% - 32px);
+        overflow: auto;
+        padding: 16px;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+        gap: 8px 12px;
+        align-items: center;
+      }
+      .grid input {
+        width: 9em;
+      }
+      .grid small {
+        display: block;
+        color: var(--me-fg-muted);
+      }
+      fieldset {
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+        margin: 12px 0 0;
+        padding: 8px 12px;
+      }
+      legend {
+        padding: 0 4px;
+        color: var(--me-fg-muted);
+      }
+      .rules label {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        padding: 3px 0;
+      }
+      .rules small {
+        display: block;
+        color: var(--me-fg-muted);
+      }
+      .dot {
+        flex: none;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-top: 4px;
+        background: var(--me-modified);
+      }
+      .dot.error {
+        background: var(--me-deleted);
+      }
+      footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 16px;
+        flex-wrap: wrap;
+      }
+      footer .spacer {
+        flex: 1;
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.draft = null;
+  }
+
+  protected override editorBound(): void {
+    this.draft = this.editor!.getValidationConfig();
+  }
+
+  override render() {
+    const d = this.draft;
+    if (!this.editor || !d) return nothing;
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Configurar la validación" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+      <header>
+        <h2>Validación de geometrías</h2>
+        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+      </header>
+      <div class="grid">
+        ${NUMBERS.map(
+          (n) => html`<label for=${n.key}>${n.label}</label>
+            <span
+              ><input
+                id=${n.key}
+                type="number"
+                min="0"
+                step="any"
+                .value=${String(d[n.key])}
+                @change=${(e: Event) => {
+                  const v = Number((e.target as HTMLInputElement).value);
+                  if (Number.isFinite(v) && v >= 0) this.draft = { ...d, [n.key]: v };
+                }}
+              />
+              ${n.unit}<small>${n.hint}</small></span
+            >`,
+        )}
+      </div>
+      <fieldset class="rules">
+        <legend>Reglas</legend>
+        ${RULES.map(
+          (r) => html`<label>
+            <input
+              type="checkbox"
+              .checked=${d.rules[r.id] !== false}
+              @change=${(e: Event) => (this.draft = { ...d, rules: { ...d.rules, [r.id]: (e.target as HTMLInputElement).checked } })}
+            />
+            <span class="dot ${r.severity}" title=${r.severity === 'error' ? 'Error' : 'Aviso'}></span>
+            <span>${r.label}${r.fixLabel ? html` <span class="muted">· arreglo: ${r.fixLabel.toLowerCase()}</span>` : nothing}<small>${r.description}</small></span>
+          </label>`,
+        )}
+      </fieldset>
+      <footer>
+        <button class="outline" @click=${() => (this.draft = structuredClone(DEFAULT_VALIDATION_CONFIG))}>
+          Valores por defecto
+        </button>
+        <span class="spacer"></span>
+        <button class="outline" @click=${this.close}>Cancelar</button>
+        <button class="primary" @click=${this.save}>Guardar</button>
+      </footer>
+    </div>`;
+  }
+
+  private close = () => this.fire('me-close-dialog');
+
+  private save = async () => {
+    // Leer también un valor tecleado sin salir del campo
+    const d = { ...this.draft! };
+    for (const n of NUMBERS) {
+      const v = Number(this.renderRoot.querySelector<HTMLInputElement>(`#${n.key}`)?.value);
+      if (Number.isFinite(v) && v >= 0) d[n.key] = v;
+    }
+    this.close();
+    await this.editor!.setValidationConfig(d);
+  };
+}

@@ -116,6 +116,8 @@ export class MeExportDialog extends EditorConsumer {
     const q = <T extends HTMLElement>(s: string) => this.renderRoot.querySelector<T>(s)!;
     this.busy = true;
     try {
+      const errors = await this.editor!.layerErrorCount(this.layerId);
+      if (errors && !confirm(`La capa tiene ${errors} error${errors === 1 ? '' : 'es'} de geometría (mira el panel de validación). ¿Descargarla igualmente?`)) return;
       await this.editor!.downloadLayer(this.layerId, {
         format: q<HTMLSelectElement>('#fmt').value as ExportFormat,
         crs: q<HTMLSelectElement>('#crs').value,

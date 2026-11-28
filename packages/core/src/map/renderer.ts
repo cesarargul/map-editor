@@ -4,10 +4,11 @@ import type { FeatureStore } from '../store/store.js';
 import type { EditorFeature, LayerInfo } from '../types.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
+export const ISSUES_SOURCE = 'me-issues';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-overlay-fill', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-issues', 'me-overlay-fill', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
 const STATUS_COLOR: ExpressionSpecification = ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', 'transparent'];
@@ -55,6 +56,22 @@ export class Renderer {
     const add = (spec: Parameters<MlMap['addLayer']>[0]) => {
       if (!map.getLayer(spec.id)) map.addLayer(spec);
     };
+    // Marcadores de incidencias de calidad: por debajo de las asas de edición
+    if (!map.getSource(ISSUES_SOURCE)) {
+      map.addSource(ISSUES_SOURCE, { type: 'geojson', data: this.issues });
+    }
+    add({
+      id: 'me-issues',
+      type: 'circle',
+      source: ISSUES_SOURCE,
+      paint: {
+        'circle-radius': ['case', ['boolean', ['get', 'active'], false], this.coarse ? 13 : 10, this.coarse ? 8 : 6],
+        'circle-color': ['match', ['get', 'severity'], 'error', '#e53935', '#fb8c00'],
+        'circle-opacity': ['case', ['boolean', ['get', 'active'], false], 0.35, 0.9],
+        'circle-stroke-color': ['case', ['boolean', ['get', 'active'], false], ['match', ['get', 'severity'], 'error', '#e53935', '#fb8c00'], '#ffffff'],
+        'circle-stroke-width': ['case', ['boolean', ['get', 'active'], false], 3, 1.5],
+      },
+    });
     const kind = (k: string | string[]): ExpressionSpecification =>
       Array.isArray(k) ? ['in', ['get', 'kind'], ['literal', k]] : ['==', ['get', 'kind'], k];
     add({ id: 'me-overlay-fill', type: 'fill', source: OVERLAY_SOURCE, filter: kind('sketch-fill'), paint: { 'fill-color': SELECTED_COLOR, 'fill-opacity': 0.15 } });
@@ -229,6 +246,14 @@ export class Renderer {
   reload(layerId: string): void {
     const src = this.map.getSource(sourceId(layerId)) as GeoJSONSource | undefined;
     void src?.setData(this.collection(layerId));
+  }
+
+  private issues: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+  setIssues(features: Feature[]): void {
+    this.issues = { type: 'FeatureCollection', features };
+    const src = this.map.getSource(ISSUES_SOURCE) as GeoJSONSource | undefined;
+    void src?.setData(this.issues);
   }
 
   setOverlay(features: Feature[]): void {

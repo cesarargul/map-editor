@@ -633,3 +633,118 @@ declare global {
     mapEditorCore: typeof import('@map-editor/core');
   }
 }
+
+// --- Validación de geometrías ------------------------------------------------------------------
+
+async function openValidation(page: Page) {
+  await loadSample(page, 'errores_geometria.geojson');
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').click();
+  const panel = page.locator('me-issues-panel');
+  await panel.locator('button:has-text("Validar")').click();
+  await expect(panel.locator('.badge.error')).toHaveText('2');
+  await expect(panel.locator('.badge.warning')).toHaveText('7');
+  return panel;
+}
+
+const summary = (page: Page) => page.evaluate(() => window.editor.getValidationSummary());
+
+test('validación: detecta los errores, va a una incidencia y la arregla con deshacer', async ({ page }) => {
+  const panel = await openValidation(page);
+  await expect(page.locator('me-toolbar .issues .count')).toHaveText('9');
+  for (const rule of ['ring-self-intersection', 'hole-outside', 'ring-orientation', 'duplicate-vertex', 'spike', 'line-self-intersection', 'tiny-geometry', 'duplicate-feature']) {
+    await expect(panel.locator(`section[data-rule="${rule}"]`)).toHaveCount(1);
+  }
+
+  // Ir a la incidencia: selecciona la entidad y marca el punto en el mapa
+  await panel.locator('section[data-rule="ring-self-intersection"] li').click();
+  await expect(panel.locator('li.active')).toHaveCount(1);
+  const sel = await page.evaluate(() => {
+    const s = window.editor.getSelection()[0]!;
+    return window.editor.store.getFeature(s.layerId, s.featureId)!.properties['nombre'];
+  });
+  expect(sel).toBe('Pajarita (se corta a sí mismo)');
+  // los anillos que se cortan no tienen arreglo automático
+  await expect(panel.locator('section[data-rule="ring-self-intersection"] li button:has-text("Arreglar")')).toHaveCount(0);
+
+  // Arreglar las dos de vértice repetido de una vez y deshacer en un paso
+  await panel.locator('section[data-rule="duplicate-vertex"] button:has-text("Arreglar todas (2)")').click();
+  await expect(panel.locator('section[data-rule="duplicate-vertex"]')).toHaveCount(0);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~2');
+  // al quitar el vértice repetido, las dos siguen siendo iguales: la copia sigue marcada
+  await expect(panel.locator('section[data-rule="duplicate-feature"]')).toHaveCount(1);
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect(panel.locator('section[data-rule="duplicate-vertex"] li')).toHaveCount(2);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveCount(0);
+
+  // Orientación: el arreglo automático marca la entidad como modificada
+  await panel.locator('section[data-rule="ring-orientation"] li button:has-text("Arreglar")').click();
+  await expect(panel.locator('section[data-rule="ring-orientation"]')).toHaveCount(0);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
+
+  // Borrar la copia duplicada
+  await panel.locator('section[data-rule="duplicate-feature"] li button:has-text("Arreglar")').click();
+  await expect(page.locator('me-layer-panel .badge.deleted')).toHaveText('−1');
+  // −1 orientación, −1 duplicada y −1 vértice repetido (el de la copia borrada)
+  expect(await summary(page)).toMatchObject({ errors: 2, warnings: 4 });
+});
+
+test('validación: se mantiene al día al editar y las ignoradas se recuerdan al recuperar la sesión', async ({ page }) => {
+  const panel = await openValidation(page);
+  // Corregir a mano el pico (editar el vértice desde la API, como haría la tabla de vértices)
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    const f = window.editor.store.getFeatures(l.id).find((x) => x.properties['nombre'] === 'Línea con pico')!;
+    window.editor.deleteVertex(l.id, f.id, [2]);
+  });
+  await expect(panel.locator('section[data-rule="spike"]')).toHaveCount(0);
+
+  // Ignorar la línea minúscula: desaparece de la lista y del recuento
+  await panel.locator('section[data-rule="tiny-geometry"] li button[aria-label="Ignorar"]').click();
+  await expect(panel.locator('section[data-rule="tiny-geometry"]')).toHaveCount(0);
+  await expect(panel.locator('.badge.ignored')).toHaveText('1');
+  await panel.locator('label:has-text("Ver ignoradas") input').check();
+  await expect(panel.locator('li.ignored')).toHaveCount(1);
+
+  const saved = page.evaluate(() => new Promise((r) => window.editor.on('autosaved', r)));
+  await saved;
+  await page.reload();
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('map-editor .banner button.primary').click();
+  await expect(page.locator('me-layer-panel li')).toHaveCount(1);
+  await page.evaluate(() => window.editor.validate());
+  expect(await summary(page)).toMatchObject({ errors: 2, warnings: 5, ignored: 1 });
+});
+
+test('validación: tolerancias XY y Z y reglas en la configuración', async ({ page }) => {
+  const panel = await openValidation(page);
+  await panel.locator('button[aria-label="Configurar la validación"]').click();
+  const dlg = page.locator('me-validation-settings');
+  await expect(dlg.locator('#xyTolerance')).toHaveValue('0.001');
+  await expect(dlg.locator('#zTolerance')).toHaveValue('0.001');
+  // Desactivar la regla de orientación y subir la longitud mínima
+  await dlg.locator('label:has-text("Orientación del anillo") input').uncheck();
+  await dlg.locator('#minLength').fill('0.001');
+  await dlg.locator('#xyTolerance').fill('0.0005');
+  await dlg.locator('button:has-text("Guardar")').click();
+  await expect(dlg).toHaveCount(0);
+  // Se vuelve a validar sola con la configuración nueva
+  await expect(panel.locator('section[data-rule="ring-orientation"]')).toHaveCount(0);
+  await expect(panel.locator('section[data-rule="tiny-geometry"]')).toHaveCount(0);
+  const cfg = await page.evaluate(() => window.editor.getValidationConfig());
+  expect(cfg).toMatchObject({ xyTolerance: 0.0005, zTolerance: 0.001, minLength: 0.001, rules: { 'ring-orientation': false } });
+});
+
+test('validación: avisa al descargar una capa con errores y descarga el informe', async ({ page }) => {
+  const panel = await openValidation(page);
+  const [report] = await Promise.all([page.waitForEvent('download'), panel.locator('select[aria-label="Descargar informe"]').selectOption('csv')]);
+  expect(report.suggestedFilename()).toMatch(/^incidencias-.*\.csv$/);
+  const csv = readFileSync((await report.path())!, 'utf8');
+  expect(csv.split('\r\n').filter(Boolean)).toHaveLength(10); // cabecera + 9
+
+  let asked = '';
+  page.once('dialog', (d) => ((asked = d.message()), void d.dismiss()));
+  await page.locator('me-layer-panel button[aria-label="Descargar capa"]').click();
+  await page.locator('me-export-dialog button.primary').click();
+  await expect.poll(() => asked).toContain('2 errores');
+  await expect(page.locator('me-export-dialog')).toHaveCount(1); // cancelado: no se descarga
+});

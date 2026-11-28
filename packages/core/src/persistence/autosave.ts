@@ -1,3 +1,4 @@
+import type { ValidationConfig } from '../quality/types.js';
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
 import type { HistoryEntry } from '../store/store.js';
 import type { EditorFeature, LayerInfo } from '../types.js';
@@ -33,6 +34,8 @@ export interface SavedSession {
   view?: SavedView;
   layers: Array<{ info: LayerInfo; features: EditorFeature[] }>;
   history?: { undo: HistoryEntry[]; redo: HistoryEntry[] };
+  /** Configuración de la validación e incidencias ignoradas. */
+  validation?: { config: Partial<ValidationConfig>; ignored: string[] };
 }
 
 export interface SessionSummary {

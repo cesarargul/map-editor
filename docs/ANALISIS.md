@@ -25,6 +25,7 @@ Editor web de capas vectoriales sobre **MapLibre GL JS**, en **TypeScript**, reu
 - **B · Geometría avanzada:** dividir línea, cortar polígono, unir, rotar/escalar, continuar e invertir línea.
 - **C · Productividad:** copiar/pegar entre capas con mapeo de atributos, medir 2D/3D, entrada numérica de distancia/ángulo, offset/buffer.
 - **D · Calidad/topología:** validación de geometrías, extremos sueltos, cruces sin nodo, edición topológica de vértices compartidos.
+  - Validación (hecha): reglas solo geométricas, de uso general; errores y avisos; arreglos automáticos opcionales (la orientación RFC 7946 se marca y se corrige a petición, para que el usuario sea consciente de qué entidades cambian); tolerancias XY y Z configurables; validación manual y luego incremental por entidad editada; incidencias ignoradas guardadas en la sesión; aviso (sin bloqueo) al exportar capas con errores.
 
 ## Snapping
 

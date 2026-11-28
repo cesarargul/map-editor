@@ -1,5 +1,5 @@
 import { InjectionToken, makeEnvironmentProviders, type EnvironmentProviders } from '@angular/core';
-import type { BasemapDef, SnapConfig } from '@map-editor/web-component';
+import type { BasemapDef, SnapConfig, ValidationConfig } from '@map-editor/web-component';
 
 /** Valores por defecto para todos los `<me-map-editor>` de la aplicación. */
 export interface MapEditorConfig {
@@ -14,6 +14,8 @@ export interface MapEditorConfig {
   basemap?: string;
   basemaps?: BasemapDef[];
   snapping?: Partial<SnapConfig>;
+  /** Tolerancias XY/Z y reglas de la validación de geometrías. */
+  validation?: Partial<ValidationConfig>;
 }
 
 export const MAP_EDITOR_CONFIG = new InjectionToken<MapEditorConfig>('MAP_EDITOR_CONFIG', {
