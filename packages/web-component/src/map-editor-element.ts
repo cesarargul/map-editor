@@ -334,6 +334,44 @@ export class MapEditorElement extends LitElement {
       .maplibregl-ctrl-bottom-right {
         bottom: 0;
       }
+      /* Controles de MapLibre (zoom, brújula, atribución, escala) con los colores del tema */
+      .maplibregl-ctrl-group {
+        background: var(--me-bg);
+      }
+      .maplibregl-ctrl-group:not(:empty) {
+        box-shadow: var(--me-shadow);
+      }
+      .maplibregl-ctrl-group button + button {
+        border-top-color: var(--me-border);
+      }
+      .maplibregl-ctrl button .maplibregl-ctrl-icon,
+      .maplibregl-ctrl-attrib-button {
+        filter: var(--me-ctrl-icon-filter);
+      }
+      @media (hover: hover) {
+        .maplibregl-ctrl button:not(:disabled):hover {
+          background-color: var(--me-bg-alt);
+        }
+      }
+      .maplibregl-ctrl.maplibregl-ctrl-attrib {
+        background-color: color-mix(in srgb, var(--me-bg) 70%, transparent);
+        color: var(--me-fg);
+      }
+      @media screen {
+        .maplibregl-ctrl-attrib.maplibregl-compact {
+          background-color: var(--me-bg);
+          color: var(--me-fg);
+        }
+      }
+      .maplibregl-ctrl-attrib a {
+        color: var(--me-fg);
+        opacity: 0.85;
+      }
+      .maplibregl-ctrl-scale {
+        background-color: color-mix(in srgb, var(--me-bg) 75%, transparent);
+        border-color: var(--me-fg);
+        color: var(--me-fg);
+      }
       @media (max-width: 640px) {
         .table {
           height: min(48vh, 380px);

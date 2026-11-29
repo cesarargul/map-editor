@@ -15,6 +15,8 @@ export const theme = css`
     --me-new: #2ecc71;
     --me-modified: #ff7f0e;
     --me-deleted: #e74c3c;
+    /* Iconos de los controles de MapLibre (imágenes oscuras): se invierten en el tema oscuro */
+    --me-ctrl-icon-filter: none;
     --me-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     font-family: var(--me-font);
     font-size: 13px;
@@ -28,6 +30,7 @@ export const theme = css`
       --me-fg-muted: #9aa5b0;
       --me-border: #3a424c;
       --me-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+      --me-ctrl-icon-filter: invert(1) hue-rotate(180deg);
     }
   }
   :host([theme='dark']) {
@@ -37,6 +40,7 @@ export const theme = css`
     --me-fg-muted: #9aa5b0;
     --me-border: #3a424c;
     --me-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+    --me-ctrl-icon-filter: invert(1) hue-rotate(180deg);
   }
 `;
 
