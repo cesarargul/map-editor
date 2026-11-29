@@ -286,13 +286,16 @@ export class MeVertexTable extends EditorConsumer {
     if (d && 'ref' in d) this.editor?.highlightPart(d.ref.layerId, d.ref.featureId, null);
   }
 
-  /** Cambia la parte mostrada (desde el selector). */
+  /** Cambia la parte mostrada (desde el selector) y la encuadra en el mapa. */
   private choosePart(key: string): void {
     if (key === this.partKey) return;
     this.partKey = key;
     this.page = 0;
     const d = this.data;
-    if (d && 'ref' in d) this.editor?.focusVertex(d.ref.layerId, d.ref.featureId, null); // el vértice marcado era de otra parte
+    if (!d || !('ref' in d)) return;
+    this.editor?.focusVertex(d.ref.layerId, d.ref.featureId, null); // el vértice marcado era de otra parte
+    const part = d.parts.find((p) => p.key === key);
+    if (part) this.editor?.zoomToPart(d.ref.layerId, d.ref.featureId, part.prefix);
   }
 
   override render() {

@@ -840,8 +840,17 @@ test('tabla de vértices: selector en árbol de partes (polígonos y anillos int
   await expect(picker).toHaveValue('0,0');
   await expect(rows).toHaveCount(6);
   await expect(table.locator('header')).toContainText('6 vértices de 19');
+  const zoomBefore = await page.evaluate(() => window.editor.map.getZoom());
   await picker.selectOption('0,1');
   await expect(rows).toHaveCount(5);
+  // Elegir una parte en la lista la encuadra en el mapa (el anillo interior es más pequeño: acerca)
+  await expect.poll(() => page.evaluate(() => window.editor.map.getZoom())).toBeGreaterThan(zoomBefore + 1);
+  const fits = await page.evaluate((r) => {
+    const ring = (window.editor.store.getFeature(r.layerId, r.featureId)!.geometry as unknown as { coordinates: number[][][][] }).coordinates[0]![1]!;
+    const b = window.editor.map.getBounds();
+    return ring.every((c) => b.contains(c as [number, number]));
+  }, ref);
+  expect(fits).toBe(true);
   await expect(rows.first().locator('td.num')).toHaveText('1');
   await expect(table.locator('header')).toContainText('5 vértices de 19');
   // La parte elegida se resalta en el mapa

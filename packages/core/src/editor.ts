@@ -578,6 +578,14 @@ export class MapEditor {
     this.redraw();
   }
 
+  /** Encuadra una parte de una entidad (un anillo o una línea, por su prefijo de ruta, como en `describeParts`). */
+  zoomToPart(layerId: string, featureId: string, prefix: number[]): void {
+    const g = this.store.getFeature(layerId, featureId)?.geometry;
+    const part = g ? linearParts(g).find((p) => samePath(p.prefix, prefix)) : undefined;
+    const b = part ? bbox({ type: 'LineString', coordinates: part.coords }) : null;
+    if (b) this.fitBounds(b, 20); // los anillos interiores pueden ser muy pequeños
+  }
+
   /** Coordenadas de la parte resaltada (para dibujarla). */
   private highlightedCoords(): Position[] | null {
     const h = this.highlightedPart;
@@ -1411,9 +1419,9 @@ export class MapEditor {
     return b;
   }
 
-  private fitBounds(b: [number, number, number, number]): void {
+  private fitBounds(b: [number, number, number, number], maxZoom = 18): void {
     if (b[0] === b[2] && b[1] === b[3]) this.map.easeTo({ center: [b[0], b[1]], zoom: Math.max(this.map.getZoom(), 16) });
-    else this.map.fitBounds(b, { padding: 60, maxZoom: 18, duration: 600 });
+    else this.map.fitBounds(b, { padding: 60, maxZoom, duration: 600 });
   }
 
   private async initAutosave(): Promise<void> {
