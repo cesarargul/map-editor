@@ -8,9 +8,11 @@ export const ISSUES_SOURCE = 'me-issues';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-issues', 'me-overlay-fill', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
+/** Color de la parte resaltada desde la tabla de vértices. */
+export const PART_COLOR = '#00b8d4';
 const STATUS_COLOR: ExpressionSpecification = ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', 'transparent'];
 
 export const sourceId = (layerId: string) => `me-src-${layerId}`;
@@ -75,6 +77,15 @@ export class Renderer {
     const kind = (k: string | string[]): ExpressionSpecification =>
       Array.isArray(k) ? ['in', ['get', 'kind'], ['literal', k]] : ['==', ['get', 'kind'], k];
     add({ id: 'me-overlay-fill', type: 'fill', source: OVERLAY_SOURCE, filter: kind('sketch-fill'), paint: { 'fill-color': SELECTED_COLOR, 'fill-opacity': 0.15 } });
+    // Parte (anillo o línea) elegida en la tabla de vértices
+    add({
+      id: 'me-overlay-part',
+      type: 'line',
+      source: OVERLAY_SOURCE,
+      filter: kind('part'),
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': PART_COLOR, 'line-width': this.coarse ? 10 : 8, 'line-opacity': 1 },
+    });
     add({
       id: 'me-overlay-line',
       type: 'line',

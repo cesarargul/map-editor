@@ -2,7 +2,7 @@ import type { Feature, Geometry, Position } from 'geojson';
 import * as maplibregl from 'maplibre-gl';
 import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEvent, type StyleSpecification } from 'maplibre-gl';
 import { transformPosition } from './crs/crs.js';
-import { bbox, getSegments, getVertex, getVertices, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
+import { bbox, getSegments, linearParts, getVertex, getVertices, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
 import { memorySource, readFiles, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
 import { FID, OVERLAY_SOURCE, Renderer, sourceId, toRenderFeature } from './map/renderer.js';
@@ -151,6 +151,8 @@ export class MapEditor {
   private previewed = new Set<string>();
   private readonly validator: Validator;
   private focusedIssue: string | null = null;
+  /** Parte resaltada (tabla de vértices): entidad y prefijo de ruta. */
+  private highlightedPart: { layerId: string; featureId: string; prefix: number[] } | null = null;
 
   constructor(options: MapEditorOptions) {
     this.options = options;
@@ -431,6 +433,7 @@ export class MapEditor {
     }
     this.tool.deactivate();
     this.tool = next;
+    this.highlightedPart = null;
     this.tool.activate(this.context);
     this.lastSnap = null;
     this.updateCursor();
@@ -561,6 +564,28 @@ export class MapEditor {
       const v = geometry && getVertex(geometry, path);
       if (v && !this.map.getBounds().contains([v[0]!, v[1]!])) this.map.easeTo({ center: [v[0]!, v[1]!], duration: 300 });
     }
+  }
+
+  /**
+   * Resalta en el mapa una parte de una entidad (un anillo o una línea, por su prefijo de ruta, como en
+   * `describeParts`), o quita el resaltado con `null`. Se quita solo al cambiar la selección o la herramienta.
+   */
+  highlightPart(layerId: string, featureId: string, prefix: number[] | null): void {
+    const next = prefix ? { layerId, featureId, prefix: [...prefix] } : null;
+    const cur = this.highlightedPart;
+    if (cur === next || (cur && next && cur.layerId === next.layerId && cur.featureId === next.featureId && samePath(cur.prefix, next.prefix))) return;
+    this.highlightedPart = next;
+    this.redraw();
+  }
+
+  /** Coordenadas de la parte resaltada (para dibujarla). */
+  private highlightedCoords(): Position[] | null {
+    const h = this.highlightedPart;
+    if (!h) return null;
+    const g = this.store.getFeature(h.layerId, h.featureId)?.geometry;
+    if (!g) return null;
+    const part = linearParts(g).find((p) => samePath(p.prefix, h.prefix));
+    return part && part.coords.length > 1 ? part.coords : null;
   }
 
   /** Acerca el mapa a un vértice (como mínimo al zoom 17). */
@@ -815,6 +840,7 @@ export class MapEditor {
     if (same) return;
     for (const r of this.selection) this.setFeatureState(r, { selected: false });
     this.selection = next;
+    this.highlightedPart = null;
     for (const r of next) this.setFeatureState(r, { selected: true });
     if (this.tool instanceof SelectTool) this.tool.focusVertex(null); // el vértice marcado era de la selección anterior
     if (next.length && next.every((r) => r.layerId === next[0]!.layerId)) this.setActiveLayer(next[0]!.layerId);
@@ -1208,6 +1234,8 @@ export class MapEditor {
       this.redrawQueued = false;
       if (this.destroyed || !this.map.getSource(OVERLAY_SOURCE)) return;
       const features: Feature[] = this.tool.overlay();
+      const part = this.highlightedCoords();
+      if (part) features.unshift({ type: 'Feature', geometry: { type: 'LineString', coordinates: part }, properties: { kind: 'part' } });
       const s = this.lastSnap;
       if (s && this.tool.snapRequest()) {
         features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: s.coord }, properties: { kind: 'snap', snapType: s.type, zConflict: !!s.zConflict } });

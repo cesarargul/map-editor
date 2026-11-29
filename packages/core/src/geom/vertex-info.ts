@@ -27,7 +27,7 @@ export type VertexKind = 'point' | 'endpoint' | 'vertex';
 /** Información de un vértice para mostrarla en una tabla. Las coordenadas están en WGS84. */
 export interface VertexRow {
   path: VertexPath;
-  /** Parte de la geometría a la que pertenece ('' si solo hay una): «Línea 2», «Exterior», «Hueco 1»… */
+  /** Parte a la que pertenece ('' si solo hay una): «Línea 2», «Anillo exterior», «Anillo interior 1»… */
   part: string;
   /** Posición dentro de su parte (empieza en 1). */
   index: number;
@@ -41,20 +41,67 @@ export interface VertexRow {
   hasNext: boolean;
 }
 
-function partLabel(geometry: Geometry, prefix: number[]): string {
+/**
+ * Nombre de una parte con los términos de OGC Simple Features: «Anillo exterior», «Anillo interior 1»,
+ * «Polígono 2 · Anillo exterior», «Línea 3». '' si la geometría solo tiene una parte.
+ */
+export function partLabel(geometry: Geometry, prefix: number[]): string {
+  const ring = (r: number) => (r === 0 ? 'Anillo exterior' : `Anillo interior ${r}`);
   switch (geometry.type) {
     case 'MultiLineString':
-      return `Línea ${prefix[0]! + 1}`;
+      return geometry.coordinates.length > 1 ? `Línea ${prefix[0]! + 1}` : '';
     case 'Polygon':
-      return prefix[0] === 0 ? (geometry.coordinates.length > 1 ? 'Exterior' : '') : `Hueco ${prefix[0]}`;
+      return geometry.coordinates.length > 1 ? ring(prefix[0]!) : '';
     case 'MultiPolygon': {
       const poly = geometry.coordinates[prefix[0]!]!;
-      const ring = prefix[1] === 0 ? 'Exterior' : `Hueco ${prefix[1]}`;
-      return geometry.coordinates.length > 1 ? `Polígono ${prefix[0]! + 1} · ${ring}` : poly.length > 1 ? ring : '';
+      if (geometry.coordinates.length > 1) return `Polígono ${prefix[0]! + 1} · ${ring(prefix[1]!)}`;
+      return poly.length > 1 ? ring(prefix[1]!) : '';
     }
     default:
       return '';
   }
+}
+
+/** Parte de una geometría (línea de una multilínea o anillo de un polígono), para elegirla en un árbol. */
+export interface PartInfo {
+  /** Ruta de la parte (prefijo de las rutas de sus vértices): `[i]` en multilíneas, `[anillo]` o `[polígono, anillo]`. */
+  prefix: number[];
+  /** Clave estable (`prefix.join(',')`). */
+  key: string;
+  kind: 'line' | 'exterior' | 'interior';
+  /** Polígono al que pertenece (0 si es un Polygon), o índice de la línea. */
+  group: number;
+  /** Número de anillo interior (1, 2…) o 0 si es el exterior o una línea. */
+  ring: number;
+  /** Nombre completo: «Polígono 2 · Anillo interior 1». */
+  label: string;
+  /** Vértices editables (sin el de cierre). */
+  vertexCount: number;
+  /** Longitud o perímetro horizontal (m). */
+  length: number;
+}
+
+/** Partes de una geometría en orden (vacío en puntos y en líneas o polígonos simples sin huecos). */
+export function describeParts(geometry: Geometry | null): PartInfo[] {
+  if (!geometry) return [];
+  const parts = linearParts(geometry);
+  if (parts.length < 2) return [];
+  const multiPoly = geometry.type === 'MultiPolygon';
+  return parts.map((p) => {
+    let length = 0;
+    for (let i = 1; i < p.coords.length; i++) length += haversine(p.coords[i - 1]!, p.coords[i]!);
+    const ring = p.closed ? p.prefix[p.prefix.length - 1]! : 0;
+    return {
+      prefix: p.prefix,
+      key: p.prefix.join(','),
+      kind: !p.closed ? 'line' : ring === 0 ? 'exterior' : 'interior',
+      group: multiPoly ? p.prefix[0]! : p.closed ? 0 : p.prefix[0]!,
+      ring,
+      label: partLabel(geometry, p.prefix),
+      vertexCount: Math.max(0, p.closed ? p.coords.length - 1 : p.coords.length),
+      length,
+    };
+  });
 }
 
 /**

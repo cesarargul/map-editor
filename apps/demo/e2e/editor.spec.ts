@@ -791,3 +791,87 @@ test('filtro de capas por nombre: siempre visible, según se escribe, sin tildes
   await input.press('Escape');
   await expect(panel.locator('li')).toHaveCount(6);
 });
+
+/** Multipolígono de prueba: polígono 1 con 2 anillos interiores (5 y 4 vértices) y polígono 2 sin huecos. */
+async function multiPolygonWithHoles(page: Page) {
+  return page.evaluate(() => {
+    const sq = (x: number, y: number, s: number, n = 4) => {
+      const r: number[][] = [];
+      for (let i = 0; i < n; i++) {
+        const a = (Math.PI * 2 * i) / n;
+        r.push([x + s * Math.cos(a), y + s * Math.sin(a)]);
+      }
+      r.push([...r[0]!]);
+      return r;
+    };
+    const layer = window.editor.createLayer('Manzanas', 'Polygon');
+    let id = '';
+    window.editor.store.transact('prueba', (tx) => {
+      id = tx.add(layer.id, {
+        type: 'MultiPolygon',
+        coordinates: [
+          [sq(-3.7, 40.4, 0.004, 6), sq(-3.701, 40.4, 0.001, 5).reverse(), sq(-3.698, 40.4, 0.001).reverse()],
+          [sq(-3.69, 40.4, 0.002)],
+        ],
+      });
+    });
+    window.editor.zoomToLayer(layer.id);
+    window.editor.setSelection([{ layerId: layer.id, featureId: id }]);
+    window.editor.setTool('vertices');
+    return { layerId: layer.id, featureId: id };
+  });
+}
+
+test('tabla de vértices: selector en árbol de partes (polígonos y anillos interiores) sincronizado con el mapa', async ({ page }) => {
+  const ref = await multiPolygonWithHoles(page);
+  const table = page.locator('me-vertex-table');
+  const picker = table.locator('select[aria-label="Parte de la geometría"]');
+  const rows = table.locator('tbody tr');
+  await expect(picker).toBeVisible();
+  await expect(table.locator('.part-picker')).toContainText('MultiPolygon · 2 polígonos · 2 anillos interiores');
+  // Árbol: un grupo por polígono con su exterior y sus interiores
+  const tree = await picker.evaluate((s: HTMLSelectElement) => [...s.querySelectorAll('optgroup')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent!.trim())]));
+  expect(tree).toEqual([
+    ['Polígono 1 · 2 anillos interiores', ['Anillo exterior · 6 vértices', '└ Anillo interior 1 · 5 vértices', '└ Anillo interior 2 · 4 vértices']],
+    ['Polígono 2', ['Anillo exterior · 4 vértices']],
+  ]);
+
+  // Por defecto, el anillo exterior del primer polígono; la numeración empieza en 1 en cada anillo
+  await expect(picker).toHaveValue('0,0');
+  await expect(rows).toHaveCount(6);
+  await expect(table.locator('header')).toContainText('6 vértices de 19');
+  await picker.selectOption('0,1');
+  await expect(rows).toHaveCount(5);
+  await expect(rows.first().locator('td.num')).toHaveText('1');
+  await expect(table.locator('header')).toContainText('5 vértices de 19');
+  // La parte elegida se resalta en el mapa
+  await expect
+    .poll(() => page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-overlay-part'] }).length))
+    .toBeGreaterThan(0);
+
+  // Editar un vértice del anillo interior cambia ese anillo
+  const x = rows.first().locator('input[aria-label^="X del vértice 1"]');
+  await expect(x).toHaveCount(0); // la capa es WGS84: Longitud
+  const lon = rows.first().locator('input[aria-label^="Longitud del vértice 1 (Polígono 1 · Anillo interior 1)"]');
+  await lon.fill('-3.70105');
+  await lon.blur();
+  await expect
+    .poll(() => page.evaluate((r) => (window.editor.store.getFeature(r.layerId, r.featureId)!.geometry as unknown as { coordinates: number[][][][] }).coordinates[0]![1]![0]![0], ref))
+    .toBeCloseTo(-3.70105, 7);
+
+  // Marcar un vértice de otra parte (como al tocarlo en el mapa) cambia el selector a esa parte
+  await page.evaluate((r) => window.editor.focusVertex(r.layerId, r.featureId, [1, 0, 2]), ref);
+  await expect(picker).toHaveValue('1,0');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(2)).toHaveClass(/active/);
+
+  // Una geometría de una sola parte no muestra el selector
+  await page.evaluate(() => {
+    const l = window.editor.createLayer('Simple', 'Polygon');
+    let id = '';
+    window.editor.store.transact('x', (tx) => (id = tx.add(l.id, { type: 'Polygon', coordinates: [[[-3.7, 40.41], [-3.69, 40.41], [-3.69, 40.42], [-3.7, 40.41]]] })));
+    window.editor.setSelection([{ layerId: l.id, featureId: id }]);
+  });
+  await expect(rows).toHaveCount(3);
+  await expect(picker).toHaveCount(0);
+});
