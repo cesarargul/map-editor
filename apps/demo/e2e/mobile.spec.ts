@@ -264,3 +264,22 @@ test('móvil: panel de validación (ir a una incidencia, plegar y cerrar)', asyn
   await panel.locator('button[aria-label="Cerrar la validación"]').tap();
   await expect(panel).toHaveCount(0);
 });
+
+test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    for (let i = 1; i <= 12; i++) window.editor.createLayer(`Capa ${i} ${i % 3 ? 'red' : 'calles'}`, 'LineString');
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  const input = panel.locator('input[aria-label="Filtrar capas por nombre"]');
+  await expect(input).toBeInViewport();
+  await input.tap();
+  await input.pressSequentially('calles');
+  await expect(panel.locator('li')).toHaveCount(4);
+  const clear = panel.locator('button[aria-label="Limpiar el filtro"]');
+  await expect(clear).toBeInViewport();
+  await clear.tap();
+  await expect(panel.locator('li')).toHaveCount(12);
+});

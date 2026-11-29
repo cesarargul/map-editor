@@ -748,3 +748,46 @@ test('validación: avisa al descargar una capa con errores y descarga el informe
   await expect.poll(() => asked).toContain('2 errores');
   await expect(page.locator('me-export-dialog')).toHaveCount(1); // cancelado: no se descarga
 });
+
+test('filtro de capas por nombre: siempre visible, según se escribe, sin tildes y con X para limpiar', async ({ page }) => {
+  const panel = page.locator('me-layer-panel');
+  const input = panel.locator('input[aria-label="Filtrar capas por nombre"]');
+  await expect(input).toHaveCount(0); // sin capas no hay nada que filtrar
+  await page.evaluate(() => {
+    for (const n of ['Tuberías de abastecimiento', 'Vía pública', 'Hidrantes', 'Parcelas catastrales', 'Viales urbanos']) window.editor.createLayer(n, 'LineString');
+  });
+  await expect(input).toBeVisible();
+  await expect(panel.locator('li')).toHaveCount(5);
+  await expect(panel.locator('button[aria-label="Limpiar el filtro"]')).toHaveCount(0);
+
+  await input.pressSequentially('via');
+  // Sin distinguir mayúsculas ni tildes: «via» encuentra «Vía pública» y «Viales urbanos»
+  await expect(panel.locator('li')).toHaveCount(2);
+  await expect(panel.locator('li .name')).toContainText(['Viales urbanos', 'Vía pública']); // la más reciente arriba
+  await expect(panel.locator('h3')).toHaveText('Capas (2 de 5)');
+  await input.fill('TUBER');
+  await expect(panel.locator('li')).toHaveCount(1);
+  await input.fill('zzz');
+  await expect(panel.locator('li')).toHaveCount(0);
+  await expect(panel.locator('.empty')).toContainText('Ninguna capa coincide con «zzz»');
+
+  // La X está dentro del cuadro y lo limpia
+  const clear = panel.locator('button[aria-label="Limpiar el filtro"]');
+  const ib = (await input.boundingBox())!;
+  const cb = (await clear.boundingBox())!;
+  expect(cb.x).toBeGreaterThanOrEqual(ib.x);
+  expect(cb.x + cb.width).toBeLessThanOrEqual(ib.x + ib.width);
+  expect(cb.y).toBeGreaterThanOrEqual(ib.y - 1);
+  expect(cb.y + cb.height).toBeLessThanOrEqual(ib.y + ib.height + 1);
+  await clear.click();
+  await expect(input).toHaveValue('');
+  await expect(input).toBeFocused();
+  await expect(panel.locator('li')).toHaveCount(5);
+
+  // Esc también limpia; las capas nuevas que coinciden aparecen al momento
+  await input.fill('hidr');
+  await page.evaluate(() => window.editor.createLayer('Hidrantes nuevos', 'Point'));
+  await expect(panel.locator('li')).toHaveCount(2);
+  await input.press('Escape');
+  await expect(panel.locator('li')).toHaveCount(6);
+});
