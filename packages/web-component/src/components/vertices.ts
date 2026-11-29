@@ -1,6 +1,6 @@
-import { css, html, nothing } from 'lit';
+import { css, html, nothing, unsafeCSS } from 'lit';
 import { live } from 'lit/directives/live.js';
-import { describeVertices, lengthM, transformPosition, type EditorFeature, type FeatureRef, type LayerInfo, type VertexRow } from '@map-editor/core';
+import { describeParts, describeVertices, lengthM, PART_COLOR, transformPosition, type EditorFeature, type FeatureRef, type LayerInfo, type PartInfo, type VertexRow } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -10,6 +10,8 @@ const KIND_LABEL = { point: 'Punto', endpoint: 'Extremo', vertex: 'Vértice' } a
 const PAGE_SIZE = 100;
 
 const samePath = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString('es-ES')} ${n === 1 ? one : many}`;
+const partKeyOf = (path: number[]) => path.slice(0, -1).join(',');
 const fmtM = (m: number) => (m >= 10000 ? `${(m / 1000).toFixed(3)} km` : `${m.toFixed(2)} m`);
 
 /** ¿Sabe proj4 convertir a este sistema? (algunos CRS de un WKT desconocido no se pueden usar). */
@@ -32,7 +34,13 @@ interface Data {
   ref: FeatureRef;
   layer: LayerInfo;
   feature: EditorFeature;
+  /** Vértices de la parte elegida (o de toda la geometría si solo tiene una parte). */
   rows: VertexRow[];
+  /** Total de vértices de la geometría. */
+  total: number;
+  /** Partes (anillos o líneas); vacío si la geometría solo tiene una. */
+  parts: PartInfo[];
+  part: PartInfo | null;
   crs: string;
   activeIndex: number;
 }
@@ -44,9 +52,12 @@ interface Data {
  * (o en WGS84) y solo se modifica lo que se edita.
  */
 export class MeVertexTable extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, wgs84: { state: true }, page: { state: true } };
+  static override properties = { ...EditorConsumer.properties, wgs84: { state: true }, page: { state: true }, partKey: { state: true } };
   declare wgs84: boolean;
   declare page: number;
+  /** Parte elegida en el selector (clave de `describeParts`). */
+  declare partKey: string | null;
+  private lastRefKey = '';
   private data: Data | { empty: string } | null = null;
   private lastActiveKey = '';
 
@@ -88,6 +99,19 @@ export class MeVertexTable extends EditorConsumer {
         align-items: center;
         gap: 8px;
         flex-wrap: wrap;
+      }
+      .part-picker {
+        display: flex;
+        align-items: center;
+        gap: 4px 8px;
+        flex-wrap: wrap;
+        flex: 1 0 100%;
+      }
+      .part-picker select {
+        max-width: 100%;
+        border-color: ${unsafeCSS(PART_COLOR)};
+        border-width: 2px;
+        font-weight: 600;
       }
       .badge.ro {
         background: var(--me-fg-muted);
@@ -191,6 +215,7 @@ export class MeVertexTable extends EditorConsumer {
     super();
     this.wgs84 = false;
     this.page = 0;
+    this.partKey = null;
     this.watch = ['selection-changed', 'features-changed', 'edit-state-changed', 'layers-changed', 'active-layer-changed'];
   }
 
@@ -216,13 +241,28 @@ export class MeVertexTable extends EditorConsumer {
       this.data = { empty: 'La entidad seleccionada no tiene geometría.' };
       return;
     }
-    const rows = describeVertices(feature.geometry);
+    const all = describeVertices(feature.geometry);
+    const parts = describeParts(feature.geometry);
     const active = ed.getEditState().activeVertexPath;
+    const activeKnown = !!active && all.some((r) => samePath(r.path, active));
+    const key = activeKnown ? `${ref.layerId}:${ref.featureId}:${active!.join(',')}` : '';
+
+    // Parte a mostrar: al cambiar de entidad, la primera (el anillo exterior); al marcar un vértice
+    // de otra parte (p. ej. tocándolo en el mapa), la suya.
+    const refKey = `${ref.layerId}:${ref.featureId}`;
+    if (refKey !== this.lastRefKey) {
+      this.lastRefKey = refKey;
+      this.partKey = null;
+      this.page = 0;
+    }
+    if (key && key !== this.lastActiveKey) this.partKey = partKeyOf(active!);
+    if (!parts.some((p) => p.key === this.partKey)) this.partKey = parts[0]?.key ?? null;
+    const part = parts.find((p) => p.key === this.partKey) ?? null;
+    const rows = part ? all.filter((r) => partKeyOf(r.path) === part.key) : all;
     const activeIndex = active ? rows.findIndex((r) => samePath(r.path, active)) : -1;
-    this.data = { ref, layer, feature, rows, crs: this.displayCrs(layer), activeIndex };
+    this.data = { ref, layer, feature, rows, total: all.length, parts, part, crs: this.displayCrs(layer), activeIndex };
 
     // Mostrar la página donde está el vértice activo cuando cambia (p. ej. al tocarlo en el mapa)
-    const key = activeIndex >= 0 ? `${ref.layerId}:${ref.featureId}:${active!.join(',')}` : '';
     if (key !== this.lastActiveKey && activeIndex >= 0) this.page = Math.floor(activeIndex / PAGE_SIZE);
     const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     if (this.page >= pages) this.page = pages - 1;
@@ -236,6 +276,23 @@ export class MeVertexTable extends EditorConsumer {
       this.lastActiveKey = key;
       if (key) this.renderRoot.querySelector('tr.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    // Resaltar en el mapa la parte elegida
+    if (d && 'ref' in d) this.editor?.highlightPart(d.ref.layerId, d.ref.featureId, d.part ? d.part.prefix : null);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    const d = this.data;
+    if (d && 'ref' in d) this.editor?.highlightPart(d.ref.layerId, d.ref.featureId, null);
+  }
+
+  /** Cambia la parte mostrada (desde el selector). */
+  private choosePart(key: string): void {
+    if (key === this.partKey) return;
+    this.partKey = key;
+    this.page = 0;
+    const d = this.data;
+    if (d && 'ref' in d) this.editor?.focusVertex(d.ref.layerId, d.ref.featureId, null); // el vértice marcado era de otra parte
   }
 
   override render() {
@@ -244,19 +301,18 @@ export class MeVertexTable extends EditorConsumer {
     if (!ed || !d) return nothing;
     if ('empty' in d) return html`${this.renderHeader()}<div class="empty muted">${d.empty}</div>`;
 
-    const { ref, layer, feature, rows, crs, activeIndex } = d;
+    const { ref, layer, feature, rows, crs, activeIndex, part } = d;
     const geo = GEOGRAPHIC.has(crs);
     const decimals = geo ? 7 : 3;
     const editable = layer.editable;
     const hasZ = layer.source.hasZ;
-    const hasParts = rows.some((r) => r.part !== '');
     const hasDist = rows.some((r) => r.dist !== null);
     const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     const slice = rows.slice(this.page * PAGE_SIZE, (this.page + 1) * PAGE_SIZE);
     const length = lengthM(feature.geometry);
 
     return html`
-      ${this.renderHeader(layer, feature, rows.length, length, pages)}
+      ${this.renderHeader(layer, feature, d.total, length, pages, d.parts, part)}
       <div class="scroll">
         <table aria-label="Vértices de la entidad seleccionada">
           <thead>
@@ -266,7 +322,6 @@ export class MeVertexTable extends EditorConsumer {
               <th>${geo ? 'Lat' : 'Y'}</th>
               <th>Z <small>m</small></th>
               <th><span class="visually">Acciones</span></th>
-              ${hasParts ? html`<th>Parte</th>` : nothing}
               <th>Tipo</th>
               ${hasDist ? html`<th>Δ <small>anterior</small></th><th>Σ <small>acumulada</small></th>` : nothing}
             </tr>
@@ -293,7 +348,6 @@ export class MeVertexTable extends EditorConsumer {
                       <button class="icon" title="Borrar vértice" aria-label="Borrar vértice ${rowLabel}" @click=${(e: Event) => (e.stopPropagation(), ed.deleteVertex(ref.layerId, ref.featureId, row.path))}>${icons.trash}</button>`
                     : nothing}
                 </td>
-                ${hasParts ? html`<td class="info" style="text-align:left">${row.part}</td>` : nothing}
                 <td class="info" style="text-align:left">${KIND_LABEL[row.kind]}</td>
                 ${hasDist ? html`<td class="info">${row.dist === null ? '' : fmtM(row.dist)}</td><td class="info">${row.dist === null ? '' : fmtM(row.cum)}</td>` : nothing}
               </tr>`;
@@ -304,14 +358,20 @@ export class MeVertexTable extends EditorConsumer {
     `;
   }
 
-  private renderHeader(layer?: LayerInfo, feature?: EditorFeature, count = 0, length = 0, pages = 1) {
+  private renderHeader(layer?: LayerInfo, feature?: EditorFeature, count = 0, length = 0, pages = 1, parts: PartInfo[] = [], part: PartInfo | null = null) {
     const geomType = feature?.geometry?.type;
     const projected = layer && canConvert(layer.source.crs) && !GEOGRAPHIC.has(layer.source.crs);
     return html`<header>
       <h3>Vértices${layer ? html` · ${layer.name}` : nothing}</h3>
       ${layer && feature
         ? html`<div class="meta-row">
-            <span class="muted">${geomType} · ${count} vértice${count === 1 ? '' : 's'}${length > 0 ? ` · ${fmtM(length)}` : ''}</span>
+            ${part ? this.renderPartPicker(feature, parts, part) : nothing}
+            <span class="muted"
+              >${part
+                ? html`${plural(part.vertexCount, 'vértice', 'vértices')} de ${count.toLocaleString('es-ES')} · ${part.kind === 'line' ? 'longitud' : 'perímetro'} ${fmtM(part.length)}
+                    (total ${fmtM(length)})`
+                : html`${geomType} · ${plural(count, 'vértice', 'vértices')}${length > 0 ? ` · ${fmtM(length)}` : ''}`}</span
+            >
             ${layer.editable ? nothing : html`<span class="badge ro" title="La capa está bloqueada">Solo lectura</span>`}
             ${layer.source.crs !== 'EPSG:4326' && canConvert(layer.source.crs)
               ? html`<select aria-label="Sistema de coordenadas" @change=${(e: Event) => (this.wgs84 = (e.target as HTMLSelectElement).value === 'wgs84')}>
@@ -331,6 +391,39 @@ export class MeVertexTable extends EditorConsumer {
         : nothing}
       <button class="icon close" title="Cerrar la tabla de vértices" aria-label="Cerrar tabla de vértices" @click=${() => this.fire('me-close-vertices')}>${icons.close}</button>
     </header>`;
+  }
+
+  /**
+   * Selector de la parte en forma de árbol: en multipolígonos, un grupo por polígono con su anillo
+   * exterior y sus anillos interiores; en polígonos, el exterior y sus interiores; en multilíneas, las líneas.
+   */
+  private renderPartPicker(feature: EditorFeature, parts: PartInfo[], part: PartInfo) {
+    const type = feature.geometry?.type;
+    const count = (p: PartInfo) => plural(p.vertexCount, 'vértice', 'vértices');
+    const name = (p: PartInfo) => (p.kind === 'line' ? `Línea ${p.group + 1}` : p.kind === 'exterior' ? 'Anillo exterior' : `\u2003└ Anillo interior ${p.ring}`);
+    const option = (p: PartInfo) => html`<option value=${p.key} ?selected=${p.key === part.key}>${name(p)} · ${count(p)}</option>`;
+    const interiors = parts.filter((p) => p.kind === 'interior').length;
+    let summary: string;
+    let options;
+    if (type === 'MultiPolygon') {
+      const groups = [...new Set(parts.map((p) => p.group))];
+      summary = `${plural(groups.length, 'polígono', 'polígonos')} · ${plural(interiors, 'anillo interior', 'anillos interiores')}`;
+      options = groups.map((g) => {
+        const own = parts.filter((p) => p.group === g);
+        const holes = own.length - 1;
+        return html`<optgroup label=${`Polígono ${g + 1}${holes ? ` · ${plural(holes, 'anillo interior', 'anillos interiores')}` : ''}`}>${own.map(option)}</optgroup>`;
+      });
+    } else if (type === 'MultiLineString') {
+      summary = plural(parts.length, 'línea', 'líneas');
+      options = parts.map(option);
+    } else {
+      summary = `1 anillo exterior · ${plural(interiors, 'anillo interior', 'anillos interiores')}`;
+      options = parts.map(option);
+    }
+    return html`<label class="part-picker" title=${`${type}: ${summary}`}>
+      <span class="muted">${type} · ${summary}</span>
+      <select aria-label="Parte de la geometría" @change=${(e: Event) => this.choosePart((e.target as HTMLSelectElement).value)}>${options}</select>
+    </label>`;
   }
 
   /** Celda numérica editable: solo se confirma al terminar de editar y un valor no válido se descarta. */

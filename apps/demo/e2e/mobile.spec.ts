@@ -283,3 +283,24 @@ test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
   await clear.tap();
   await expect(panel.locator('li')).toHaveCount(12);
 });
+
+test('móvil: tabla de vértices con selector de parte visible', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const ring = (x: number, s: number) => [[x, 40.4], [x + s, 40.4], [x + s, 40.4 + s], [x, 40.4 + s], [x, 40.4]];
+    const l = window.editor.createLayer('Parcela con patios', 'Polygon');
+    let id = '';
+    window.editor.store.transact('x', (tx) => (id = tx.add(l.id, { type: 'Polygon', coordinates: [ring(-3.7, 0.01), ring(-3.698, 0.002).reverse(), ring(-3.694, 0.002).reverse()] })));
+    window.editor.zoomToLayer(l.id);
+    window.editor.setSelection([{ layerId: l.id, featureId: id }]);
+  });
+  await page.locator('me-toolbar button[aria-label="Tabla de vértices"]').tap();
+  const picker = page.locator('me-vertex-table select[aria-label="Parte de la geometría"]');
+  await expect(picker).toBeInViewport();
+  const box = (await picker.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await picker.selectOption('2');
+  await expect(page.locator('me-vertex-table tbody tr')).toHaveCount(4);
+  await expect(page.locator('me-vertex-table .part-picker')).toContainText('Polygon · 1 anillo exterior · 2 anillos interiores');
+});
