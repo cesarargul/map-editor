@@ -186,6 +186,8 @@ API: `editor.validate({ scope })`, `getIssues()`, `getValidationSummary()`, `foc
 
 ## Paneles
 
+**Filtro de capas:** encima de la lista de capas hay siempre un cuadro para filtrarlas por nombre. Filtra según se escribe, sin distinguir mayúsculas ni tildes, y la cabecera indica cuántas se muestran («Capas (3 de 12)»). La X dentro del cuadro, o Esc, lo limpia.
+
 En escritorio, los paneles de capas y de atributos van en una columna y **cada uno tiene su propio scroll**. En pantallas estrechas (móvil) el botón de capas despliega la lista, y los atributos de la entidad seleccionada salen solos en una hoja inferior que aparece **plegada** (solo la cabecera, para no tapar el mapa); se despliega con la flecha y se cierra con la X hasta la siguiente selección. No aparece mientras se dibuja ni con la tabla de vértices abierta.
 
 ## Herramientas de dibujo y capa activa

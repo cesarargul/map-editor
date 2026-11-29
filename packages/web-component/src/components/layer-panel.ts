@@ -5,13 +5,18 @@ import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 
+/** Texto comparable: minúsculas y sin tildes (para filtrar «via» y encontrar «Vía»). */
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 const KIND_LABEL: Record<GeometryKind, string> = { Point: 'Puntos', LineString: 'Líneas', Polygon: 'Polígonos', Mixed: 'Mixta' };
 
 /** Panel de capas: visibilidad, capa activa, color, orden, exportar y abrir ficheros. */
 export class MeLayerPanel extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true } };
+  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true }, filter: { state: true } };
   declare renaming: string | null;
   declare creating: boolean;
+  /** Texto del filtro por nombre (se aplica según se escribe). */
+  declare filter: string;
 
   static override styles = [
     theme,
@@ -102,6 +107,31 @@ export class MeLayerPanel extends EditorConsumer {
       input[type='file'] {
         display: none;
       }
+      .filter {
+        position: relative;
+        padding: 0 8px 6px;
+      }
+      .filter input {
+        width: 100%;
+        padding-right: 34px;
+        -webkit-appearance: none;
+        appearance: none;
+      }
+      .filter input::-webkit-search-cancel-button {
+        display: none;
+      }
+      .filter .clear {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(calc(-50% - 3px));
+        padding: 4px;
+        color: var(--me-fg-muted);
+      }
+      .filter .clear svg {
+        width: 16px;
+        height: 16px;
+      }
       .defz {
         display: flex;
         align-items: center;
@@ -119,6 +149,7 @@ export class MeLayerPanel extends EditorConsumer {
     super();
     this.renaming = null;
     this.creating = false;
+    this.filter = '';
     this.watch = ['layers-changed', 'active-layer-changed', 'features-changed'];
   }
 
@@ -127,9 +158,11 @@ export class MeLayerPanel extends EditorConsumer {
     if (!ed) return html``;
     const layers = ed.getLayers().slice().reverse();
     const active = ed.getActiveLayerId();
+    const q = fold(this.filter.trim());
+    const shown = q ? layers.filter((l) => fold(l.name).includes(q)) : layers;
     return html`
       <header>
-        <h3>Capas</h3>
+        <h3>Capas${q ? ` (${shown.length} de ${layers.length})` : ''}</h3>
         <div>
           <button class="icon" title="Abrir ficheros" aria-label="Abrir ficheros" @click=${() => this.renderRoot.querySelector<HTMLInputElement>('input[type=file]')!.click()}>
             ${icons.upload}
@@ -145,13 +178,54 @@ export class MeLayerPanel extends EditorConsumer {
             )}
           </div>`
         : nothing}
-      ${layers.length
+      ${layers.length ? this.renderFilter() : nothing}
+      ${layers.length && !shown.length ? html`<p class="empty muted">Ninguna capa coincide con «${this.filter.trim()}».</p>` : nothing}
+      ${shown.length
         ? html`<ul>
-            ${layers.map((l, i) => this.renderLayer(l, l.id === active, i === 0, i === layers.length - 1))}
+            ${shown.map((l) => {
+              const i = layers.indexOf(l);
+              return this.renderLayer(l, l.id === active, i === 0, i === layers.length - 1);
+            })}
           </ul>`
-        : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o crea una capa nueva.</p>`}
+        : layers.length
+          ? nothing
+          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o crea una capa nueva.</p>`}
       ${this.renderDefaultZ(layers.find((l) => l.id === active))}
     `;
+  }
+
+  /** Filtro por nombre, siempre visible; se aplica según se escribe. */
+  private renderFilter() {
+    return html`<div class="filter" role="search">
+      <input
+        type="search"
+        placeholder="Filtrar capas por nombre"
+        aria-label="Filtrar capas por nombre"
+        enterkeyhint="search"
+        autocomplete="off"
+        .value=${this.filter}
+        @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)}
+        @keydown=${(e: KeyboardEvent) => {
+          if (e.key === 'Escape' && this.filter) {
+            e.stopPropagation();
+            this.filter = '';
+          }
+        }}
+      />
+      ${this.filter
+        ? html`<button
+            class="icon clear"
+            title="Limpiar el filtro"
+            aria-label="Limpiar el filtro"
+            @click=${() => {
+              this.filter = '';
+              this.renderRoot.querySelector<HTMLInputElement>('.filter input')?.focus();
+            }}
+          >
+            ${icons.close}
+          </button>`
+        : nothing}
+    </div>`;
   }
 
   /** Cota de los vértices nuevos que no se enganchan a nada (solo en la capa activa si es 3D). */
