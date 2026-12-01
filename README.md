@@ -24,7 +24,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Autoguardado en IndexedDB con recuperación de la sesión: capas, cambios, historial de deshacer y vista del mapa (ubicación, zoom y orientación; las sesiones antiguas sin vista encuadran las capas)
 - [x] Fase 2 (1.ª entrega): validación de geometrías con panel de incidencias, arreglos automáticos y tolerancias XY y Z
 - [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
-- [ ] Fase 3: geometría avanzada (dividir, unir, rotar…) y productividad (copiar/pegar, medir…)
+- [ ] Fase 3: geometría avanzada (en curso: menú Geometría e invertir línea; faltan continuar, dividir, rotar/escalar, unir, cortar) y productividad (copiar/pegar, medir…)
 - [ ] Fase 4: WMS dinámicos, proxy CORS, catálogo recolectado con IA y buscador
 
 ## Demo en línea
@@ -148,6 +148,16 @@ La herramienta **Vértices** (botón de lista en la barra, atajo `E`) funciona c
 - En una capa bloqueada la tabla es de solo lectura. La Z solo se edita en capas 3D.
 
 API: `editor.updateVertex(capa, entidad, ruta, { x, y, z }, crs)`, `deleteVertex`, `insertVertexAfter`, `focusVertex`, `zoomToVertex`, `highlightPart(capa, entidad, prefijo)`, y los cálculos puros `describeVertices(geometría)`, `describeParts(geometría)` y `lengthM(geometría)`.
+
+## Herramientas de geometría
+
+El botón **Geometría** de la barra abre un menú con las operaciones sobre geometrías, para que la barra no crezca con cada herramienta. Cada opción indica por qué no se puede usar en ese momento (no hay selección, la selección incluye polígonos, la capa está bloqueada…).
+
+- **Sobre la selección** (se aplican de golpe):
+  - **Invertir línea:** invierte el sentido de las líneas seleccionadas; el último vértice pasa a ser el primero y se conserva la Z. En una multilínea se invierte el recorrido completo.
+- **Herramientas** (se usan en el mapa): irán apareciendo en las próximas entregas (continuar y dividir línea, rotar y escalar, unir, cortar polígono). Mientras se usan, la barra inferior muestra la instrucción y los botones *Aplicar* y *Cancelar*, pensados para el móvil.
+
+Cada operación es una sola entrada del historial: se deshace de una vez. API: `editor.getCommands()`, `editor.runCommand(id)` y el evento `commands-changed`; para operaciones propias, `editor.applyEdit({ label, update, add, remove })` aplica cambios agrupados y `editor.getToolUnavailableReason(id)` explica por qué una herramienta no está disponible.
 
 ## Validación de geometrías
 

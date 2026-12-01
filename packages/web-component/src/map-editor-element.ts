@@ -59,6 +59,7 @@ export class MapEditorElement extends LitElement {
     attrExpanded: { state: true },
     recoverable: { state: true },
     issuesOpen: { state: true },
+    geometryOpen: { state: true },
     issuesCollapsed: { state: true },
     busyLabel: { state: true },
   };
@@ -84,6 +85,8 @@ export class MapEditorElement extends LitElement {
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
   declare issuesCollapsed: boolean;
+  /** Menú «Geometría» abierto. */
+  declare geometryOpen: boolean;
   declare tableOpen: boolean;
   declare panelOpen: boolean;
   /** Pantalla estrecha (móvil): los paneles se muestran como hoja inferior. */
@@ -175,6 +178,17 @@ export class MapEditorElement extends LitElement {
       me-attribute-panel {
         flex: 0 1 auto;
         min-height: 0;
+      }
+      /* Menú «Geometría»: junto a la barra de herramientas */
+      .geo-menu {
+        position: absolute;
+        top: 10px;
+        left: 64px;
+        width: min(330px, calc(100% - 140px));
+        max-height: calc(100% - 20px);
+        overflow: auto;
+        /* Por encima de los avisos: el menú lo ha abierto el usuario */
+        z-index: 26;
       }
       .side-toggle {
         position: absolute;
@@ -407,6 +421,13 @@ export class MapEditorElement extends LitElement {
         .toolbar {
           right: 54px;
         }
+        .geo-menu {
+          top: 62px;
+          left: 10px;
+          right: 10px;
+          width: auto;
+          max-height: calc(100% - 140px);
+        }
         .toasts {
           width: auto;
           left: 10px;
@@ -446,6 +467,7 @@ export class MapEditorElement extends LitElement {
     this.recoverable = null;
     this.issuesOpen = false;
     this.issuesCollapsed = false;
+    this.geometryOpen = false;
     this.busyLabel = null;
     this.whenReady = new Promise((r) => (this.resolveReady = r));
   }
@@ -498,6 +520,7 @@ export class MapEditorElement extends LitElement {
       ed.on('tool-changed', ({ tool }) => {
         // la herramienta «Vértices» abre su tabla abajo, en lugar de la validación
         if (tool === 'vertices') this.issuesOpen = false;
+        this.geometryOpen = false;
         this.requestUpdate();
       }),
       ed.on('validation-changed', () => this.requestUpdate()),
@@ -540,6 +563,10 @@ export class MapEditorElement extends LitElement {
       this.resolveReady(ed);
       this.emit('editor-ready', { editor: ed });
     });
+    // Tocar el mapa cierra el menú «Geometría»
+    const closeMenu = () => (this.geometryOpen = false);
+    container.addEventListener('pointerdown', closeMenu);
+    this.cleanup.push(() => container.removeEventListener('pointerdown', closeMenu));
     // Ajustar el mapa cuando cambie el tamaño del contenedor
     const ro = new ResizeObserver(() => ed.map.resize());
     ro.observe(container);
@@ -612,7 +639,12 @@ export class MapEditorElement extends LitElement {
                     .issuesOpen=${this.issuesOpen}
                     @me-open-snap-settings=${() => (this.dialog = { kind: 'snap' })}
                     @me-toggle-issues-panel=${() => this.toggleIssues()}
+                    .geometryOpen=${this.geometryOpen}
+                    @me-toggle-geometry-menu=${() => (this.geometryOpen = !this.geometryOpen)}
                   ></me-toolbar>`
+                : nothing}
+              ${this.geometryOpen && this.has('toolbar')
+                ? html`<me-geometry-menu class="geo-menu panel" .editor=${ed} @me-close-geometry-menu=${() => (this.geometryOpen = false)}></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
               <div class="bottom-left">

@@ -5,9 +5,10 @@ import { MeBasemapSwitcher, MeEditActions, MeStatusBar } from './components/misc
 import { MeToolbar } from './components/toolbar.js';
 import { MeVertexTable } from './components/vertices.js';
 import { MeIssuesPanel, MeValidationSettings } from './components/issues.js';
+import { GEOMETRY_TOOLS, MeGeometryMenu } from './components/geometry-menu.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS };
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
 
@@ -25,6 +26,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-vertex-table': MeVertexTable,
   'me-issues-panel': MeIssuesPanel,
   'me-validation-settings': MeValidationSettings,
+  'me-geometry-menu': MeGeometryMenu,
 };
 
 for (const [tag, ctor] of Object.entries(ELEMENTS)) {
@@ -46,5 +48,6 @@ declare global {
     'me-vertex-table': MeVertexTable;
     'me-issues-panel': MeIssuesPanel;
     'me-validation-settings': MeValidationSettings;
+    'me-geometry-menu': MeGeometryMenu;
   }
 }

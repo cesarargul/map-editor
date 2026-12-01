@@ -1,0 +1,151 @@
+import { css, html, nothing } from 'lit';
+import type { CommandId, ToolId } from '@map-editor/core';
+import { EditorConsumer } from '../base.js';
+import { icons } from '../icons.js';
+import { controls, theme } from '../styles.js';
+
+/** Herramientas de operación sobre geometrías (se activan y se usan en el mapa). */
+export const GEOMETRY_TOOLS: Array<{ id: ToolId; label: string; icon: keyof typeof icons; help: string }> = [];
+
+const COMMAND_ICON: Record<CommandId, keyof typeof icons> = {
+  'reverse-line': 'reverse',
+};
+
+/**
+ * Menú «Geometría»: acciones inmediatas sobre la selección (invertir, unir…) y herramientas de
+ * operación (dividir, cortar…). Muestra por qué no se puede usar cada una en este momento.
+ */
+export class MeGeometryMenu extends EditorConsumer {
+  static override styles = [
+    theme,
+    controls,
+    css`
+      :host {
+        display: block;
+      }
+      .menu {
+        padding: 6px 0;
+        max-height: inherit;
+        overflow: auto;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 6px 4px 12px;
+      }
+      h4 {
+        margin: 8px 12px 4px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--me-fg-muted);
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0 4px;
+      }
+      .item {
+        width: 100%;
+        text-align: left;
+        align-items: flex-start;
+        padding: 8px;
+        gap: 10px;
+      }
+      .item svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        margin-top: 1px;
+      }
+      .item span {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .item strong {
+        font-weight: 600;
+      }
+      .item small {
+        color: var(--me-fg-muted);
+        font-size: 12px;
+        white-space: normal;
+      }
+      .item[aria-pressed='true'] {
+        background: color-mix(in srgb, var(--me-primary) 14%, transparent);
+      }
+      /* Las no disponibles se ven atenuadas pero se lee el motivo */
+      .item:disabled {
+        opacity: 1;
+      }
+      .item:disabled strong,
+      .item:disabled svg {
+        opacity: 0.45;
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.watch = ['commands-changed', 'selection-changed', 'tool-changed', 'available-tools-changed', 'active-layer-changed', 'layers-changed'];
+  }
+
+  override render() {
+    const ed = this.editor;
+    if (!ed) return nothing;
+    const commands = ed.getCommands();
+    const tool = ed.getTool();
+    return html`<div class="menu" role="menu" aria-label="Herramientas de geometría" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.fire('me-close-geometry-menu')}>
+      <header>
+        <h3>Geometría</h3>
+        <button class="icon" aria-label="Cerrar el menú de geometría" @click=${() => this.fire('me-close-geometry-menu')}>${icons.close}</button>
+      </header>
+      ${GEOMETRY_TOOLS.length
+        ? html`<h4>Herramientas</h4>
+            <ul>
+              ${GEOMETRY_TOOLS.map((t) => {
+                const ok = ed.isToolAvailable(t.id);
+                return html`<li>
+                  <button
+                    class="item"
+                    role="menuitem"
+                    data-tool=${t.id}
+                    aria-pressed=${tool === t.id}
+                    ?disabled=${!ok}
+                    @click=${() => {
+                      ed.setTool(t.id);
+                      this.fire('me-close-geometry-menu');
+                    }}
+                  >
+                    ${icons[t.icon]}<span><strong>${t.label}</strong><small>${ok ? t.help : this.toolReason(t.id)}</small></span>
+                  </button>
+                </li>`;
+              })}
+            </ul>`
+        : nothing}
+      <h4>Sobre la selección</h4>
+      <ul>
+        ${commands.map(
+          (c) => html`<li>
+            <button
+              class="item"
+              role="menuitem"
+              data-command=${c.id}
+              ?disabled=${!c.available}
+              @click=${() => {
+                if (ed.runCommand(c.id)) this.fire('me-close-geometry-menu');
+              }}
+            >
+              ${icons[COMMAND_ICON[c.id]]}<span><strong>${c.label}</strong><small>${c.available ? c.description : c.reason}</small></span>
+            </button>
+          </li>`,
+        )}
+      </ul>
+    </div>`;
+  }
+
+  private toolReason(id: ToolId): string {
+    return this.editor?.getToolUnavailableReason(id) || 'No disponible con la capa activa.';
+  }
+}

@@ -1,5 +1,6 @@
 import type { Feature, Geometry, Position } from 'geojson';
 import type { Map as MlMap } from 'maplibre-gl';
+import type { EditOps } from '../edit/ops.js';
 import type { VertexPath } from '../geom/coords.js';
 import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
@@ -56,6 +57,11 @@ export interface ToolContext {
   message(level: 'info' | 'warning' | 'error', text: string): void;
   /** Avisa de que ha cambiado el estado de edición (vértices del boceto, vértice activo…). */
   stateChanged(): void;
+  /**
+   * Aplica los cambios de una operación en una única transacción (se deshace de una vez). Completa
+   * la Z según la capa y deja seleccionado el resultado. Devuelve las entidades cambiadas y nuevas.
+   */
+  applyEdit(ops: EditOps): FeatureRef[];
 }
 
 /** Estado de edición que la interfaz necesita para mostrar acciones (útil en pantallas táctiles). */
@@ -69,6 +75,12 @@ export interface EditState {
   activeVertex: boolean;
   /** Ruta del vértice activo (o `null`). */
   activeVertexPath: number[] | null;
+  /** Instrucción para el usuario en las herramientas de operación («Toca la línea donde dividirla»…). */
+  hint: string | null;
+  /** La operación en curso se puede aplicar (botón «Aplicar»). */
+  canApply: boolean;
+  /** Hay una operación en curso que se puede cancelar (botón «Cancelar»). */
+  canCancel: boolean;
 }
 
 export interface Tool {
@@ -88,6 +100,15 @@ export interface Tool {
   cursor(): string;
   /** Parte del estado de edición que aporta la herramienta. */
   editState?(): Partial<EditState>;
+  /**
+   * `null` si la herramienta se puede usar ahora (según la capa activa); si no, el motivo. Las de
+   * dibujo las comprueba el editor según el tipo de geometría de la capa.
+   */
+  availability?(ctx: ToolContext): string | null;
+  /** Herramientas de operación: aplica la operación en curso. */
+  apply?(): void;
+  /** Herramientas de operación: descarta la operación en curso (sin cambiar de herramienta). */
+  cancelOperation?(): void;
 }
 
 export const pt = (coordinates: Position, properties: Record<string, unknown>): Feature => ({

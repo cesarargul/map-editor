@@ -304,3 +304,28 @@ test('móvil: tabla de vértices con selector de parte visible', async ({ page }
   await expect(page.locator('me-vertex-table tbody tr')).toHaveCount(4);
   await expect(page.locator('me-vertex-table .part-picker')).toContainText('Polygon · 1 anillo exterior · 2 anillos interiores');
 });
+
+test('móvil: menú Geometría dentro de la pantalla e Invertir línea', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[1]!.id }]);
+  });
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').tap();
+  const menu = page.locator('me-geometry-menu');
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  const before = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    return (window.editor.store.getFeatures(l.id)[1]!.geometry as unknown as { coordinates: number[][] }).coordinates;
+  });
+  await menu.locator('button[data-command="reverse-line"]').tap();
+  await expect(menu).toHaveCount(0);
+  const after = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    return (window.editor.store.getFeatures(l.id)[1]!.geometry as unknown as { coordinates: number[][] }).coordinates;
+  });
+  expect(after).toEqual(before.slice().reverse());
+});
