@@ -36,3 +36,4 @@ export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type Fi
 export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';
 export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';
 export { PART_COLOR, SELECTED_COLOR } from './map/renderer.js';
+export { ContinueLineTool, continuedGeometry } from './tools/continue-line.js';

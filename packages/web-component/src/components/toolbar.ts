@@ -14,7 +14,7 @@ const TOOLS: Array<{ id: ToolId; label: string; key: string; icon: keyof typeof 
   { id: 'vertices', label: 'Tabla de vértices', key: 'E', icon: 'vertices', help: 'Selecciona una entidad para listar sus vértices y editar sus coordenadas. Toca un vértice en el mapa o una fila de la tabla para localizarlo; también se pueden arrastrar, insertar y borrar.' },
 ];
 
-export const TOOL_HELP = Object.fromEntries(TOOLS.map((t) => [t.id, t.help])) as Record<ToolId, string>;
+export const TOOL_HELP = Object.fromEntries([...TOOLS, ...GEOMETRY_TOOLS].map((t) => [t.id, t.help])) as Record<ToolId, string>;
 
 /** Barra de herramientas de edición. */
 export class MeToolbar extends EditorConsumer {

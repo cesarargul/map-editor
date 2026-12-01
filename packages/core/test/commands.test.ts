@@ -41,3 +41,16 @@ describe('Invertir línea', () => {
     expect(ops.update!.map((u) => u.geometry.type)).toEqual(['LineString', 'MultiLineString']);
   });
 });
+
+describe('Continuar línea', () => {
+  it('añade los vértices al final, o al principio en orden inverso, y en la parte indicada de una multilínea', async () => {
+    const { continuedGeometry } = await import('../src/tools/continue-line.js');
+    const line = { type: 'LineString' as const, coordinates: [[0, 0, 1], [1, 0, 2]] };
+    expect(continuedGeometry(line, [], false, [[2, 0], [3, 0]])).toEqual({ type: 'LineString', coordinates: [[0, 0, 1], [1, 0, 2], [2, 0], [3, 0]] });
+    expect(continuedGeometry(line, [], true, [[-1, 0], [-2, 0]])).toEqual({ type: 'LineString', coordinates: [[-2, 0], [-1, 0], [0, 0, 1], [1, 0, 2]] });
+    const multi = { type: 'MultiLineString' as const, coordinates: [[[0, 0], [1, 0]], [[5, 5], [6, 6]]] };
+    expect(continuedGeometry(multi, [1], false, [[7, 7]])).toEqual({ type: 'MultiLineString', coordinates: [[[0, 0], [1, 0]], [[5, 5], [6, 6], [7, 7]]] });
+    // Un primer vértice añadido encima del extremo no se duplica
+    expect(continuedGeometry(line, [], false, [[1, 0, 2], [2, 0]])).toEqual({ type: 'LineString', coordinates: [[0, 0, 1], [1, 0, 2], [2, 0]] });
+  });
+});

@@ -6,7 +6,7 @@ import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.js';
 
-export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices';
+export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line';
 
 export interface ToolPointerEvent {
   point: ScreenPoint;
@@ -109,6 +109,8 @@ export interface Tool {
   apply?(): void;
   /** Herramientas de operación: descarta la operación en curso (sin cambiar de herramienta). */
   cancelOperation?(): void;
+  /** Quita el último vértice añadido (dibujo y herramientas que añaden vértices). */
+  removeLast?(): void;
 }
 
 export const pt = (coordinates: Position, properties: Record<string, unknown>): Feature => ({

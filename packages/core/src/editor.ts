@@ -15,6 +15,7 @@ import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
 import { FeatureStore, type StoreEvents } from './store/store.js';
+import { ContinueLineTool } from './tools/continue-line.js';
 import { DrawTool } from './tools/draw.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
@@ -107,6 +108,7 @@ const TOOL_NAME: Record<ToolId, string> = {
   'draw-polygon': 'Dibujar polígono',
   move: 'Mover',
   vertices: 'Vértices',
+  'continue-line': 'Continuar línea',
 };
 
 const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
@@ -190,6 +192,7 @@ export class MapEditor {
       'draw-polygon': new DrawTool('draw-polygon'),
       move: new MoveTool(),
       vertices: new SelectTool('vertices'),
+      'continue-line': new ContinueLineTool(),
     };
     this.tool = this.tools.select;
 
@@ -541,7 +544,7 @@ export class MapEditor {
 
   /** Quita el último vértice de la línea o el polígono en curso. */
   undoSketchVertex(): void {
-    if (this.tool instanceof DrawTool) this.tool.removeLast();
+    this.tool.removeLast?.();
   }
 
   /** Descarta la línea o el polígono en curso. */

@@ -329,3 +329,38 @@ test('móvil: menú Geometría dentro de la pantalla e Invertir línea', async (
   });
   expect(after).toEqual(before.slice().reverse());
 });
+
+test('móvil: Continuar línea con toques y el botón Aplicar', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  const toScreen = (x: number, y: number) =>
+    page.evaluate(([a, b]) => {
+      const c = (window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: [a!, b!] }, 'EPSG:25830', 'EPSG:4326') as unknown as { coordinates: [number, number] }).coordinates;
+      const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+      const p = window.editor.map.project(c);
+      return { x: rect.left + p.x, y: rect.top + p.y };
+    }, [x, y]);
+  await page.evaluate(() => {
+    const c = (window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: [440200, 4474080] }, 'EPSG:25830', 'EPSG:4326') as unknown as { coordinates: [number, number] }).coordinates;
+    window.editor.map.jumpTo({ center: c, zoom: 16 });
+    return new Promise((r) => window.editor.map.once('idle', r));
+  });
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').tap();
+  await page.locator('me-geometry-menu button[data-tool="continue-line"]').tap();
+  const tap = async (x: number, y: number) => {
+    const p = await toScreen(x, y);
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(250);
+  };
+  await tap(440200, 4474150); // toca la línea justo en su extremo final: se elige y empieza
+  await expect(page.locator('me-edit-actions')).toContainText('Toca el mapa para añadir vértices');
+  await tap(440150, 4474190);
+  await page.locator('me-edit-actions button:has-text("Aplicar")').tap();
+  const n = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    return (window.editor.store.getFeatures(l.id)[0]!.geometry as unknown as { coordinates: number[][] }).coordinates.length;
+  });
+  expect(n).toBe(4);
+});

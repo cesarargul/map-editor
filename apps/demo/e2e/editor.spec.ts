@@ -941,3 +941,71 @@ test('menú Geometría: Invertir línea con motivos cuando no se puede, una sola
   await page.mouse.click(box.x + box.width / 2, box.y + box.height - 80);
   await expect(menu).toHaveCount(0);
 });
+
+test('Continuar línea: desde el final o el principio, con Quitar vértice, Aplicar y deshacer en un paso', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await focusOn(page, 440200, 4474100, 16.5);
+  const select = (i: number) =>
+    page.evaluate((n) => {
+      const l = window.editor.getLayers()[0]!;
+      window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[n]!.id }]);
+    }, i);
+  const click = async (x: number, y: number) => {
+    const p = await toScreen(page, await utm(page, x, y));
+    await page.mouse.click(p.x, p.y);
+  };
+  const actions = page.locator('me-edit-actions');
+  await select(0);
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  await page.locator('me-geometry-menu button[data-tool="continue-line"]').click();
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('continue-line');
+  await expect(actions).toContainText('Toca el extremo desde el que continuar');
+
+  // Extremo final (440200, 4474150) y dos vértices; quitar uno y añadir otro
+  await click(440200, 4474150);
+  await expect(actions).toContainText('Toca el mapa para añadir vértices');
+  await click(440250, 4474200);
+  await click(440300, 4474230);
+  await actions.locator('button:has-text("Quitar vértice")').click();
+  await click(440320, 4474200);
+  await actions.locator('button:has-text("Aplicar")').click();
+  const coords = await lineCoords(page, 0);
+  expect(coords).toHaveLength(5);
+  const lastUtm = await page.evaluate((c) => window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: c }, 'EPSG:4326', 'EPSG:25830') as unknown as { coordinates: number[] }, coords[4]!);
+  expect(lastUtm.coordinates[0]).toBeCloseTo(440320, -0.5);
+  expect(coords[3]![2]).toBe(649.5); // la Z continúa la del extremo
+  expect(coords[4]![2]).toBe(649.5);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
+
+  // Deshacer en un paso
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  expect(await lineCoords(page, 0)).toHaveLength(3);
+
+  // Desde el principio (extremo libre 440000, 4474000), tocando la línea directamente en su extremo, y terminar con Intro
+  await page.evaluate(() => window.editor.setSelection([]));
+  await click(440000, 4474000);
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(1);
+  await click(439950, 4474040);
+  await page.keyboard.press('Enter');
+  const c0 = await lineCoords(page, 0);
+  expect(c0).toHaveLength(4);
+  const firstUtm = await page.evaluate((c) => window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: c }, 'EPSG:4326', 'EPSG:25830') as unknown as { coordinates: number[] }, c0[0]!);
+  expect(firstUtm.coordinates[0]).toBeCloseTo(439950, -0.5); // el vértice nuevo es ahora el primero
+  expect(c0[0]![2]).toBe(650);
+
+  // Esc descarta lo añadido sin salir de la herramienta
+  await click(440350, 4473850); // extremo libre de la tercera línea
+  await expect(actions).toContainText('Toca el mapa para añadir vértices');
+  await click(440300, 4473800);
+  await page.keyboard.press('Escape');
+  await expect(actions).not.toContainText('Aplicar');
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('continue-line');
+});
+
+test('Continuar línea: no disponible si la capa activa no es de líneas', async ({ page }) => {
+  await loadSample(page, 'parcelas.zip');
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  const item = page.locator('me-geometry-menu button[data-tool="continue-line"]');
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText('no es de líneas');
+});
