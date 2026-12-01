@@ -16,6 +16,7 @@ import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type Valid
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
 import { FeatureStore, type StoreEvents } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
+import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
 import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
@@ -114,6 +115,7 @@ const TOOL_NAME: Record<ToolId, string> = {
   'split-line': 'Dividir línea',
   rotate: 'Rotar',
   scale: 'Escalar',
+  'cut-polygon': 'Cortar polígono',
 };
 
 const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
@@ -201,6 +203,7 @@ export class MapEditor {
       'split-line': new SplitLineTool(),
       rotate: new TransformTool('rotate'),
       scale: new TransformTool('scale'),
+      'cut-polygon': new CutPolygonTool(),
     };
     this.tool = this.tools.select;
 

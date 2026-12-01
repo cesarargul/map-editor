@@ -35,6 +35,8 @@ export const icons = {
   split: icon(svg`<path d="M3 17l6-6M15 5l6-2"/><circle cx="12" cy="8" r="2.2"/><path d="M10.5 14.5l3 3M13.5 14.5l-3 3"/>`),
   rotate: icon(svg`<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>`),
   scale: icon(svg`<rect x="3" y="11" width="10" height="10" rx="1"/><path d="M14 3h7v7M21 3l-8 8"/>`),
+  merge: icon(svg`<rect x="3" y="5" width="8" height="8" rx="1"/><rect x="13" y="11" width="8" height="8" rx="1"/><path d="M11 9h4v2M9 13v2h4"/>`),
+  cut: icon(svg`<path d="M4 4h16v16H4z"/><path d="M14 2L10 22" stroke-dasharray="3 2"/>`),
   reverse: icon(svg`<path d="M4 8h14l-3-3M20 16H6l3 3"/>`),
   info: icon(svg`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>`),
 };
