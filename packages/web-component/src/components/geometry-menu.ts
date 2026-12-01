@@ -30,10 +30,17 @@ export const GEOMETRY_TOOLS: Array<{ id: ToolId; label: string; icon: keyof type
     icon: 'scale',
     help: 'Agranda o reduce la selección arrastrando en el mapa respecto a su centro (toca para moverlo). Mayús: de décima en décima.',
   },
+  {
+    id: 'cut-polygon',
+    label: 'Cortar polígono',
+    icon: 'cut',
+    help: 'Toca el polígono y dibuja una línea que lo atraviese; al aplicar, cada trozo pasa a ser una entidad con los mismos atributos.',
+  },
 ];
 
 const COMMAND_ICON: Record<CommandId, keyof typeof icons> = {
   'reverse-line': 'reverse',
+  merge: 'merge',
 };
 
 /**

@@ -417,3 +417,51 @@ test('móvil: Dividir línea con un toque y Rotar con el dedo', async ({ page, c
   });
   expect(moved).toBe(2);
 });
+
+test('móvil: Cortar polígono con toques y Unir desde el menú', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="parcelas.zip"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  const screen = (x: number, y: number) =>
+    page.evaluate(([a, b]) => {
+      const c = (window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: [a!, b!] }, 'EPSG:25830', 'EPSG:4326') as unknown as { coordinates: [number, number] }).coordinates;
+      const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+      const p = window.editor.map.project(c);
+      return { x: rect.left + p.x, y: rect.top + p.y };
+    }, [x, y]);
+  await page.evaluate(() => {
+    const c = (window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: [440050, 4474050] }, 'EPSG:25830', 'EPSG:4326') as unknown as { coordinates: [number, number] }).coordinates;
+    window.editor.map.jumpTo({ center: c, zoom: 17 });
+    return new Promise((r) => window.editor.map.once('idle', r));
+  });
+  const count = () => page.evaluate(() => window.editor.store.featureCount(window.editor.getLayers()[0]!.id));
+  const tap = async (x: number, y: number) => {
+    const p = await screen(x, y);
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(700);
+  };
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').tap();
+  await page.locator('me-geometry-menu button[data-tool="cut-polygon"]').tap();
+  await tap(440030, 4474050);
+  await tap(440050, 4473990);
+  await tap(440050, 4474110);
+  await page.locator('me-edit-actions button:has-text("Aplicar")').tap();
+  await expect.poll(count).toBe(3);
+
+  // Volver a unir los dos trozos
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    const refs = window.editor.store.getFeatures(l.id).filter((f) => f.properties['refcat'] === '9872023VH5797S').map((f) => ({ layerId: l.id, featureId: f.id }));
+    window.editor.setTool('select');
+    window.editor.setSelection(refs);
+  });
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').tap();
+  await page.locator('me-geometry-menu button[data-command="merge"]').tap();
+  await expect.poll(count).toBe(2);
+  const type = await page.evaluate(() => {
+    const s = window.editor.getSelection()[0]!;
+    return window.editor.store.getFeature(s.layerId, s.featureId)!.geometry!.type;
+  });
+  expect(type).toBe('Polygon'); // contiguos: vuelven a ser un solo polígono
+});

@@ -29,7 +29,7 @@ export { IndexedDbSessionStorage, MemorySessionStorage, isValidView, type Sessio
 export { installDropZone, downloadBlob, filesFromDataTransfer, type DropZoneOptions } from './util/dropzone.js';
 export { Emitter } from './util/emitter.js';
 export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState, SnapRequest } from './tools/tool.js';
-export { COMMANDS, reverseLine, reverseLineGeometry, requireEditableSelection, type CommandId, type CommandContext, type CommandState, type EditCommand } from './edit/commands.js';
+export { COMMANDS, mergeFeatures, reverseLine, reverseLineGeometry, requireEditableSelection, type CommandId, type CommandContext, type CommandState, type EditCommand } from './edit/commands.js';
 export { isEmptyOps, type EditOps } from './edit/ops.js';
 export * from './quality/types.js';
 export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type FixContext } from './quality/rules.js';
@@ -41,3 +41,6 @@ export { SplitLineTool } from './tools/split-line.js';
 export { TransformTool, transformGeometry2D, type TransformMode } from './tools/transform.js';
 export { splitLine } from './edit/split.js';
 export { nearestOnLine, activeLayerAvailability, type LineHit } from './tools/common.js';
+export { CutPolygonTool } from './tools/cut-polygon.js';
+export { cutPolygon } from './edit/cut.js';
+export { mergeGeometries, mergeLines, mergePolygons, mergePoints } from './edit/merge.js';

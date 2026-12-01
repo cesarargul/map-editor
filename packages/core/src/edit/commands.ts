@@ -1,10 +1,11 @@
 import type { Geometry } from 'geojson';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef } from '../types.js';
+import { family, mergeGeometries } from './merge.js';
 import type { EditOps } from './ops.js';
 
 /** Acciones inmediatas sobre la selección (no necesitan interacción en el mapa). */
-export type CommandId = 'reverse-line';
+export type CommandId = 'reverse-line' | 'merge';
 
 /** Lo que una acción necesita saber del editor. */
 export interface CommandContext {
@@ -68,5 +69,36 @@ export const reverseLine: EditCommand = {
   },
 };
 
+const FAMILY_NAME = { point: 'puntos', line: 'líneas', polygon: 'polígonos' } as const;
+
+/**
+ * Une las entidades seleccionadas (de la misma capa y tipo) en la primera seleccionada, que conserva
+ * sus atributos; las demás se borran. Líneas: se encadenan por los extremos. Polígonos: se fusionan
+ * quitando los bordes comunes. Puntos: multipunto.
+ */
+export const mergeFeatures: EditCommand = {
+  id: 'merge',
+  label: 'Unir',
+  description: 'Une las entidades seleccionadas en una sola: encadena líneas, fusiona polígonos contiguos o junta puntos. Conserva los atributos de la primera seleccionada.',
+  availability(ctx) {
+    if (ctx.selection.length < 2) return 'Selecciona dos o más entidades de la misma capa (Mayús+clic para añadir).';
+    const base = requireEditableSelection(ctx);
+    if (base) return base;
+    if (new Set(ctx.selection.map((r) => r.layerId)).size > 1) return 'Las entidades deben ser de la misma capa.';
+    const fams = new Set(ctx.selection.map((r) => family(ctx.store.getFeature(r.layerId, r.featureId)?.geometry)));
+    if (fams.has(null)) return 'Alguna entidad seleccionada no tiene geometría.';
+    if (fams.size > 1) return 'No se pueden unir puntos, líneas y polígonos entre sí.';
+    return null;
+  },
+  run(ctx) {
+    const geoms = ctx.selection.map((r) => ctx.store.getFeature(r.layerId, r.featureId)!.geometry!);
+    const merged = mergeGeometries(geoms);
+    const [first, ...rest] = ctx.selection;
+    if (!merged || !first) return { label: 'Unir', update: [] };
+    const kind = FAMILY_NAME[family(geoms[0])!];
+    return { label: `Unir ${ctx.selection.length} ${kind}`, update: [{ ...first, geometry: merged }], remove: rest };
+  },
+};
+
 /** Acciones disponibles, en el orden en que se muestran. */
-export const COMMANDS: readonly EditCommand[] = [reverseLine];
+export const COMMANDS: readonly EditCommand[] = [reverseLine, mergeFeatures];

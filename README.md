@@ -24,7 +24,8 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Autoguardado en IndexedDB con recuperación de la sesión: capas, cambios, historial de deshacer y vista del mapa (ubicación, zoom y orientación; las sesiones antiguas sin vista encuadran las capas)
 - [x] Fase 2 (1.ª entrega): validación de geometrías con panel de incidencias, arreglos automáticos y tolerancias XY y Z
 - [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
-- [ ] Fase 3: geometría avanzada (en curso: menú Geometría, invertir, continuar y dividir línea, rotar y escalar; faltan unir y cortar) y productividad (copiar/pegar, medir…)
+- [x] Fase 3 (geometría): menú Geometría con invertir, continuar y dividir línea, rotar, escalar, unir y cortar polígono
+- [ ] Fase 3 (productividad): copiar/pegar entre capas, medir, entrada numérica, offset/buffer
 - [ ] Fase 4: WMS dinámicos, proxy CORS, catálogo recolectado con IA y buscador
 
 ## Demo en línea
@@ -155,11 +156,12 @@ El botón **Geometría** de la barra abre un menú con las operaciones sobre geo
 
 - **Sobre la selección** (se aplican de golpe):
   - **Invertir línea:** invierte el sentido de las líneas seleccionadas; el último vértice pasa a ser el primero y se conserva la Z. En una multilínea se invierte el recorrido completo.
+  - **Unir:** une dos o más entidades de la misma capa en la primera seleccionada, que conserva sus atributos (las demás se borran). Las líneas que se tocan por los extremos se encadenan, dándoles la vuelta si hace falta, y las demás forman una multilínea. Los polígonos contiguos o solapados se fusionan quitando los bordes comunes; si no se tocan, forman un multipolígono. Los puntos forman un multipunto. Los vértices originales se conservan exactos, con su Z.
 - **Herramientas** (se usan en el mapa). Mientras se usan, la barra inferior muestra la instrucción y los botones *Aplicar*, *Quitar vértice* y *Cancelar*, pensados para el móvil:
   - **Continuar línea:** toca la línea (o usa la seleccionada) y el extremo desde el que seguir —sus extremos se marcan en rojo; si tocas la línea justo en un extremo, empieza directamente— y añade vértices con snap y Z como al dibujar. Termina con doble clic, Intro o *Aplicar*; Retroceso quita el último vértice y Esc descarta lo añadido. Funciona desde el principio o el final de líneas y multilíneas, y la Z de los vértices sin enganche continúa la del extremo.
   - **Dividir línea:** toca una línea donde quieras cortarla (el punto de corte se marca al pasar por encima). Queda dividida en dos entidades y la nueva copia los atributos. Cerca de un vértice, o con snap a él, corta por ese vértice; si no, crea uno con la Z interpolada. No se puede cortar por un extremo. En una multilínea, cada entidad se queda con las partes de su lado.
   - **Rotar** y **Escalar:** actúan sobre la selección (tocar otra entidad la selecciona; con Mayús se añade). El centro es el de la selección y un toque en el mapa lo mueve a otro sitio, con snap. Arrastrando en el mapa se gira o se escala; la barra muestra el ángulo o el factor, y Mayús ajusta el giro de 15 en 15° o el factor de décima en décima. Se confirma con *Aplicar* o Intro y se descarta con *Cancelar* o Esc. Se conserva la Z.
-  - Próximamente: unir, cortar polígono.
+  - **Cortar polígono:** toca el polígono (o usa el seleccionado) y dibuja una línea que lo atraviese, tocando fuera a un lado y al otro. Si la línea no llega a salir, se prolonga por sus extremos. Al aplicar, cada trozo pasa a ser una entidad con los mismos atributos (en un multipolígono, una por cada lado del corte). Los vértices nuevos del borde toman la Z interpolada.
 
 Cada operación es una sola entrada del historial: se deshace de una vez. API: `editor.getCommands()`, `editor.runCommand(id)` y el evento `commands-changed`; para operaciones propias, `editor.applyEdit({ label, update, add, remove })` aplica cambios agrupados y `editor.getToolUnavailableReason(id)` explica por qué una herramienta no está disponible.
 

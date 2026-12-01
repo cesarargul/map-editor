@@ -1102,3 +1102,90 @@ test('Rotar y Escalar: arrastrando respecto al centro de la selección, con Apli
   expect(c[1]![0]).toBeCloseTo(440425, -1);
   await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
 });
+
+test('Unir: encadena líneas contiguas y junta polígonos separados en uno, con los atributos de la primera', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await loadSample(page, 'parcelas.zip');
+  const ids = (name: string) =>
+    page.evaluate((n) => {
+      const l = window.editor.getLayers().find((x) => x.name === n)!;
+      return window.editor.store.getFeatures(l.id).map((f) => ({ layerId: l.id, featureId: f.id }));
+    }, name);
+  const red = await ids('red_abastecimiento');
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  const merge = page.locator('me-geometry-menu button[data-command="merge"]');
+  await page.evaluate((r) => window.editor.setSelection([r[1]!]), red);
+  await expect(merge).toContainText('Selecciona dos o más entidades');
+
+  // Una línea y un polígono: no
+  const parcelas = await ids('parcelas');
+  await page.evaluate(([a, b]) => window.editor.setSelection([a!, b!]), [red[1]!, parcelas[0]!]);
+  await expect(merge).toContainText('misma capa');
+
+  // T-002 (440200 → 440350) y T-003 (440350 → 440350, 4473850) se tocan: una sola línea
+  await page.evaluate(([a, b]) => window.editor.setSelection([a!, b!]), [red[1]!, red[2]!]);
+  await expect(merge).toBeEnabled();
+  await merge.click();
+  await expect.poll(() => featureCount(page, 'red_abastecimiento')).toBe(2);
+  const merged = await page.evaluate((r) => {
+    const f = window.editor.store.getFeature(r.layerId, r.featureId)!;
+    return { type: f.geometry!.type, n: (f.geometry as unknown as { coordinates: unknown[] }).coordinates.length, codigo: f.properties['codigo'] };
+  }, red[1]!);
+  expect(merged).toEqual({ type: 'LineString', n: 3, codigo: 'T-002' });
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect.poll(() => featureCount(page, 'red_abastecimiento')).toBe(3);
+
+  // Dos parcelas separadas: un multipolígono
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  await page.evaluate(([a, b]) => window.editor.setSelection([a!, b!]), [parcelas[0]!, parcelas[1]!]);
+  await merge.click();
+  await expect.poll(() => featureCount(page, 'parcelas')).toBe(1);
+  expect(await page.evaluate((r) => window.editor.store.getFeature(r.layerId, r.featureId)!.geometry!.type, parcelas[0]!)).toBe('MultiPolygon');
+});
+
+test('Cortar polígono: elegir el polígono, dibujar la línea de corte y aplicar; cada trozo con los atributos', async ({ page }) => {
+  await loadSample(page, 'parcelas.zip');
+  await focusOn(page, 440050, 4474050, 17);
+  await chooseGeometryTool(page, 'cut-polygon');
+  const actions = page.locator('me-edit-actions');
+  const click = async (x: number, y: number) => {
+    const p = await toScreen(page, await utm(page, x, y));
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(650); // que no cuente como doble clic
+  };
+  await expect(actions).toContainText('Toca el polígono que quieres cortar');
+  await click(440030, 4474050);
+  await expect(actions).toContainText('Dibuja una línea que atraviese el polígono');
+  await click(440050, 4473985);
+  await click(440050, 4474115);
+  await actions.locator('button:has-text("Aplicar")').click();
+  await expect.poll(() => featureCount(page, 'parcelas')).toBe(3);
+  const pieces = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    return window.editor.store
+      .getFeatures(l.id)
+      .filter((f) => f.properties['refcat'] === '9872023VH5797S')
+      .map((f) => {
+        const g = window.mapEditorCore.transformGeometry(f.geometry!, 'EPSG:4326', 'EPSG:25830') as unknown as { coordinates: number[][][] };
+        const r = g.coordinates[0]!;
+        let a = 0;
+        for (let i = 0; i + 1 < r.length; i++) a += r[i]![0]! * r[i + 1]![1]! - r[i + 1]![0]! * r[i]![1]!;
+        return Math.round(Math.abs(a / 2));
+      })
+      .sort((a, b) => a - b);
+  });
+  // 80 × 80 m cortado por la mitad (±1 m de precisión del clic a este zoom)
+  expect(pieces).toHaveLength(2);
+  for (const a of pieces) expect(Math.abs(a - 3200)).toBeLessThan(80);
+  expect(pieces[0]! + pieces[1]!).toBe(6400);
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect.poll(() => featureCount(page, 'parcelas')).toBe(2);
+
+  // Una línea que no lo atraviesa: aviso y no se corta
+  const msg = page.evaluate(() => new Promise<string>((r) => window.editor.on('message', (m) => m.level === 'warning' && r(m.text))));
+  await click(440095, 4473985);
+  await click(440097, 4474115);
+  await page.keyboard.press('Enter');
+  expect(await msg).toContain('atravesar el polígono');
+  await expect.poll(() => featureCount(page, 'parcelas')).toBe(2);
+});
