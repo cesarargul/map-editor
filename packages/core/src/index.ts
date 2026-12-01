@@ -36,3 +36,8 @@ export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type Fi
 export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';
 export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';
 export { PART_COLOR, SELECTED_COLOR } from './map/renderer.js';
+export { ContinueLineTool, continuedGeometry } from './tools/continue-line.js';
+export { SplitLineTool } from './tools/split-line.js';
+export { TransformTool, transformGeometry2D, type TransformMode } from './tools/transform.js';
+export { splitLine } from './edit/split.js';
+export { nearestOnLine, activeLayerAvailability, type LineHit } from './tools/common.js';

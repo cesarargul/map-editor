@@ -233,6 +233,7 @@ export class MeEditActions extends EditorConsumer {
       return html`<div class="bar panel op" role="toolbar" aria-label="Acciones de la operación">
         ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
         ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ Aplicar</button>` : nothing}
+        ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} Quitar vértice</button>` : nothing}
         ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} Cancelar</button>` : nothing}
       </div>`;
     }

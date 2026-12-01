@@ -5,7 +5,32 @@ import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 
 /** Herramientas de operación sobre geometrías (se activan y se usan en el mapa). */
-export const GEOMETRY_TOOLS: Array<{ id: ToolId; label: string; icon: keyof typeof icons; help: string }> = [];
+export const GEOMETRY_TOOLS: Array<{ id: ToolId; label: string; icon: keyof typeof icons; help: string }> = [
+  {
+    id: 'continue-line',
+    label: 'Continuar línea',
+    icon: 'continueLine',
+    help: 'Añade vértices a una línea desde uno de sus extremos. Toca la línea, su extremo y los vértices nuevos; termina con doble clic, Intro o Aplicar.',
+  },
+  {
+    id: 'split-line',
+    label: 'Dividir línea',
+    icon: 'split',
+    help: 'Toca una línea donde quieras cortarla: queda dividida en dos entidades con los mismos atributos.',
+  },
+  {
+    id: 'rotate',
+    label: 'Rotar',
+    icon: 'rotate',
+    help: 'Gira la selección arrastrando en el mapa alrededor de su centro (toca para mover el centro). Mayús: de 15 en 15°.',
+  },
+  {
+    id: 'scale',
+    label: 'Escalar',
+    icon: 'scale',
+    help: 'Agranda o reduce la selección arrastrando en el mapa respecto a su centro (toca para moverlo). Mayús: de décima en décima.',
+  },
+];
 
 const COMMAND_ICON: Record<CommandId, keyof typeof icons> = {
   'reverse-line': 'reverse',

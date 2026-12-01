@@ -15,7 +15,10 @@ import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
 import { FeatureStore, type StoreEvents } from './store/store.js';
+import { ContinueLineTool } from './tools/continue-line.js';
 import { DrawTool } from './tools/draw.js';
+import { SplitLineTool } from './tools/split-line.js';
+import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
@@ -107,6 +110,10 @@ const TOOL_NAME: Record<ToolId, string> = {
   'draw-polygon': 'Dibujar polígono',
   move: 'Mover',
   vertices: 'Vértices',
+  'continue-line': 'Continuar línea',
+  'split-line': 'Dividir línea',
+  rotate: 'Rotar',
+  scale: 'Escalar',
 };
 
 const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
@@ -190,6 +197,10 @@ export class MapEditor {
       'draw-polygon': new DrawTool('draw-polygon'),
       move: new MoveTool(),
       vertices: new SelectTool('vertices'),
+      'continue-line': new ContinueLineTool(),
+      'split-line': new SplitLineTool(),
+      rotate: new TransformTool('rotate'),
+      scale: new TransformTool('scale'),
     };
     this.tool = this.tools.select;
 
@@ -541,7 +552,7 @@ export class MapEditor {
 
   /** Quita el último vértice de la línea o el polígono en curso. */
   undoSketchVertex(): void {
-    if (this.tool instanceof DrawTool) this.tool.removeLast();
+    this.tool.removeLast?.();
   }
 
   /** Descarta la línea o el polígono en curso. */

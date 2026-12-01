@@ -345,7 +345,8 @@ test('las herramientas de dibujo solo aparecen si la capa activa es de ese tipo'
   // Sin capa activa tampoco
   await page.evaluate(() => window.editor.setActiveLayer(null));
   for (const l of ['Dibujar punto', 'Dibujar línea', 'Dibujar polígono']) await expect(draw(l)).toHaveCount(0);
-  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices']);
+  // Rotar y Escalar actúan sobre la selección (de cualquier capa editable), no sobre la capa activa
+  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale']);
 });
 
 test('capa nueva enganchada a elementos 3D: pasa a 3D y el snap sobre lo dibujado devuelve Z', async ({ page }) => {
@@ -940,4 +941,164 @@ test('menú Geometría: Invertir línea con motivos cuando no se puede, una sola
   const box = (await page.locator('map-editor #map').boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height - 80);
   await expect(menu).toHaveCount(0);
+});
+
+test('Continuar línea: desde el final o el principio, con Quitar vértice, Aplicar y deshacer en un paso', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await focusOn(page, 440200, 4474100, 16.5);
+  const select = (i: number) =>
+    page.evaluate((n) => {
+      const l = window.editor.getLayers()[0]!;
+      window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[n]!.id }]);
+    }, i);
+  const click = async (x: number, y: number) => {
+    const p = await toScreen(page, await utm(page, x, y));
+    await page.mouse.click(p.x, p.y);
+  };
+  const actions = page.locator('me-edit-actions');
+  await select(0);
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  await page.locator('me-geometry-menu button[data-tool="continue-line"]').click();
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('continue-line');
+  await expect(actions).toContainText('Toca el extremo desde el que continuar');
+
+  // Extremo final (440200, 4474150) y dos vértices; quitar uno y añadir otro
+  await click(440200, 4474150);
+  await expect(actions).toContainText('Toca el mapa para añadir vértices');
+  await click(440250, 4474200);
+  await click(440300, 4474230);
+  await actions.locator('button:has-text("Quitar vértice")').click();
+  await click(440320, 4474200);
+  await actions.locator('button:has-text("Aplicar")').click();
+  const coords = await lineCoords(page, 0);
+  expect(coords).toHaveLength(5);
+  const lastUtm = await page.evaluate((c) => window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: c }, 'EPSG:4326', 'EPSG:25830') as unknown as { coordinates: number[] }, coords[4]!);
+  expect(lastUtm.coordinates[0]).toBeCloseTo(440320, -0.5);
+  expect(coords[3]![2]).toBe(649.5); // la Z continúa la del extremo
+  expect(coords[4]![2]).toBe(649.5);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
+
+  // Deshacer en un paso
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  expect(await lineCoords(page, 0)).toHaveLength(3);
+
+  // Desde el principio (extremo libre 440000, 4474000), tocando la línea directamente en su extremo, y terminar con Intro
+  await page.evaluate(() => window.editor.setSelection([]));
+  await click(440000, 4474000);
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(1);
+  await click(439950, 4474040);
+  await page.keyboard.press('Enter');
+  const c0 = await lineCoords(page, 0);
+  expect(c0).toHaveLength(4);
+  const firstUtm = await page.evaluate((c) => window.mapEditorCore.transformGeometry({ type: 'Point', coordinates: c }, 'EPSG:4326', 'EPSG:25830') as unknown as { coordinates: number[] }, c0[0]!);
+  expect(firstUtm.coordinates[0]).toBeCloseTo(439950, -0.5); // el vértice nuevo es ahora el primero
+  expect(c0[0]![2]).toBe(650);
+
+  // Esc descarta lo añadido sin salir de la herramienta
+  await click(440350, 4473850); // extremo libre de la tercera línea
+  await expect(actions).toContainText('Toca el mapa para añadir vértices');
+  await click(440300, 4473800);
+  await page.keyboard.press('Escape');
+  await expect(actions).not.toContainText('Aplicar');
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('continue-line');
+});
+
+test('Continuar línea: no disponible si la capa activa no es de líneas', async ({ page }) => {
+  await loadSample(page, 'parcelas.zip');
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  const item = page.locator('me-geometry-menu button[data-tool="continue-line"]');
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText('no es de líneas');
+});
+
+/** Coordenadas UTM 30N de los vértices de una línea de la red. */
+const lineUtm = (page: Page, i: number) =>
+  page.evaluate((n) => {
+    const l = window.editor.getLayers().find((x) => x.name === 'red_abastecimiento')!;
+    const g = window.editor.store.getFeatures(l.id)[n]!.geometry!;
+    return (window.mapEditorCore.transformGeometry(g, 'EPSG:4326', 'EPSG:25830') as unknown as { coordinates: number[][] }).coordinates;
+  }, i);
+
+async function chooseGeometryTool(page: Page, id: string) {
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  await page.locator(`me-geometry-menu button[data-tool="${id}"]`).click();
+  expect(await page.evaluate(() => window.editor.getTool())).toBe(id);
+}
+
+test('Dividir línea: corta en el punto tocado (Z interpolada), copia los atributos y se deshace en un paso', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await focusOn(page, 440100, 4474050, 17);
+  await chooseGeometryTool(page, 'split-line');
+  await expect(page.locator('me-edit-actions')).toContainText('Toca una línea donde quieras dividirla');
+  const p = await toScreen(page, await utm(page, 440100, 4474000));
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.click(p.x, p.y);
+  await expect.poll(() => featureCount(page, 'red_abastecimiento')).toBe(4);
+  const first = await lineUtm(page, 0);
+  expect(first).toHaveLength(2);
+  expect(first[1]![0]).toBeCloseTo(440100, -0.5);
+  expect(first[1]![2]).toBe(650);
+  const added = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    const f = window.editor.store.getFeatures(l.id).find((x) => x.status === 'new')!;
+    return { props: f.properties, n: (f.geometry as unknown as { coordinates: unknown[] }).coordinates.length };
+  });
+  expect(added).toEqual({ props: expect.objectContaining({ codigo: 'T-001', material: 'Fundición dúctil' }), n: 3 });
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(2);
+
+  // Por un extremo no se puede
+  const msg = page.evaluate(() => new Promise<string>((r) => window.editor.on('message', (m) => r(m.text))));
+  const end = await toScreen(page, await utm(page, 440000, 4474000));
+  await page.mouse.click(end.x, end.y);
+  expect(await msg).toContain('extremo');
+
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect.poll(() => featureCount(page, 'red_abastecimiento')).toBe(3);
+  expect(await lineUtm(page, 0)).toHaveLength(3);
+});
+
+test('Rotar y Escalar: arrastrando respecto al centro de la selección, con Aplicar, Intro y deshacer', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await focusOn(page, 440275, 4474000, 17);
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[1]!.id }]); // T-002: 440200 → 440350
+  });
+  const drag = async (from: [number, number], to: [number, number]) => {
+    const a = await toScreen(page, await utm(page, ...from));
+    const b = await toScreen(page, await utm(page, ...to));
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(a.x + ((b.x - a.x) * i) / 8, a.y + ((b.y - a.y) * i) / 8);
+    await page.mouse.up();
+  };
+  const actions = page.locator('me-edit-actions');
+
+  // Rotar 90° en sentido antihorario alrededor del centro (440275, 4474000)
+  await chooseGeometryTool(page, 'rotate');
+  await expect(actions).toContainText('Arrastra en el mapa para rotar');
+  await drag([440340, 4474000], [440275, 4474065]);
+  await expect(actions).toContainText(/Giro (89|90)/);
+  await actions.locator('button:has-text("Aplicar")').click();
+  let c = await lineUtm(page, 1);
+  expect(c[0]![0]).toBeCloseTo(440275, -1);
+  expect(c[0]![1]).toBeCloseTo(4473925, -1);
+  expect(c[1]![1]).toBeCloseTo(4474075, -1);
+  expect(c[1]![2]).toBe(650.2); // conserva la Z
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  c = await lineUtm(page, 1);
+  expect(c[0]![0]).toBeCloseTo(440200, 1);
+
+  // Escalar ×2 y aplicar con Intro; Cancelar descarta
+  await chooseGeometryTool(page, 'scale');
+  await drag([440340, 4474000], [440405, 4474000]); // 65 m → 130 m del centro (no empezar en 440350: es también el inicio de otra línea)
+  await expect(actions).toContainText(/Escala × (1,9|2,0)/);
+  await actions.locator('button:has-text("Cancelar")').click();
+  expect((await lineUtm(page, 1))[0]![0]).toBeCloseTo(440200, 1);
+  await drag([440340, 4474000], [440405, 4474000]);
+  await page.keyboard.press('Enter');
+  c = await lineUtm(page, 1);
+  expect(c[0]![0]).toBeCloseTo(440125, -1);
+  expect(c[1]![0]).toBeCloseTo(440425, -1);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
 });
