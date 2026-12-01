@@ -54,3 +54,46 @@ describe('Continuar línea', () => {
     expect(continuedGeometry(line, [], false, [[1, 0, 2], [2, 0]])).toEqual({ type: 'LineString', coordinates: [[0, 0, 1], [1, 0, 2], [2, 0]] });
   });
 });
+
+describe('Dividir línea', () => {
+  it('corta por un punto interior (Z interpolada) o por un vértice, y no por un extremo', async () => {
+    const { splitLine } = await import('../src/edit/split.js');
+    const line = { type: 'LineString' as const, coordinates: [[0, 0, 10], [0.002, 0, 20], [0.004, 0, 30]] };
+    const [a, b] = splitLine(line, [], 0, 0.5)!;
+    expect((a as { coordinates: number[][] }).coordinates).toHaveLength(2);
+    const cut = (a as { coordinates: number[][] }).coordinates[1]!;
+    expect(cut[0]).toBeCloseTo(0.001, 9);
+    expect(cut[2]).toBeCloseTo(15, 6);
+    expect((b as { coordinates: number[][] }).coordinates[0]).toEqual(cut);
+    expect((b as { coordinates: number[][] }).coordinates).toHaveLength(3);
+    // Por el vértice intermedio (t = 1 del primer segmento)
+    const [c, d] = splitLine(line, [], 0, 1)!;
+    expect(c).toEqual({ type: 'LineString', coordinates: [[0, 0, 10], [0.002, 0, 20]] });
+    expect(d).toEqual({ type: 'LineString', coordinates: [[0.002, 0, 20], [0.004, 0, 30]] });
+    // Por un extremo, no
+    expect(splitLine(line, [], 0, 0)).toBeNull();
+    expect(splitLine(line, [], 1, 1)).toBeNull();
+  });
+
+  it('en una multilínea reparte las partes anteriores y posteriores', async () => {
+    const { splitLine } = await import('../src/edit/split.js');
+    const m = { type: 'MultiLineString' as const, coordinates: [[[0, 0], [1, 0]], [[2, 0], [3, 0], [4, 0]], [[5, 0], [6, 0]]] };
+    const [a, b] = splitLine(m, [1], 0, 1)!;
+    expect(a).toEqual({ type: 'MultiLineString', coordinates: [[[0, 0], [1, 0]], [[2, 0], [3, 0]]] });
+    expect(b).toEqual({ type: 'MultiLineString', coordinates: [[[3, 0], [4, 0]], [[5, 0], [6, 0]]] });
+  });
+});
+
+describe('Rotar y escalar', () => {
+  it('gira 90° y escala ×2 respecto al centro, conservando la Z', async () => {
+    const { transformGeometry2D } = await import('../src/tools/transform.js');
+    const g = { type: 'LineString' as const, coordinates: [[0.001, 0, 5], [0.002, 0, 6]] };
+    const r = transformGeometry2D(g, [0, 0], 'rotate', 90) as { coordinates: number[][] };
+    expect(r.coordinates[0]![0]).toBeCloseTo(0, 9);
+    expect(r.coordinates[0]![1]).toBeCloseTo(0.001, 6);
+    expect(r.coordinates[1]![2]).toBe(6);
+    const s = transformGeometry2D(g, [0, 0], 'scale', 2) as { coordinates: number[][] };
+    expect(s.coordinates[1]![0]).toBeCloseTo(0.004, 9);
+    expect(s.coordinates[0]![2]).toBe(5);
+  });
+});

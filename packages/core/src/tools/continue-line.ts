@@ -1,6 +1,7 @@
 import type { Feature, Geometry, Position } from 'geojson';
 import { dedupeConsecutive, getVertices, type VertexPath } from '../geom/coords.js';
 import type { FeatureRef } from '../types.js';
+import { activeLayerAvailability, isLineGeometry } from './common.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
 
 /** Distancia (px) para tocar un extremo: generosa, porque en el móvil se toca con el dedo. */
@@ -15,8 +16,7 @@ interface Target extends FeatureRef {
   anchor: Position;
 }
 
-const isLine = (g: Geometry | null | undefined): g is Extract<Geometry, { type: 'LineString' | 'MultiLineString' }> =>
-  g?.type === 'LineString' || g?.type === 'MultiLineString';
+const isLine = isLineGeometry;
 
 /** Geometría de la línea con los vértices añadidos en uno de sus extremos (al principio, en orden inverso). */
 export function continuedGeometry(g: Geometry, part: number[], atStart: boolean, added: Position[]): Geometry {
@@ -52,12 +52,7 @@ export class ContinueLineTool implements Tool {
   }
 
   availability(ctx: ToolContext): string | null {
-    const id = ctx.activeLayerId();
-    const layer = id ? ctx.store.getLayer(id) : null;
-    if (!layer) return 'Selecciona o activa una capa de líneas.';
-    if (!layer.editable || !layer.visible) return `La capa «${layer.name}» está bloqueada u oculta.`;
-    if (layer.geometryKind !== 'LineString' && layer.geometryKind !== 'Mixed') return `La capa activa «${layer.name}» no es de líneas.`;
-    return null;
+    return activeLayerAvailability(ctx, ['LineString']);
   }
 
   snapRequest(): SnapRequest | null {

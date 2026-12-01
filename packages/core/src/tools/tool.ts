@@ -6,7 +6,7 @@ import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.js';
 
-export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line';
+export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line' | 'split-line' | 'rotate' | 'scale';
 
 export interface ToolPointerEvent {
   point: ScreenPoint;

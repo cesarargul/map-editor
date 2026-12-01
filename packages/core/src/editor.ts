@@ -17,6 +17,8 @@ import { checkFeature, Validator, type ValidationTarget } from './quality/valida
 import { FeatureStore, type StoreEvents } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { DrawTool } from './tools/draw.js';
+import { SplitLineTool } from './tools/split-line.js';
+import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
@@ -109,6 +111,9 @@ const TOOL_NAME: Record<ToolId, string> = {
   move: 'Mover',
   vertices: 'Vértices',
   'continue-line': 'Continuar línea',
+  'split-line': 'Dividir línea',
+  rotate: 'Rotar',
+  scale: 'Escalar',
 };
 
 const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
@@ -193,6 +198,9 @@ export class MapEditor {
       move: new MoveTool(),
       vertices: new SelectTool('vertices'),
       'continue-line': new ContinueLineTool(),
+      'split-line': new SplitLineTool(),
+      rotate: new TransformTool('rotate'),
+      scale: new TransformTool('scale'),
     };
     this.tool = this.tools.select;
 
