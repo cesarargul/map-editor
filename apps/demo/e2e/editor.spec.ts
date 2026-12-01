@@ -884,3 +884,60 @@ test('tabla de vértices: selector en árbol de partes (polígonos y anillos int
   await expect(rows).toHaveCount(3);
   await expect(picker).toHaveCount(0);
 });
+
+// --- Herramientas de geometría -----------------------------------------------------------------
+
+const lineCoords = (page: Page, i = 0) =>
+  page.evaluate((n) => {
+    const l = window.editor.getLayers().find((x) => x.name === 'red_abastecimiento')!;
+    return (window.editor.store.getFeatures(l.id)[n]!.geometry as unknown as { coordinates: number[][] }).coordinates;
+  }, i);
+
+test('menú Geometría: Invertir línea con motivos cuando no se puede, una sola operación para deshacer', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await loadSample(page, 'parcelas.zip');
+  const menuButton = page.locator('me-toolbar button[aria-label="Herramientas de geometría"]');
+  const menu = page.locator('me-geometry-menu');
+  const reverse = menu.locator('button[data-command="reverse-line"]');
+
+  await menuButton.click();
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
+  await expect(reverse).toBeDisabled();
+  await expect(reverse).toContainText('Selecciona una o más líneas.');
+
+  // Con un polígono seleccionado: no disponible y dice por qué
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'parcelas')!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  await expect(reverse).toContainText('Solo se puede invertir el sentido de líneas');
+
+  // Con una línea de una capa bloqueada tampoco
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'red_abastecimiento')!;
+    window.editor.updateLayer(l.id, { editable: false });
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  await expect(reverse).toContainText('bloqueadas u ocultas');
+  await page.evaluate(() => window.editor.updateLayer(window.editor.getLayers().find((x) => x.name === 'red_abastecimiento')!.id, { editable: true }));
+
+  // Invertir: el último vértice pasa a ser el primero, con su Z; el menú se cierra y la selección se conserva
+  const before = await lineCoords(page);
+  await expect(reverse).toBeEnabled();
+  await reverse.click();
+  await expect(menu).toHaveCount(0);
+  expect(await lineCoords(page)).toEqual(before.slice().reverse());
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(1);
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
+
+  // Deshacer en un paso
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  expect(await lineCoords(page)).toEqual(before);
+
+  // Tocar el mapa cierra el menú
+  await menuButton.click();
+  await expect(menu).toBeVisible();
+  const box = (await page.locator('map-editor #map').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 80);
+  await expect(menu).toHaveCount(0);
+});

@@ -198,6 +198,16 @@ export class MeEditActions extends EditorConsumer {
         padding: 8px 12px;
         min-height: 40px;
       }
+      .bar.op {
+        flex-wrap: wrap;
+        align-items: center;
+        white-space: normal;
+      }
+      .hint {
+        flex: 1 1 14em;
+        padding: 0 6px;
+        text-align: center;
+      }
     `,
   ];
 
@@ -216,6 +226,14 @@ export class MeEditActions extends EditorConsumer {
         <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ Terminar</button>
         <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} Quitar vértice</button>
         <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} Cancelar</button>
+      </div>`;
+    }
+    // Herramientas de operación (dividir, cortar, rotar…): instrucción, Aplicar y Cancelar
+    if (s.hint || s.canApply || s.canCancel) {
+      return html`<div class="bar panel op" role="toolbar" aria-label="Acciones de la operación">
+        ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
+        ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ Aplicar</button>` : nothing}
+        ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} Cancelar</button>` : nothing}
       </div>`;
     }
     if (s.tool === 'select' && s.activeVertex) {

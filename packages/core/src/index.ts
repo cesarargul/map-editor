@@ -28,7 +28,9 @@ export { defaultBasemaps, rasterStyle, ignWmts, type BasemapDef, type RasterBase
 export { IndexedDbSessionStorage, MemorySessionStorage, isValidView, type SessionStorage, type SavedSession, type SavedView, type SessionSummary, type AutosaveOptions } from './persistence/autosave.js';
 export { installDropZone, downloadBlob, filesFromDataTransfer, type DropZoneOptions } from './util/dropzone.js';
 export { Emitter } from './util/emitter.js';
-export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState } from './tools/tool.js';
+export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState, SnapRequest } from './tools/tool.js';
+export { COMMANDS, reverseLine, reverseLineGeometry, requireEditableSelection, type CommandId, type CommandContext, type CommandState, type EditCommand } from './edit/commands.js';
+export { isEmptyOps, type EditOps } from './edit/ops.js';
 export * from './quality/types.js';
 export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type FixContext } from './quality/rules.js';
 export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';

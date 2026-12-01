@@ -3,6 +3,7 @@ import type { ToolId } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { GEOMETRY_TOOLS } from './geometry-menu.js';
 
 const TOOLS: Array<{ id: ToolId; label: string; key: string; icon: keyof typeof icons; help: string }> = [
   { id: 'select', label: 'Seleccionar y editar vértices', key: 'V', icon: 'select', help: 'Clic: seleccionar · Mayús+clic: añadir · Mayús+arrastrar: rectángulo · Arrastrar vértice: mover · Alt+clic en vértice: borrar · Arrastrar punto medio: insertar vértice' },
@@ -17,7 +18,9 @@ export const TOOL_HELP = Object.fromEntries(TOOLS.map((t) => [t.id, t.help])) as
 
 /** Barra de herramientas de edición. */
 export class MeToolbar extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, issuesOpen: { type: Boolean } };
+  static override properties = { ...EditorConsumer.properties, issuesOpen: { type: Boolean }, geometryOpen: { type: Boolean } };
+  /** El menú «Geometría» está abierto. */
+  declare geometryOpen: boolean;
   /** El panel de validación está abierto (botón pulsado). */
   declare issuesOpen: boolean;
   static override styles = [
@@ -38,7 +41,9 @@ export class MeToolbar extends EditorConsumer {
         background: var(--me-border);
         margin: 4px 2px;
       }
-      button[aria-pressed='true'] {
+      /* También con el puntero encima: en pantallas táctiles el «hover» se queda tras tocar */
+      button[aria-pressed='true'],
+      button[aria-pressed='true']:hover:not(:disabled) {
         background: var(--me-primary);
         color: var(--me-primary-contrast);
       }
@@ -88,6 +93,7 @@ export class MeToolbar extends EditorConsumer {
   constructor() {
     super();
     this.issuesOpen = false;
+    this.geometryOpen = false;
     this.watch = ['validation-changed', 'tool-changed', 'history-changed', 'selection-changed', 'snap-config-changed', 'active-layer-changed', 'layers-changed', 'available-tools-changed'];
   }
 
@@ -103,6 +109,17 @@ export class MeToolbar extends EditorConsumer {
           ${icons[t.icon]}
         </button>`,
       )}
+      <button
+        class="icon"
+        title="Geometría: invertir, dividir, unir… (menú)"
+        aria-label="Herramientas de geometría"
+        aria-haspopup="menu"
+        aria-expanded=${this.geometryOpen}
+        aria-pressed=${this.geometryOpen || GEOMETRY_TOOLS.some((t) => t.id === tool)}
+        @click=${() => this.fire('me-toggle-geometry-menu')}
+      >
+        ${icons.geometry}
+      </button>
       <div class="sep"></div>
       <button class="icon" title="Borrar selección (Supr)" aria-label="Borrar selección" ?disabled=${!sel} @click=${() => ed.deleteSelected()}>${icons.trash}</button>
       <button class="icon" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" ?disabled=${!ed.canUndo()} @click=${() => ed.undo()}>${icons.undo}</button>

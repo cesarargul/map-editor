@@ -9,6 +9,8 @@ import { FID, OVERLAY_SOURCE, Renderer, sourceId, toRenderFeature } from './map/
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
+import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
+import { isEmptyOps, type EditOps } from './edit/ops.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
@@ -78,6 +80,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'edit-state-changed': EditState;
   /** Operación larga en curso (leer ficheros, recuperar sesión, generar ficheros). */
   'busy-changed': { busy: boolean; label: string | null };
+  /** Han cambiado las acciones sobre la selección que se pueden ejecutar (o sus motivos). */
+  'commands-changed': { commands: CommandState[] };
   /** Herramientas utilizables con la capa activa (las de dibujo dependen de su tipo de geometría). */
   'available-tools-changed': { tools: ToolId[] };
   /** Han cambiado las incidencias de calidad (al validar, al editar, al ignorar o al corregir). */
@@ -394,17 +398,22 @@ export class MapEditor {
 
   isToolAvailable(id: ToolId): boolean {
     const kind = DRAW_KIND[id];
-    if (!kind) return true;
+    if (!kind) return this.tools[id]?.availability?.(this.context) == null;
     const layer = this.activeLayer ? this.store.getLayer(this.activeLayer) : null;
     if (!layer || !layer.editable || !layer.visible) return false;
     return layer.geometryKind === 'Mixed' || layer.geometryKind === kind;
+  }
+
+  /** Por qué una herramienta no está disponible ahora (`null` si lo está), para mostrarlo al usuario. */
+  getToolUnavailableReason(id: ToolId): string | null {
+    return this.isToolAvailable(id) ? null : this.toolUnavailableReason(id);
   }
 
   /** Explica por qué una herramienta no está disponible (para avisos). */
   private toolUnavailableReason(id: ToolId): string {
     const kind = DRAW_KIND[id];
     const layer = this.activeLayer ? this.store.getLayer(this.activeLayer) : null;
-    if (!kind) return '';
+    if (!kind) return this.tools[id]?.availability?.(this.context) ?? '';
     if (!layer) return `«${TOOL_NAME[id]}» necesita una capa activa: crea una o selecciona una.`;
     if (!layer.editable) return `«${TOOL_NAME[id]}»: la capa «${layer.name}» está bloqueada.`;
     if (!layer.visible) return `«${TOOL_NAME[id]}»: la capa «${layer.name}» está oculta.`;
@@ -445,7 +454,84 @@ export class MapEditor {
   // --- Acciones de edición (para botones en pantallas táctiles) -------------------------------
 
   getEditState(): EditState {
-    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, ...this.tool.editState?.() };
+    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, hint: null, canApply: false, canCancel: false, ...this.tool.editState?.() };
+  }
+
+  /** Aplica la operación en curso de la herramienta activa (botón «Aplicar»). */
+  applyOperation(): void {
+    this.tool.apply?.();
+  }
+
+  /** Descarta la operación en curso de la herramienta activa (botón «Cancelar»). */
+  cancelOperation(): void {
+    this.tool.cancelOperation?.();
+  }
+
+  // --- Acciones sobre la selección y cambios agrupados ------------------------------------------
+
+  private commandContext(): CommandContext {
+    return { store: this.store, selection: this.getSelection(), isEditable: (id) => this.isEditable(id) };
+  }
+
+  /** Acciones sobre la selección (invertir línea…), con si se pueden ejecutar ahora y, si no, por qué. */
+  getCommands(): CommandState[] {
+    const ctx = this.commandContext();
+    return COMMANDS.map((c) => {
+      const reason = c.availability(ctx);
+      return { id: c.id, label: c.label, description: c.description, available: reason === null, reason };
+    });
+  }
+
+  /** Ejecuta una acción sobre la selección (una transacción). Si no se puede, avisa del motivo y devuelve `false`. */
+  runCommand(id: CommandId): boolean {
+    const cmd = COMMANDS.find((c) => c.id === id);
+    if (!cmd) return false;
+    const ctx = this.commandContext();
+    const reason = cmd.availability(ctx);
+    if (reason) {
+      this.message('warning', `${cmd.label}: ${reason}`);
+      return false;
+    }
+    this.applyEdit(cmd.run(ctx));
+    return true;
+  }
+
+  private commandsKey = '';
+
+  /** Avisa si cambia la disponibilidad de las acciones (al cambiar la selección o las entidades). */
+  private refreshCommands(): void {
+    const commands = this.getCommands();
+    const key = commands.map((c) => `${c.id}:${c.reason ?? ''}`).join('|');
+    if (key === this.commandsKey) return;
+    this.commandsKey = key;
+    this.events.emit('commands-changed', { commands });
+  }
+
+  /**
+   * Aplica los cambios de una operación en una única transacción (se deshace de una vez): geometrías
+   * que cambian, entidades nuevas y entidades borradas. La Z se completa según cada capa. Devuelve
+   * las entidades cambiadas y nuevas, que quedan seleccionadas salvo con `select: 'keep'`.
+   */
+  applyEdit(ops: EditOps): FeatureRef[] {
+    if (isEmptyOps(ops)) return [];
+    const layers = new Set([...(ops.update ?? []), ...(ops.add ?? []), ...(ops.remove ?? [])].map((x) => x.layerId));
+    const locked = [...layers].map((id) => this.store.getLayer(id)).find((l) => !l || !l.editable || !l.visible);
+    if (locked !== undefined) {
+      this.message('warning', locked ? `La capa «${locked.name}» está bloqueada u oculta.` : 'La capa no existe.');
+      return [];
+    }
+    const updates = (ops.update ?? []).map((u) => ({ ...u, geometry: this.finalizeGeometry(u.layerId, u.geometry) }));
+    const adds = (ops.add ?? []).map((a) => ({ ...a, geometry: this.finalizeGeometry(a.layerId, a.geometry) }));
+    const removed = ops.remove ?? [];
+    if (removed.length) this.setSelection(this.selection.filter((r) => !removed.some((x) => sameRef(x, r))));
+    const result: FeatureRef[] = updates.map((u) => ({ layerId: u.layerId, featureId: u.featureId }));
+    this.store.transact(ops.label, (tx) => {
+      for (const u of updates) tx.setGeometry(u.layerId, u.featureId, u.geometry);
+      for (const a of adds) result.push({ layerId: a.layerId, featureId: tx.add(a.layerId, a.geometry, a.properties ?? {}) });
+      for (const r of removed) tx.delete(r.layerId, r.featureId);
+    });
+    if ((ops.select ?? 'result') === 'result') this.setSelection(result);
+    return result;
   }
 
   /** Termina la línea o el polígono en curso. */
@@ -855,6 +941,7 @@ export class MapEditor {
     this.redraw();
     this.events.emit('selection-changed', { selection: [...next] });
     this.emitEditState();
+    this.refreshCommands();
   }
 
   deleteSelected(): void {
@@ -1042,6 +1129,7 @@ export class MapEditor {
       setTool: (id) => self.setTool(id),
       message: (lvl, t) => self.message(lvl, t),
       stateChanged: () => self.emitEditState(),
+      applyEdit: (ops) => self.applyEdit(ops),
     };
   }
 
@@ -1075,6 +1163,7 @@ export class MapEditor {
         this.emitValidation();
       } else if (this.validator.has(layer.id)) this.renderIssues(); // visibilidad de los marcadores
       this.refreshAvailableTools();
+      this.refreshCommands();
       layersChanged();
       this.autosaver?.schedule();
     });
@@ -1102,6 +1191,7 @@ export class MapEditor {
       for (const r of this.selection) if (r.layerId === e.layerId) this.setFeatureState(r, { selected: true });
       this.redraw();
       if (this.validator.update(this.store, e.layerId, e.featureIds)) this.emitValidation();
+      this.refreshCommands();
       this.events.emit('features-changed', e);
       if (e.reason !== 'load') this.autosaver?.schedule();
       else this.events.emit('layers-changed', { layers: this.store.getLayers() });
