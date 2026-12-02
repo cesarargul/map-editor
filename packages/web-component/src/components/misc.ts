@@ -208,6 +208,24 @@ export class MeEditActions extends EditorConsumer {
         padding: 0 6px;
         text-align: center;
       }
+      /* Entrada numérica: distancia y rumbo del siguiente tramo */
+      form.num {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        flex: none;
+        justify-content: center;
+      }
+      /* En pantallas estrechas, en su propia fila para no ensanchar la barra */
+      @media (max-width: 640px) {
+        form.num {
+          flex: 1 1 100%;
+        }
+      }
+      form.num input {
+        width: 8.5em;
+        min-height: 40px;
+      }
     `,
   ];
 
@@ -216,13 +234,47 @@ export class MeEditActions extends EditorConsumer {
     this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed'];
   }
 
+  /** Lleva el foco a la distancia con un primer carácter (p. ej. al empezar a teclear un número mientras se dibuja). */
+  focusNumeric(initial = ''): boolean {
+    const input = this.renderRoot.querySelector<HTMLInputElement>('form.num input.len');
+    if (!input) return false;
+    input.focus();
+    input.value = initial;
+    return true;
+  }
+
+  private numericForm() {
+    return html`<form
+      class="num"
+      title="Distancia en metros desde el último vértice y rumbo en grados desde el norte, en sentido horario. Sin rumbo, hacia el cursor (o siguiendo el último tramo)."
+      @submit=${(e: Event) => {
+        e.preventDefault();
+        const form = e.target as HTMLFormElement;
+        const len = form.querySelector<HTMLInputElement>('input.len')!;
+        const az = form.querySelector<HTMLInputElement>('input.az')!;
+        const d = Number.parseFloat(len.value.replace(',', '.'));
+        const a = az.value.trim() === '' ? null : Number.parseFloat(az.value.replace(',', '.'));
+        if (this.editor!.addVertexByDistance(d, a)) {
+          len.value = '';
+          az.value = '';
+          len.focus();
+        }
+      }}
+    >
+      <input class="len" type="text" inputmode="decimal" placeholder="Distancia (m)" aria-label="Distancia del siguiente tramo (m)" autocomplete="off" />
+      <input class="az" type="text" inputmode="decimal" placeholder="Rumbo (°)" aria-label="Rumbo (grados desde el norte)" autocomplete="off" />
+      <button class="outline" type="submit" title="Añadir el vértice a esa distancia (Intro)" aria-label="Añadir vértice a esa distancia">${icons.plus}</button>
+    </form>`;
+  }
+
   override render() {
     const ed = this.editor;
     if (!ed) return nothing;
     const s = ed.getEditState();
     const drawing = s.tool === 'draw-line' || s.tool === 'draw-polygon';
     if (drawing && s.sketchVertices > 0) {
-      return html`<div class="bar panel" role="toolbar" aria-label="Acciones de dibujo">
+      return html`<div class="bar panel op" role="toolbar" aria-label="Acciones de dibujo">
+        ${s.numericInput ? this.numericForm() : nothing}
         <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ Terminar</button>
         <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} Quitar vértice</button>
         <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} Cancelar</button>
@@ -232,6 +284,7 @@ export class MeEditActions extends EditorConsumer {
     if (s.hint || s.canApply || s.canCancel) {
       return html`<div class="bar panel op" role="toolbar" aria-label="Acciones de la operación">
         ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
+        ${s.numericInput ? this.numericForm() : nothing}
         ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ ${s.applyLabel ?? 'Aplicar'}</button>` : nothing}
         ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} Quitar vértice</button>` : nothing}
         ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} Cancelar</button>` : nothing}

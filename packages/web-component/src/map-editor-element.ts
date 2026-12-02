@@ -81,7 +81,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -537,6 +537,21 @@ export class MapEditorElement extends LitElement {
       (() => {
         const onKey = (e: KeyboardEvent) => {
           if (this.dialog) return;
+          if (e.key === 'Escape' && this.geometryOpen) {
+            this.geometryOpen = false;
+            e.preventDefault();
+            return;
+          }
+          // Mientras se dibuja, teclear un número lleva a la distancia del siguiente tramo
+          const t = (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
+          const typing = t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '');
+          if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key) && ed.getEditState().numericInput) {
+            const bar = this.renderRoot.querySelector('me-edit-actions') as (HTMLElement & { focusNumeric(v: string): boolean }) | null;
+            if (bar?.focusNumeric(e.key)) {
+              e.preventDefault();
+              return;
+            }
+          }
           ed.handleKey(e);
         };
         // Si el foco vuelve a <body> (p. ej. el botón pulsado desaparece), los atajos los recibe
@@ -646,7 +661,12 @@ export class MapEditorElement extends LitElement {
                   ></me-toolbar>`
                 : nothing}
               ${this.geometryOpen && this.has('toolbar')
-                ? html`<me-geometry-menu class="geo-menu panel" .editor=${ed} @me-close-geometry-menu=${() => (this.geometryOpen = false)}></me-geometry-menu>`
+                ? html`<me-geometry-menu
+                    class="geo-menu panel"
+                    .editor=${ed}
+                    @me-close-geometry-menu=${() => (this.geometryOpen = false)}
+                    @me-open-distance-dialog=${(e: CustomEvent<{ kind: 'offset' | 'buffer' }>) => (this.dialog = { kind: e.detail.kind })}
+                  ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
               <div class="bottom-left">
@@ -671,6 +691,9 @@ export class MapEditorElement extends LitElement {
           ? html`<me-export-dialog .editor=${ed} .layerId=${this.dialog.layerId} @me-close-dialog=${() => (this.dialog = null)}></me-export-dialog>`
           : nothing}
         ${ed && this.dialog?.kind === 'snap' ? html`<me-snap-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-snap-settings>` : nothing}
+        ${ed && (this.dialog?.kind === 'offset' || this.dialog?.kind === 'buffer')
+          ? html`<me-distance-dialog .editor=${ed} .kind=${this.dialog.kind} @me-close-dialog=${() => (this.dialog = null)}></me-distance-dialog>`
+          : nothing}
         ${ed && this.dialog?.kind === 'paste'
           ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
           : nothing}

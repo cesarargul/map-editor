@@ -40,6 +40,8 @@ export const icons = {
   ruler: icon(svg`<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>`),
   copy: icon(svg`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>`),
   paste: icon(svg`<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h4"/>`),
+  offset: icon(svg`<path d="M4 16c4-6 8-8 16-8"/><path d="M4 20c4-6 8-8 16-8" stroke-dasharray="2.5 2"/>`),
+  buffer: icon(svg`<path d="M7 12h10"/><rect x="3" y="7" width="18" height="10" rx="5" stroke-dasharray="2.5 2"/>`),
   reverse: icon(svg`<path d="M4 8h14l-3-3M20 16H6l3 3"/>`),
   info: icon(svg`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>`),
 };

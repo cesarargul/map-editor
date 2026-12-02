@@ -174,8 +174,28 @@ export class MeGeometryMenu extends EditorConsumer {
             </button>
           </li>`,
         )}
+        ${this.distanceItem('offset', 'offset', 'Desplazar en paralelo…', ed.getOffsetAvailability(), 'Crea (o mueve) una paralela de las líneas seleccionadas a la distancia que indiques.')}
+        ${this.distanceItem('buffer', 'buffer', 'Zona de influencia (buffer)…', ed.getBufferAvailability(), 'Crea polígonos a una distancia de la selección (en polígonos, una distancia negativa los encoge).')}
       </ul>
     </div>`;
+  }
+
+  /** Opción que pide una distancia en un diálogo (paralela, zona de influencia). */
+  private distanceItem(kind: 'offset' | 'buffer', icon: keyof typeof icons, label: string, reason: string | null, help: string) {
+    return html`<li>
+      <button
+        class="item"
+        role="menuitem"
+        data-action=${kind}
+        ?disabled=${!!reason}
+        @click=${() => {
+          this.fire('me-close-geometry-menu');
+          this.fire('me-open-distance-dialog', { kind });
+        }}
+      >
+        ${icons[icon]}<span><strong>${label}</strong><small>${reason ?? help}</small></span>
+      </button>
+    </li>`;
   }
 
   /** Copiar la selección y pegar en la capa activa (con emparejamiento de atributos si hace falta). */

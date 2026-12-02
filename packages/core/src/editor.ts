@@ -11,7 +11,10 @@ import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
 import { isEmptyOps, type EditOps } from './edit/ops.js';
-import { acceptsGeometry, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
+import { acceptsGeometry, foldName, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
+import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
+import { offsetLine } from './edit/offset.js';
+import { destination } from './geom/geodesy.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
@@ -479,7 +482,7 @@ export class MapEditor {
   // --- Acciones de edición (para botones en pantallas táctiles) -------------------------------
 
   getEditState(): EditState {
-    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, hint: null, canApply: false, applyLabel: null, canCancel: false, ...this.tool.editState?.() };
+    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, hint: null, canApply: false, applyLabel: null, canCancel: false, numericInput: !!this.tool.numericAnchor?.(), ...this.tool.editState?.() };
   }
 
   /** Aplica la operación en curso de la herramienta activa (botón «Aplicar»). */
@@ -490,6 +493,127 @@ export class MapEditor {
   /** Descarta la operación en curso de la herramienta activa (botón «Cancelar»). */
   cancelOperation(): void {
     this.tool.cancelOperation?.();
+  }
+
+  // --- Entrada numérica, paralela y zona de influencia ------------------------------------------
+
+  /**
+   * Añade el siguiente vértice del dibujo (o de «Continuar línea») a `distance` metros del anterior,
+   * con rumbo `azimuthDeg` (grados desde el norte, en sentido horario). Sin rumbo, usa la dirección
+   * hacia el cursor o la del último tramo. Devuelve `false` si ahora no se puede.
+   */
+  addVertexByDistance(distance: number, azimuthDeg?: number | null): boolean {
+    const a = this.tool.numericAnchor?.();
+    if (!a || !this.tool.addVertex) {
+      this.message('warning', 'La distancia se puede introducir mientras se dibuja una línea o un polígono, a partir del primer vértice.');
+      return false;
+    }
+    if (!Number.isFinite(distance) || distance <= 0) {
+      this.message('warning', 'La distancia debe ser un número mayor que 0.');
+      return false;
+    }
+    const dir = azimuthDeg ?? a.azimuth;
+    if (dir === null || dir === undefined || !Number.isFinite(dir)) {
+      this.message('warning', 'Indica el rumbo (grados desde el norte) o mueve el cursor hacia donde quieres el vértice.');
+      return false;
+    }
+    this.tool.addVertex(destination(a.anchor, distance, dir));
+    return true;
+  }
+
+  /** Rumbo propuesto para el siguiente vértice (o `null`). */
+  getNumericAnchor(): { anchor: Position; azimuth: number | null } | null {
+    return this.tool.numericAnchor?.() ?? null;
+  }
+
+  /** Por qué no se puede desplazar en paralelo la selección (o `null` si se puede). */
+  getOffsetAvailability(): string | null {
+    if (!this.selection.length) return 'Selecciona una o más líneas.';
+    if (this.selection.some((r) => !this.isEditable(r.layerId))) return 'La selección incluye entidades de capas bloqueadas u ocultas.';
+    const lines = this.selection.every((r) => {
+      const t = this.store.getFeature(r.layerId, r.featureId)?.geometry?.type;
+      return t === 'LineString' || t === 'MultiLineString';
+    });
+    return lines ? null : 'Solo se pueden desplazar en paralelo líneas (para polígonos, usa la zona de influencia).';
+  }
+
+  /**
+   * Paralela de las líneas seleccionadas a `distance` metros (positivo a la izquierda según el sentido
+   * de cada línea, negativo a la derecha). Con `keepOriginal` (por defecto) se añaden como entidades
+   * nuevas con los mismos atributos; si no, se mueven las originales. Una sola operación al deshacer.
+   */
+  offsetSelection(opts: { distance: number; keepOriginal?: boolean }): FeatureRef[] {
+    const reason = this.getOffsetAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance === 0 ? 'La distancia debe ser un número distinto de 0.' : null);
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    const keep = opts.keepOriginal !== false;
+    const items = this.selection.map((r) => {
+      const f = this.store.getFeature(r.layerId, r.featureId)!;
+      return { ref: r, geometry: offsetLine(f.geometry!, opts.distance)!, properties: f.properties };
+    });
+    const n = items.length;
+    return this.applyEdit({
+      label: n === 1 ? 'Desplazar en paralelo' : `Desplazar en paralelo ${n} líneas`,
+      ...(keep
+        ? { add: items.map((i) => ({ layerId: i.ref.layerId, geometry: i.geometry, properties: { ...i.properties } })) }
+        : { update: items.map((i) => ({ ...i.ref, geometry: i.geometry })) }),
+    });
+  }
+
+  /** Por qué no se puede crear la zona de influencia de la selección (o `null` si se puede). */
+  getBufferAvailability(): string | null {
+    if (!this.selection.length) return 'Selecciona las entidades alrededor de las que crear la zona.';
+    if (this.selection.some((r) => !this.store.getFeature(r.layerId, r.featureId)?.geometry)) return 'Alguna entidad seleccionada no tiene geometría.';
+    return null;
+  }
+
+  /**
+   * Zona de influencia (buffer) de la selección a `distance` metros (negativa solo encoge polígonos).
+   * Se guarda en `targetLayerId` (una capa de polígonos editable) o, sin indicarla, en una capa nueva
+   * con los campos de origen. `dissolve` funde todo en un solo polígono (sin atributos). Devuelve las
+   * entidades creadas (seleccionadas). Las entidades se crean en una sola operación al deshacer.
+   */
+  bufferSelection(opts: { distance: number; segments?: number; dissolve?: boolean; targetLayerId?: string | null }): FeatureRef[] {
+    const reason = this.getBufferAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance === 0 ? 'La distancia debe ser un número distinto de 0.' : null);
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    const segments = Math.max(8, Math.min(256, Math.round(opts.segments ?? 32)));
+    const feats = this.selection.map((r) => ({ ref: r, f: this.store.getFeature(r.layerId, r.featureId)! }));
+    const sourceLayer = this.store.getLayer(feats[0]!.ref.layerId)!;
+    let target = opts.targetLayerId ? this.store.getLayer(opts.targetLayerId) : null;
+    if (target && (!target.editable || !target.visible || (target.geometryKind !== 'Polygon' && target.geometryKind !== 'Mixed'))) {
+      this.message('warning', `La capa «${target.name}» no admite polígonos o está bloqueada.`);
+      return [];
+    }
+    const results: Array<{ geometry: Geometry; properties: Record<string, unknown> }> = [];
+    if (opts.dissolve) {
+      const g = bufferDissolved(feats.map((x) => x.f.geometry!), opts.distance, segments);
+      if (g) results.push({ geometry: g, properties: {} });
+    } else {
+      for (const { f } of feats) {
+        const g = bufferGeometry(f.geometry!, opts.distance, segments);
+        if (g) results.push({ geometry: g, properties: { ...f.properties } });
+      }
+    }
+    if (!results.length) {
+      this.message('warning', 'No queda ninguna zona: una distancia negativa solo encoge polígonos, y esta los hace desaparecer.');
+      return [];
+    }
+    if (!target) {
+      const name = `Zona de ${opts.distance.toLocaleString('es-ES')} m · ${sourceLayer.name}`;
+      target = this.createLayer(name, 'Polygon', { fields: opts.dissolve ? [] : sourceLayer.fields.map((f) => ({ ...f })) });
+    }
+    const t = target;
+    const byName = new Map(t.fields.map((f) => [foldName(f.name), f.name]));
+    const props = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).flatMap(([k, v]) => (byName.has(foldName(k)) ? [[byName.get(foldName(k))!, v]] : [])));
+    return this.applyEdit({
+      label: results.length === 1 ? 'Zona de influencia' : `Zona de influencia (${results.length})`,
+      add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
+    });
   }
 
   // --- Copiar y pegar -------------------------------------------------------------------------

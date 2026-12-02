@@ -1,5 +1,6 @@
 import type { Feature, Geometry, Position } from 'geojson';
 import { dedupeConsecutive, getVertices, type VertexPath } from '../geom/coords.js';
+import { azimuth } from '../geom/geodesy.js';
 import type { FeatureRef } from '../types.js';
 import { activeLayerAvailability, isLineGeometry } from './common.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
@@ -169,6 +170,21 @@ export class ContinueLineTool implements Tool {
   /** Descarta los vértices añadidos (la línea sigue seleccionada para elegir otro extremo). */
   cancelOperation(): void {
     this.reset();
+    this.changed();
+  }
+
+  numericAnchor(): { anchor: Position; azimuth: number | null } | null {
+    const t = this.target;
+    if (!t) return null;
+    const anchor = this.added[this.added.length - 1] ?? t.anchor;
+    const prev = this.added.length > 1 ? this.added[this.added.length - 2] : this.added.length === 1 ? t.anchor : null;
+    const dir = this.hover && (this.hover[0] !== anchor[0] || this.hover[1] !== anchor[1]) ? azimuth(anchor, this.hover) : prev ? azimuth(prev, anchor) : null;
+    return { anchor, azimuth: dir };
+  }
+
+  addVertex(coord: Position): void {
+    if (!this.target) return;
+    this.added.push([...coord]);
     this.changed();
   }
 

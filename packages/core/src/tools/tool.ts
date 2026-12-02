@@ -83,6 +83,8 @@ export interface EditState {
   applyLabel: string | null;
   /** Hay una operación en curso que se puede cancelar (botón «Cancelar»). */
   canCancel: boolean;
+  /** Se puede añadir el siguiente vértice por distancia y rumbo. */
+  numericInput: boolean;
 }
 
 export interface Tool {
@@ -113,6 +115,13 @@ export interface Tool {
   cancelOperation?(): void;
   /** Quita el último vértice añadido (dibujo y herramientas que añaden vértices). */
   removeLast?(): void;
+  /**
+   * Entrada numérica: último vértice desde el que se mediría el siguiente (o `null` si ahora no se
+   * puede), y rumbo propuesto (hacia el cursor o siguiendo el último tramo).
+   */
+  numericAnchor?(): { anchor: Position; azimuth: number | null } | null;
+  /** Añade un vértice en una posición calculada (entrada numérica). */
+  addVertex?(coord: Position): void;
 }
 
 export const pt = (coordinates: Position, properties: Record<string, unknown>): Feature => ({

@@ -503,3 +503,24 @@ test('móvil: Medir con toques y botón Terminar', async ({ page }) => {
   await expect(actions.locator('button:has-text("Terminar")')).toHaveCount(0);
   await expect(actions).toContainText('Área');
 });
+
+test('móvil: distancia y rumbo del siguiente tramo con los campos de la barra', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    window.editor.createLayer('Trazado', 'LineString');
+    window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 17 });
+  });
+  await page.locator('me-toolbar button[aria-label="Dibujar línea"]').tap();
+  const box = (await page.locator('map-editor #map').boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  const len = page.locator('me-edit-actions input[aria-label="Distancia del siguiente tramo (m)"]');
+  await expect(len).toBeInViewport();
+  await len.fill('25,5');
+  await page.locator('me-edit-actions input[aria-label="Rumbo (grados desde el norte)"]').fill('180');
+  await page.locator('me-edit-actions button[aria-label="Añadir vértice a esa distancia"]').tap();
+  const c = await page.evaluate(() => (window.editor as unknown as { tools: Record<string, { coords: number[][] }> }).tools['draw-line']!.coords);
+  expect(c).toHaveLength(2);
+  const d = await page.evaluate(([a, b]) => (window.mapEditorCore as unknown as { haversine(a: number[], b: number[]): number }).haversine(a!, b!), [c[0]!, c[1]!]);
+  expect(d).toBeCloseTo(25.5, 3);
+});

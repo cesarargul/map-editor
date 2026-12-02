@@ -475,3 +475,94 @@ export class MePasteDialog extends EditorConsumer {
     this.close();
   };
 }
+
+/** Distancia para «Desplazar en paralelo» y «Zona de influencia», con sus opciones. */
+export class MeDistanceDialog extends EditorConsumer {
+  static override properties = { ...EditorConsumer.properties, kind: { type: String } };
+  declare kind: 'offset' | 'buffer';
+  static override styles = [
+    theme,
+    controls,
+    dialogStyles,
+    css`
+      .grid input[type='text'],
+      .grid select {
+        width: 100%;
+      }
+      label.check {
+        grid-column: 2;
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.kind = 'offset';
+  }
+
+  override render() {
+    const ed = this.editor;
+    if (!ed) return nothing;
+    const n = ed.getSelection().length;
+    const offset = this.kind === 'offset';
+    const polygonLayers = ed.getLayers().filter((l) => l.editable && l.visible && (l.geometryKind === 'Polygon' || l.geometryKind === 'Mixed'));
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${offset ? 'Desplazar en paralelo' : 'Zona de influencia'} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+      <header>
+        <h2>${offset ? 'Desplazar en paralelo' : 'Zona de influencia'} · ${n === 1 ? '1 entidad' : `${n} entidades`}</h2>
+        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+      </header>
+      <form
+        class="grid"
+        @submit=${(e: Event) => {
+          e.preventDefault();
+          this.apply();
+        }}
+      >
+        <label for="dist">Distancia (m)</label>
+        <input id="dist" type="text" inputmode="decimal" autocomplete="off" placeholder=${offset ? 'p. ej. 5 o -5' : 'p. ej. 10'} />
+        ${offset
+          ? html`<span></span><p class="hint muted">Positiva: a la izquierda según el sentido de la línea. Negativa: a la derecha.</p>
+              <label class="check"><input id="keep" type="checkbox" checked /> Conservar las originales (crear copias)</label>`
+          : html`<span></span><p class="hint muted">En polígonos, una distancia negativa los encoge.</p>
+              <label for="target">Guardar en</label>
+              <select id="target">
+                <option value="">Capa nueva</option>
+                ${polygonLayers.map((l) => html`<option value=${l.id}>${l.name}</option>`)}
+              </select>
+              <label for="seg">Segmentos de curva</label>
+              <input id="seg" type="text" inputmode="numeric" value="32" />
+              <label class="check"><input id="dissolve" type="checkbox" /> Fundir en un solo polígono (sin atributos)</label>`}
+        <button type="submit" hidden></button>
+      </form>
+      <footer>
+        <button class="outline" @click=${this.close}>Cancelar</button>
+        <button class="primary" @click=${() => this.apply()}>${offset ? 'Desplazar' : 'Crear zona'}</button>
+      </footer>
+    </div>`;
+  }
+
+  protected override firstUpdated(): void {
+    this.renderRoot.querySelector<HTMLInputElement>('#dist')?.focus();
+  }
+
+  private close = () => this.fire('me-close-dialog');
+
+  private apply(): void {
+    const q = <T extends HTMLElement>(s: string) => this.renderRoot.querySelector<T>(s);
+    const distance = Number.parseFloat((q<HTMLInputElement>('#dist')?.value ?? '').replace(',', '.'));
+    if (!Number.isFinite(distance) || distance === 0) {
+      this.editor!.message('warning', 'Indica una distancia en metros distinta de 0.');
+      return;
+    }
+    const done =
+      this.kind === 'offset'
+        ? this.editor!.offsetSelection({ distance, keepOriginal: q<HTMLInputElement>('#keep')!.checked })
+        : this.editor!.bufferSelection({
+            distance,
+            segments: Number.parseInt(q<HTMLInputElement>('#seg')!.value, 10) || 32,
+            dissolve: q<HTMLInputElement>('#dissolve')!.checked,
+            targetLayerId: q<HTMLSelectElement>('#target')!.value || null,
+          });
+    if (done.length) this.close();
+  }
+}

@@ -25,7 +25,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Fase 2 (1.ª entrega): validación de geometrías con panel de incidencias, arreglos automáticos y tolerancias XY y Z
 - [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
 - [x] Fase 3 (geometría): menú Geometría con invertir, continuar y dividir línea, rotar, escalar, unir y cortar polígono
-- [ ] Fase 3 (productividad): medir y copiar/pegar entre capas hechos; faltan entrada numérica y offset/buffer
+- [x] Fase 3 (productividad): medir, copiar/pegar entre capas con emparejamiento de atributos, distancia y rumbo al dibujar, paralela y zona de influencia
 - [ ] Fase 4: WMS dinámicos, proxy CORS, catálogo recolectado con IA y buscador
 
 ## Demo en línea
@@ -173,6 +173,25 @@ El botón de la regla (atajo `R`) mide sin cambiar los datos. Cada toque añade 
 - con tres o más puntos, el área y el perímetro del polígono que forman.
 
 Las medidas son geodésicas. Doble clic, Intro o *Terminar* acaba la medida, y el siguiente toque empieza otra. El panel de atributos también muestra la longitud de la línea o el área del polígono seleccionado.
+
+## Distancia y rumbo al dibujar
+
+Mientras se dibuja una línea o un polígono, o se continúa una línea, la barra inferior tiene dos campos para colocar el siguiente vértice:
+- **Distancia** en metros desde el vértice anterior.
+- **Rumbo** en grados desde el norte, en sentido horario. Si se deja vacío, se usa la dirección hacia el cursor, o la del último tramo.
+
+Se confirma con Intro o con *+*. En el PC basta con empezar a teclear un número con el foco en el mapa. API: `editor.addVertexByDistance(distancia, rumbo?)`.
+
+## Desplazar en paralelo y zona de influencia
+
+En «Sobre la selección» del menú «Geometría»:
+- **Desplazar en paralelo…** (líneas): crea una paralela a la distancia indicada. Si es positiva queda a la izquierda según el sentido de la línea; si es negativa, a la derecha. En los vértices los tramos se prolongan hasta cortarse, con chaflán en ángulos muy agudos. Por defecto crea copias con los mismos atributos; desmarcando la opción, mueve las originales. Conserva la Z.
+- **Zona de influencia (buffer)…:** crea polígonos a la distancia indicada de puntos, líneas o polígonos (en polígonos, una distancia negativa los encoge).
+  - Se guardan en una capa nueva, con los campos de origen, o en una capa de polígonos existente (los atributos pasan por nombre).
+  - Se pueden fundir en un solo polígono, que queda sin atributos.
+  - Se puede elegir el número de segmentos de las curvas.
+
+API: `offsetSelection({ distance, keepOriginal })`, `bufferSelection({ distance, segments, dissolve, targetLayerId })`, y las funciones puras `offsetLine` y `bufferGeometry`.
 
 ## Copiar y pegar entre capas
 

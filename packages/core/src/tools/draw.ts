@@ -1,5 +1,6 @@
 import type { Feature, Geometry, Position } from 'geojson';
 import { dedupeConsecutive } from '../geom/coords.js';
+import { azimuth } from '../geom/geodesy.js';
 import type { GeometryKind } from '../types.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent, type ToolId } from './tool.js';
 
@@ -117,6 +118,20 @@ export class DrawTool implements Tool {
   editState() {
     const n = this.coords.length;
     return { sketchVertices: n, canFinish: this.kind === 'Polygon' ? n >= 3 : this.kind === 'LineString' && n >= 2 };
+  }
+
+  numericAnchor(): { anchor: Position; azimuth: number | null } | null {
+    if (this.kind === 'Point' || !this.coords.length) return null;
+    const anchor = this.coords[this.coords.length - 1]!;
+    const prev = this.coords[this.coords.length - 2];
+    const dir = this.hover && (this.hover[0] !== anchor[0] || this.hover[1] !== anchor[1]) ? azimuth(anchor, this.hover) : prev ? azimuth(prev, anchor) : null;
+    return { anchor, azimuth: dir };
+  }
+
+  addVertex(coord: Position): void {
+    if (this.kind === 'Point' || !this.coords.length) return;
+    this.coords.push([...coord]);
+    this.changed();
   }
 
   /** Quita el último vértice del boceto. */

@@ -47,3 +47,6 @@ export { mergeGeometries, mergeLines, mergePolygons, mergePoints } from './edit/
 export { MeasureTool } from './tools/measure.js';
 export { measurePath, areaM2, ringAreaM2, lengthOf, formatLength, formatArea, type PathMeasure } from './geom/measure.js';
 export { planPaste, mapProperties, acceptsGeometry, foldName, type ClipboardData, type PastePlan } from './edit/clipboard.js';
+export { azimuth, destination } from './geom/geodesy.js';
+export { offsetLine, offsetLineCoords } from './edit/offset.js';
+export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
