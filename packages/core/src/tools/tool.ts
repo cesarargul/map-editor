@@ -6,7 +6,7 @@ import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.js';
 
-export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line' | 'split-line' | 'rotate' | 'scale' | 'cut-polygon';
+export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line' | 'split-line' | 'rotate' | 'scale' | 'cut-polygon' | 'measure';
 
 export interface ToolPointerEvent {
   point: ScreenPoint;
@@ -79,6 +79,8 @@ export interface EditState {
   hint: string | null;
   /** La operación en curso se puede aplicar (botón «Aplicar»). */
   canApply: boolean;
+  /** Texto del botón de aplicar si no es «Aplicar» (p. ej. «Terminar» al medir). */
+  applyLabel: string | null;
   /** Hay una operación en curso que se puede cancelar (botón «Cancelar»). */
   canCancel: boolean;
 }

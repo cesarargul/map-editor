@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import type { ExportFormat, ExportScope, SnapConfig, SnapType } from '@map-editor/core';
+import type { ExportFormat, ExportScope, PastePlan, SnapConfig, SnapType } from '@map-editor/core';
 import { ALL_SNAP_TYPES, EXPORT_FORMATS, KNOWN_CRS } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
@@ -335,6 +335,143 @@ export class MeSnapSettings extends EditorConsumer {
   private apply = () => {
     if (this.draft) this.editor!.setSnapConfig(this.draft);
     this.fire('me-snap-config-applied', this.draft);
+    this.close();
+  };
+}
+
+/**
+ * Pegar con emparejamiento de atributos: para cada campo de la capa de destino, de qué campo copiado
+ * toma el valor; y qué campos copiados que no existen se añaden a la capa.
+ */
+export class MePasteDialog extends EditorConsumer {
+  static override properties = { ...EditorConsumer.properties, plan: { attribute: false }, mapping: { state: true }, addFields: { state: true } };
+  declare plan: PastePlan | null;
+  declare mapping: Record<string, string | null>;
+  declare addFields: Set<string>;
+  static override styles = [
+    theme,
+    controls,
+    dialogStyles,
+    css`
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--me-border);
+        text-align: left;
+      }
+      td select {
+        width: 100%;
+      }
+      fieldset {
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+        margin: 12px 0 0;
+        padding: 8px 12px;
+      }
+      legend {
+        padding: 0 4px;
+        color: var(--me-fg-muted);
+      }
+      .adds {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.plan = null;
+    this.mapping = {};
+    this.addFields = new Set();
+  }
+
+  protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    super.willUpdate(changed);
+    if (changed.has('plan') && this.plan) {
+      this.mapping = { ...this.plan.mapping };
+      this.addFields = new Set(this.plan.unmatchedSource);
+    }
+  }
+
+  override render() {
+    const p = this.plan;
+    if (!this.editor || !p) return nothing;
+    const used = new Set(Object.values(this.mapping).filter(Boolean));
+    const unmatched = p.sourceFields.map((f) => f.name).filter((n) => !used.has(n));
+    const n = p.count === 1 ? '1 entidad' : `${p.count} entidades`;
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Pegar entidades" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+      <header>
+        <h2>Pegar ${n} en «${p.targetLayerName}»</h2>
+        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+      </header>
+      <p class="hint muted">Los campos no coinciden: elige de qué campo copiado toma su valor cada campo de la capa.${p.rejected ? ` ${p.rejected} entidad${p.rejected === 1 ? '' : 'es'} no se pegará${p.rejected === 1 ? '' : 'n'}: su geometría no encaja en la capa.` : ''}</p>
+      ${p.targetFields.length
+        ? html`<table>
+            <thead>
+              <tr><th>Campo de «${p.targetLayerName}»</th><th>Toma el valor de</th></tr>
+            </thead>
+            <tbody>
+              ${p.targetFields.map(
+                (t) => html`<tr>
+                  <td>${t.name}</td>
+                  <td>
+                    <select
+                      aria-label=${`Origen de ${t.name}`}
+                      @change=${(e: Event) => {
+                        const v = (e.target as HTMLSelectElement).value;
+                        this.mapping = { ...this.mapping, [t.name]: v || null };
+                      }}
+                    >
+                      <option value="" ?selected=${!this.mapping[t.name]}>— vacío —</option>
+                      ${p.sourceFields.map((s) => html`<option value=${s.name} ?selected=${this.mapping[t.name] === s.name}>${s.name}</option>`)}
+                    </select>
+                  </td>
+                </tr>`,
+              )}
+            </tbody>
+          </table>`
+        : html`<p class="hint">La capa «${p.targetLayerName}» no tiene campos.</p>`}
+      ${unmatched.length
+        ? html`<fieldset>
+            <legend>Campos copiados sin destino: añadirlos a la capa</legend>
+            <div class="adds">
+              ${unmatched.map(
+                (name) => html`<label
+                  ><input
+                    type="checkbox"
+                    .checked=${this.addFields.has(name)}
+                    @change=${(e: Event) => {
+                      const s = new Set(this.addFields);
+                      if ((e.target as HTMLInputElement).checked) s.add(name);
+                      else s.delete(name);
+                      this.addFields = s;
+                    }}
+                  />
+                  ${name}</label
+                >`,
+              )}
+            </div>
+            <p class="hint muted">Los que no marques se pierden al pegar.</p>
+          </fieldset>`
+        : nothing}
+      <footer>
+        <button class="outline" @click=${this.close}>Cancelar</button>
+        <button class="primary" @click=${this.paste}>${icons.paste} Pegar ${n}</button>
+      </footer>
+    </div>`;
+  }
+
+  private close = () => this.fire('me-close-dialog');
+
+  private paste = () => {
+    const used = new Set(Object.values(this.mapping).filter(Boolean));
+    this.editor!.paste({ targetLayerId: this.plan!.targetLayerId!, mapping: this.mapping, addFields: [...this.addFields].filter((n) => !used.has(n)) });
     this.close();
   };
 }

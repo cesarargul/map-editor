@@ -346,7 +346,7 @@ test('las herramientas de dibujo solo aparecen si la capa activa es de ese tipo'
   await page.evaluate(() => window.editor.setActiveLayer(null));
   for (const l of ['Dibujar punto', 'Dibujar línea', 'Dibujar polígono']) await expect(draw(l)).toHaveCount(0);
   // Rotar y Escalar actúan sobre la selección (de cualquier capa editable), no sobre la capa activa
-  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale']);
+  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale', 'measure']);
 });
 
 test('capa nueva enganchada a elementos 3D: pasa a 3D y el snap sobre lo dibujado devuelve Z', async ({ page }) => {
@@ -1188,4 +1188,106 @@ test('Cortar polígono: elegir el polígono, dibujar la línea de corte y aplica
   await page.keyboard.press('Enter');
   expect(await msg).toContain('atravesar el polígono');
   await expect.poll(() => featureCount(page, 'parcelas')).toBe(2);
+});
+
+// --- Productividad -----------------------------------------------------------------------------
+
+test('Medir: longitud, desnivel y área con snap a vértices; Terminar y empezar otra medida', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await focusOn(page, 440200, 4474050, 16.5);
+  await page.locator('me-toolbar button[aria-label="Medir distancias y áreas"]').click();
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('measure');
+  const actions = page.locator('me-edit-actions');
+  await expect(actions).toContainText('Toca para medir distancias');
+  const click = async (x: number, y: number) => {
+    const p = await toScreen(page, await utm(page, x, y));
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(650);
+  };
+  await click(440200, 4474000); // vértice (Z 650)
+  await click(440200, 4474150); // extremo (Z 649,5)
+  const hint = async () => (await actions.locator('.hint').textContent())!;
+  const num = (re: RegExp, s: string) => Number(re.exec(s)![1]!.replace(/\./g, '').replace(',', '.'));
+  // Al mover el ratón cambia la medida en vivo; leerla con el cursor sobre el último punto
+  await expect.poll(async () => num(/Longitud ([\d.,]+) m/, await hint())).toBeGreaterThan(149.5);
+  let h = await hint();
+  expect(num(/Longitud ([\d.,]+) m/, h)).toBeLessThan(150.5);
+  expect(h).toContain('ΔZ -0,50 m');
+  await click(440350, 4474000);
+  h = await hint();
+  expect(h).toMatch(/Área [\d.,]+ (m²|ha)/);
+  await actions.locator('button:has-text("Terminar")').click();
+  h = await hint();
+  // Triángulo de 150 × 150 / 2 ≈ 11.250 m² (por encima de 1 ha se muestra en ha con los m² entre paréntesis)
+  expect(num(/\(([\d.,]+) m²\)/, h)).toBeGreaterThan(11000);
+  expect(num(/\(([\d.,]+) m²\)/, h)).toBeLessThan(11500);
+  // Un toque más empieza una medida nueva
+  await click(440000, 4474000);
+  await expect(actions).not.toContainText('Área');
+  // Medir no cambia los datos
+  expect(await page.evaluate(() => window.editor.canUndo())).toBe(false);
+});
+
+test('Atributos: muestran la longitud o el área de la entidad seleccionada', async ({ page }) => {
+  await loadSample(page, 'parcelas.zip');
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  await expect(page.locator('me-attribute-panel .meta')).toContainText(/64\d\d,\d m²/); // 80 × 80 m (en español, sin separador de miles con 4 cifras)
+});
+
+test('Copiar y pegar entre capas: emparejar atributos, añadir campos y deshacer en un paso', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await loadSample(page, 'calles.geojson');
+  await loadSample(page, 'parcelas.zip');
+  const layer = (name: string) => page.evaluate((n) => window.editor.getLayers().find((l) => l.name === n)!, name);
+  const red = await layer('red_abastecimiento');
+  const calles = await layer('calles');
+  const parcelas = await layer('parcelas');
+  const openMenu = () => page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  const menu = page.locator('me-geometry-menu');
+
+  // Copiar dos tuberías con Ctrl+C
+  await page.evaluate((id) => {
+    const fs = window.editor.store.getFeatures(id);
+    window.editor.setSelection([{ layerId: id, featureId: fs[0]!.id }, { layerId: id, featureId: fs[1]!.id }]);
+  }, red.id);
+  await page.locator('map-editor').focus();
+  await page.keyboard.press('Control+c');
+  expect(await page.evaluate(() => window.editor.getClipboardInfo()?.count)).toBe(2);
+
+  // En una capa de polígonos no se pueden pegar: el menú dice por qué
+  await page.evaluate((id) => window.editor.setActiveLayer(id), parcelas.id);
+  await openMenu();
+  await expect(menu.locator('button[data-action="paste"]')).toBeDisabled();
+  await expect(menu.locator('button[data-action="paste"]')).toContainText('Lo copiado son líneas');
+
+  // En «calles» (otros campos): diálogo de emparejamiento
+  await page.evaluate((id) => window.editor.setActiveLayer(id), calles.id);
+  await expect(menu.locator('button[data-action="paste"]')).toContainText('Elegirás cómo pasar los atributos');
+  await menu.locator('button[data-action="paste"]').click();
+  const dlg = page.locator('me-paste-dialog');
+  await expect(dlg).toContainText('Pegar 2 entidades en «calles»');
+  await dlg.locator('select[aria-label="Origen de nombre"]').selectOption('codigo');
+  // material y diametro se añaden a la capa; presion no
+  await dlg.locator('label:has-text("presion") input').uncheck();
+  await dlg.locator('button.primary').click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(() => featureCount(page, 'calles')).toBe(4);
+  const pasted = await page.evaluate((id) => {
+    const l = window.editor.getLayer(id)!;
+    const f = window.editor.store.getFeatures(id).find((x) => x.status === 'new')!;
+    return { fields: l.fields.map((x) => x.name), props: f.properties, z: (f.geometry as unknown as { coordinates: number[][] }).coordinates[0]!.length };
+  }, calles.id);
+  expect(pasted.fields).toEqual(['nombre', 'tipo', 'material', 'diametro']);
+  expect(pasted.props).toEqual({ nombre: 'T-001', material: 'Fundición dúctil', diametro: 300 });
+  expect(pasted.z).toBe(3); // la capa es 3D: conserva la Z
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(2);
+
+  // Deshacer en un paso: entidades y campos
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect.poll(() => featureCount(page, 'calles')).toBe(2);
+  expect(await page.evaluate((id) => window.editor.getLayer(id)!.fields.map((x) => x.name), calles.id)).toEqual(['nombre', 'tipo']);
 });

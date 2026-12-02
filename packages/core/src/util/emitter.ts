@@ -38,6 +38,11 @@ export class Emitter<Events extends Record<string, unknown>> {
     }
   }
 
+  /** Número de suscriptores de un evento. */
+  listenerCount<K extends keyof Events>(type: K): number {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+
   removeAllListeners(): void {
     this.listeners.clear();
   }

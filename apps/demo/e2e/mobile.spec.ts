@@ -465,3 +465,41 @@ test('móvil: Cortar polígono con toques y Unir desde el menú', async ({ page 
   });
   expect(type).toBe('Polygon'); // contiguos: vuelven a ser un solo polígono
 });
+
+test('móvil: copiar y pegar desde el menú en la misma capa', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  const menuButton = page.locator('me-toolbar button[aria-label="Herramientas de geometría"]');
+  await menuButton.tap();
+  await page.locator('me-geometry-menu button[data-action="copy"]').tap();
+  await menuButton.tap();
+  const paste = page.locator('me-geometry-menu button[data-action="paste"]');
+  await expect(paste).toBeInViewport();
+  await paste.tap();
+  await expect(page.locator('me-paste-dialog')).toHaveCount(0); // mismos campos: sin diálogo
+  await expect.poll(() => page.evaluate(() => window.editor.store.featureCount(window.editor.getLayers()[0]!.id))).toBe(4);
+});
+
+test('móvil: Medir con toques y botón Terminar', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('me-toolbar button[aria-label="Medir distancias y áreas"]').tap();
+  const box = (await page.locator('map-editor #map').boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  for (const [dx, dy] of [[-80, 60], [80, 60], [0, -60]]) {
+    await page.touchscreen.tap(cx + dx!, cy + dy!);
+    await page.waitForTimeout(700);
+  }
+  const actions = page.locator('me-edit-actions');
+  await expect(actions).toContainText('Área');
+  await actions.locator('button:has-text("Terminar")').tap();
+  await expect(actions.locator('button:has-text("Terminar")')).toHaveCount(0);
+  await expect(actions).toContainText('Área');
+});

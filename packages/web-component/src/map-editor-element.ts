@@ -9,6 +9,7 @@ import {
   type SessionSummary,
   type SnapConfig,
   type ValidationConfig,
+  type PastePlan,
 } from '@map-editor/core';
 import { icons } from './icons.js';
 import { controls, theme } from './styles.js';
@@ -80,7 +81,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -524,6 +525,7 @@ export class MapEditorElement extends LitElement {
         this.requestUpdate();
       }),
       ed.on('validation-changed', () => this.requestUpdate()),
+      ed.on('paste-mapping-needed', (plan) => (this.dialog = { kind: 'paste', plan })),
       ed.on('selection-changed', () => {
         this.attrDismissed = false; // una selección nueva vuelve a mostrar los atributos
         this.requestUpdate();
@@ -669,6 +671,9 @@ export class MapEditorElement extends LitElement {
           ? html`<me-export-dialog .editor=${ed} .layerId=${this.dialog.layerId} @me-close-dialog=${() => (this.dialog = null)}></me-export-dialog>`
           : nothing}
         ${ed && this.dialog?.kind === 'snap' ? html`<me-snap-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-snap-settings>` : nothing}
+        ${ed && this.dialog?.kind === 'paste'
+          ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
+          : nothing}
         ${ed && this.dialog?.kind === 'validation' ? html`<me-validation-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-validation-settings>` : nothing}
       </div>
       ${ed && this.issuesOpen

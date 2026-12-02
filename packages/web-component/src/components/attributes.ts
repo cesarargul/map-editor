@@ -1,6 +1,6 @@
 import { css, html, nothing } from 'lit';
 import type { EditorFeature, FieldDef, FieldType, LayerInfo } from '@map-editor/core';
-import { getVertices, hasZ } from '@map-editor/core';
+import { areaM2, formatArea, formatLength, getVertices, hasZ, lengthOf } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -178,7 +178,10 @@ export class MeAttributePanel extends EditorConsumer {
     const z = hasZ(f.geometry);
     const zs = z ? getVertices(f.geometry).map((v) => v.coord[2]!).filter(Number.isFinite) : [];
     const zText = zs.length ? ` · Z ${Math.min(...zs).toFixed(2)}–${Math.max(...zs).toFixed(2)}` : '';
-    return html`<p class="meta muted">${f.geometry.type} · ${n} vértice${n === 1 ? '' : 's'}${zText}</p>`;
+    const area = areaM2(f.geometry);
+    const length = lengthOf(f.geometry);
+    const sizeText = area > 0 ? ` · ${formatArea(area)}` : length > 0 ? ` · ${formatLength(length)}` : '';
+    return html`<p class="meta muted">${f.geometry.type} · ${n} vértice${n === 1 ? '' : 's'}${sizeText}${zText}</p>`;
   }
 
   private renderAddField(layer: LayerInfo) {

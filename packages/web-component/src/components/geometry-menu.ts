@@ -120,7 +120,7 @@ export class MeGeometryMenu extends EditorConsumer {
 
   constructor() {
     super();
-    this.watch = ['commands-changed', 'selection-changed', 'tool-changed', 'available-tools-changed', 'active-layer-changed', 'layers-changed'];
+    this.watch = ['clipboard-changed', 'commands-changed', 'selection-changed', 'tool-changed', 'available-tools-changed', 'active-layer-changed', 'layers-changed'];
   }
 
   override render() {
@@ -156,6 +156,7 @@ export class MeGeometryMenu extends EditorConsumer {
               })}
             </ul>`
         : nothing}
+      ${this.renderClipboard()}
       <h4>Sobre la selección</h4>
       <ul>
         ${commands.map(
@@ -175,6 +176,51 @@ export class MeGeometryMenu extends EditorConsumer {
         )}
       </ul>
     </div>`;
+  }
+
+  /** Copiar la selección y pegar en la capa activa (con emparejamiento de atributos si hace falta). */
+  private renderClipboard() {
+    const ed = this.editor!;
+    const sel = ed.getSelection().length;
+    const plan = ed.getPastePlan();
+    const clip = ed.getClipboardInfo();
+    const n = (k: number) => (k === 1 ? '1 entidad' : `${k} entidades`);
+    return html`<h4>Copiar y pegar</h4>
+      <ul>
+        <li>
+          <button
+            class="item"
+            role="menuitem"
+            data-action="copy"
+            ?disabled=${!sel}
+            @click=${() => {
+              if (ed.copySelection()) this.fire('me-close-geometry-menu');
+            }}
+          >
+            ${icons.copy}<span><strong>Copiar</strong><small>${sel ? `Copia ${n(sel)} seleccionada${sel === 1 ? '' : 's'} (Ctrl+C).` : 'Selecciona las entidades que quieres copiar.'}</small></span>
+          </button>
+        </li>
+        <li>
+          <button
+            class="item"
+            role="menuitem"
+            data-action="paste"
+            ?disabled=${!!plan.reason}
+            @click=${() => {
+              ed.requestPaste();
+              this.fire('me-close-geometry-menu');
+            }}
+          >
+            ${icons.paste}<span
+              ><strong>Pegar${plan.targetLayerName ? ` en «${plan.targetLayerName}»` : ''}</strong
+              ><small
+                >${plan.reason ??
+                `${n(plan.count)} de «${clip?.layerName}» en la misma posición (Ctrl+V)${plan.rejected ? `; ${plan.rejected} no encaja${plan.rejected === 1 ? '' : 'n'} en la capa` : ''}${plan.needsMapping ? '. Elegirás cómo pasar los atributos.' : '.'}`}</small
+              ></span
+            >
+          </button>
+        </li>
+      </ul>`;
   }
 
   private toolReason(id: ToolId): string {
