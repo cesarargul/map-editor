@@ -37,6 +37,9 @@ export const icons = {
   scale: icon(svg`<rect x="3" y="11" width="10" height="10" rx="1"/><path d="M14 3h7v7M21 3l-8 8"/>`),
   merge: icon(svg`<rect x="3" y="5" width="8" height="8" rx="1"/><rect x="13" y="11" width="8" height="8" rx="1"/><path d="M11 9h4v2M9 13v2h4"/>`),
   cut: icon(svg`<path d="M4 4h16v16H4z"/><path d="M14 2L10 22" stroke-dasharray="3 2"/>`),
+  ruler: icon(svg`<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>`),
+  copy: icon(svg`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>`),
+  paste: icon(svg`<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h4"/>`),
   reverse: icon(svg`<path d="M4 8h14l-3-3M20 16H6l3 3"/>`),
   info: icon(svg`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>`),
 };

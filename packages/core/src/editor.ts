@@ -11,6 +11,7 @@ import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
 import { isEmptyOps, type EditOps } from './edit/ops.js';
+import { acceptsGeometry, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
@@ -18,6 +19,7 @@ import { FeatureStore, type StoreEvents } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
+import { MeasureTool } from './tools/measure.js';
 import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
@@ -84,6 +86,13 @@ export interface EditorEvents extends Record<string, unknown> {
   'edit-state-changed': EditState;
   /** Operación larga en curso (leer ficheros, recuperar sesión, generar ficheros). */
   'busy-changed': { busy: boolean; label: string | null };
+  /** Ha cambiado lo copiado (número de entidades). */
+  'clipboard-changed': { count: number };
+  /**
+   * Se ha pedido pegar (Ctrl+V o `requestPaste`) y los campos no coinciden: la interfaz debería
+   * preguntar cómo pasar los atributos y llamar a `paste({ mapping, addFields })`.
+   */
+  'paste-mapping-needed': PastePlan;
   /** Han cambiado las acciones sobre la selección que se pueden ejecutar (o sus motivos). */
   'commands-changed': { commands: CommandState[] };
   /** Herramientas utilizables con la capa activa (las de dibujo dependen de su tipo de geometría). */
@@ -116,6 +125,7 @@ const TOOL_NAME: Record<ToolId, string> = {
   rotate: 'Rotar',
   scale: 'Escalar',
   'cut-polygon': 'Cortar polígono',
+  measure: 'Medir',
 };
 
 const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
@@ -204,6 +214,7 @@ export class MapEditor {
       rotate: new TransformTool('rotate'),
       scale: new TransformTool('scale'),
       'cut-polygon': new CutPolygonTool(),
+      measure: new MeasureTool(),
     };
     this.tool = this.tools.select;
 
@@ -468,7 +479,7 @@ export class MapEditor {
   // --- Acciones de edición (para botones en pantallas táctiles) -------------------------------
 
   getEditState(): EditState {
-    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, hint: null, canApply: false, canCancel: false, ...this.tool.editState?.() };
+    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, hint: null, canApply: false, applyLabel: null, canCancel: false, ...this.tool.editState?.() };
   }
 
   /** Aplica la operación en curso de la herramienta activa (botón «Aplicar»). */
@@ -479,6 +490,94 @@ export class MapEditor {
   /** Descarta la operación en curso de la herramienta activa (botón «Cancelar»). */
   cancelOperation(): void {
     this.tool.cancelOperation?.();
+  }
+
+  // --- Copiar y pegar -------------------------------------------------------------------------
+
+  private clipboard: ClipboardData | null = null;
+
+  /**
+   * Copia las entidades seleccionadas (geometría y atributos) al portapapeles del editor. También
+   * intenta dejarlas como GeoJSON en el portapapeles del sistema. Devuelve cuántas se han copiado.
+   */
+  copySelection(): number {
+    const feats = this.selection.flatMap((r) => {
+      const f = this.store.getFeature(r.layerId, r.featureId);
+      return f?.geometry && f.status !== 'deleted' ? [{ layerId: r.layerId, geometry: structuredClone(f.geometry), properties: structuredClone(f.properties) }] : [];
+    });
+    if (!feats.length) {
+      this.message('warning', 'Selecciona las entidades que quieres copiar.');
+      return 0;
+    }
+    const layers = [...new Set(feats.map((f) => f.layerId))].map((id) => this.store.getLayer(id)!).filter(Boolean);
+    const fields = layers.flatMap((l) => l.fields).filter((f, i, all) => all.findIndex((x) => x.name === f.name) === i);
+    this.clipboard = {
+      sourceLayerId: layers[0]!.id,
+      sourceLayerName: layers.map((l) => l.name).join(', '),
+      fields,
+      features: feats.map(({ geometry, properties }) => ({ geometry, properties })),
+    };
+    try {
+      const fc = { type: 'FeatureCollection', features: feats.map((f) => ({ type: 'Feature', geometry: f.geometry, properties: f.properties })) };
+      void navigator.clipboard?.writeText(JSON.stringify(fc)).catch(() => undefined);
+    } catch {
+      /* sin acceso al portapapeles del sistema: basta el del editor */
+    }
+    this.message('info', feats.length === 1 ? 'Entidad copiada.' : `${feats.length} entidades copiadas.`);
+    this.events.emit('clipboard-changed', { count: feats.length });
+    return feats.length;
+  }
+
+  /** Lo copiado: cuántas entidades, de qué capa y con qué campos (o `null`). */
+  getClipboardInfo(): { count: number; layerName: string; fields: string[] } | null {
+    const c = this.clipboard;
+    return c ? { count: c.features.length, layerName: c.sourceLayerName, fields: c.fields.map((f) => f.name) } : null;
+  }
+
+  /** Qué pasaría al pegar en una capa (por defecto la activa): cuántas entidades, motivos y emparejamiento de campos. */
+  getPastePlan(targetLayerId: string | null = this.activeLayer): PastePlan {
+    return planPaste(this.clipboard, targetLayerId ? this.store.getLayer(targetLayerId) : null);
+  }
+
+  /**
+   * Pegar desde la interfaz o el teclado: si los campos coinciden pega directamente; si no, emite
+   * `paste-mapping-needed` para que la interfaz pregunte. Devuelve el plan.
+   */
+  requestPaste(): PastePlan {
+    const plan = this.getPastePlan();
+    if (plan.reason) this.message('warning', plan.reason);
+    else if (plan.needsMapping && this.events.listenerCount('paste-mapping-needed') > 0) this.events.emit('paste-mapping-needed', plan);
+    else this.paste();
+    return plan;
+  }
+
+  /**
+   * Pega lo copiado en una capa (por defecto la activa), en la misma posición, como entidades nuevas
+   * (una sola operación al deshacer). Los atributos se pasan según `mapping` (campo de destino →
+   * campo de origen; por defecto, por nombre) y `addFields` añade a la capa campos de origen que no
+   * tenía. Las geometrías que la capa no admite no se pegan. Devuelve las entidades nuevas.
+   */
+  paste(opts: { targetLayerId?: string; mapping?: Record<string, string | null>; addFields?: string[] } = {}): FeatureRef[] {
+    const layerId = opts.targetLayerId ?? this.activeLayer;
+    const plan = this.getPastePlan(layerId);
+    const layer = layerId ? this.store.getLayer(layerId) : null;
+    if (plan.reason || !layer || !this.clipboard) {
+      if (plan.reason) this.message('warning', plan.reason);
+      return [];
+    }
+    const mapping = opts.mapping ?? plan.mapping;
+    const added = (opts.addFields ?? []).filter((n) => !layer.fields.some((f) => f.name === n));
+    const newFields = this.clipboard.fields.filter((f) => added.includes(f.name));
+    const feats = this.clipboard.features.filter((f) => acceptsGeometry(layer.geometryKind, f.geometry)).map((f) => ({ geometry: this.finalizeGeometry(layer.id, structuredClone(f.geometry)), properties: mapProperties(f.properties, mapping, added) }));
+    const refs: FeatureRef[] = [];
+    this.store.transact(feats.length === 1 ? 'Pegar entidad' : `Pegar ${feats.length} entidades`, (tx) => {
+      if (newFields.length) tx.setFields(layer.id, [...layer.fields, ...newFields]);
+      for (const f of feats) refs.push({ layerId: layer.id, featureId: tx.add(layer.id, f.geometry, f.properties) });
+    });
+    this.setSelection(refs);
+    const skipped = plan.rejected ? ` (${plan.rejected} no ${plan.rejected === 1 ? 'se ha pegado: su geometría no encaja' : 'se han pegado: su geometría no encaja'} en la capa)` : '';
+    this.message(plan.rejected ? 'warning' : 'info', `${refs.length === 1 ? 'Entidad pegada' : `${refs.length} entidades pegadas`} en «${layer.name}»${skipped}.`);
+    return refs;
   }
 
   // --- Acciones sobre la selección y cambios agrupados ------------------------------------------
@@ -1315,6 +1414,16 @@ export class MapEditor {
       else this.undo();
       return;
     }
+    if (mod && e.key.toLowerCase() === 'c' && this.selection.length) {
+      e.preventDefault();
+      this.copySelection();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'v' && this.clipboard) {
+      e.preventDefault();
+      this.requestPaste();
+      return;
+    }
     if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       this.redo();
@@ -1325,7 +1434,7 @@ export class MapEditor {
       return;
     }
     if (mod || e.altKey) return;
-    const shortcuts: Record<string, ToolId> = { v: 'select', p: 'draw-point', l: 'draw-line', g: 'draw-polygon', m: 'move', e: 'vertices' };
+    const shortcuts: Record<string, ToolId> = { v: 'select', p: 'draw-point', l: 'draw-line', g: 'draw-polygon', m: 'move', e: 'vertices', r: 'measure' };
     const tool = shortcuts[e.key.toLowerCase()];
     if (tool) {
       this.setTool(tool);

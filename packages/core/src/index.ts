@@ -44,3 +44,6 @@ export { nearestOnLine, activeLayerAvailability, type LineHit } from './tools/co
 export { CutPolygonTool } from './tools/cut-polygon.js';
 export { cutPolygon } from './edit/cut.js';
 export { mergeGeometries, mergeLines, mergePolygons, mergePoints } from './edit/merge.js';
+export { MeasureTool } from './tools/measure.js';
+export { measurePath, areaM2, ringAreaM2, lengthOf, formatLength, formatArea, type PathMeasure } from './geom/measure.js';
+export { planPaste, mapProperties, acceptsGeometry, foldName, type ClipboardData, type PastePlan } from './edit/clipboard.js';

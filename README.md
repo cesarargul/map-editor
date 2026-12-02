@@ -25,7 +25,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Fase 2 (1.ª entrega): validación de geometrías con panel de incidencias, arreglos automáticos y tolerancias XY y Z
 - [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
 - [x] Fase 3 (geometría): menú Geometría con invertir, continuar y dividir línea, rotar, escalar, unir y cortar polígono
-- [ ] Fase 3 (productividad): copiar/pegar entre capas, medir, entrada numérica, offset/buffer
+- [ ] Fase 3 (productividad): medir y copiar/pegar entre capas hechos; faltan entrada numérica y offset/buffer
 - [ ] Fase 4: WMS dinámicos, proxy CORS, catálogo recolectado con IA y buscador
 
 ## Demo en línea
@@ -165,6 +165,24 @@ El botón **Geometría** de la barra abre un menú con las operaciones sobre geo
 
 Cada operación es una sola entrada del historial: se deshace de una vez. API: `editor.getCommands()`, `editor.runCommand(id)` y el evento `commands-changed`; para operaciones propias, `editor.applyEdit({ label, update, add, remove })` aplica cambios agrupados y `editor.getToolUnavailableReason(id)` explica por qué una herramienta no está disponible.
 
+## Medir
+
+El botón de la regla (atajo `R`) mide sin cambiar los datos. Cada toque añade un punto, con snap, así que la Z la aporta el enganche. La barra inferior muestra en vivo:
+- la longitud en planta;
+- la longitud en 3D y el desnivel, si los puntos tienen cota;
+- con tres o más puntos, el área y el perímetro del polígono que forman.
+
+Las medidas son geodésicas. Doble clic, Intro o *Terminar* acaba la medida, y el siguiente toque empieza otra. El panel de atributos también muestra la longitud de la línea o el área del polígono seleccionado.
+
+## Copiar y pegar entre capas
+
+- **Copiar:** *Copiar* (menú «Geometría» o Ctrl+C) copia las entidades seleccionadas. También las deja como GeoJSON en el portapapeles del sistema, si el navegador lo permite.
+- **Pegar:** *Pegar* (Ctrl+V) las pega en la capa activa, en la misma posición, como entidades nuevas y en una sola operación al deshacer.
+- **Atributos:** se emparejan por nombre, sin distinguir mayúsculas, tildes ni guiones bajos. Si algún campo copiado no tiene destino, se abre un diálogo para elegir de qué campo toma su valor cada campo de la capa y qué campos copiados se añaden a la capa (los no marcados se pierden).
+- **Geometría:** las entidades que la capa no admite (por ejemplo, líneas en una capa de polígonos) no se pegan, y el menú lo explica. La Z se adapta a la capa de destino.
+
+API: `copySelection()`, `getClipboardInfo()`, `getPastePlan(capa)`, `paste({ targetLayerId, mapping, addFields })`, `requestPaste()` y los eventos `clipboard-changed` y `paste-mapping-needed`.
+
 ## Validación de geometrías
 
 El botón del escudo (último de la barra) abre abajo el panel de **Validación**. Se elige qué validar (capa activa, capas visibles, todas o la selección) y se pulsa *Validar*. A partir de ahí, cada edición vuelve a comprobar solo las entidades que cambian: al corregir algo a mano, su incidencia desaparece sola. El botón muestra cuántas quedan.
@@ -243,7 +261,8 @@ La configuración es JSON serializable. Desde la interfaz se edita con el botón
 
 | Tecla | Acción |
 |---|---|
-| V · P · L · G · M · E | Seleccionar · Punto · Línea · Polígono · Mover · Tabla de vértices (P, L y G solo si la capa activa es de ese tipo) |
+| V · P · L · G · M · E · R | Seleccionar · Punto · Línea · Polígono · Mover · Tabla de vértices · Medir (P, L y G solo si la capa activa es de ese tipo) |
+| Ctrl+C · Ctrl+V | Copiar la selección · Pegar en la capa activa |
 | S | Activar/desactivar snapping |
 | Ctrl+Z · Ctrl+Y (Ctrl+Mayús+Z) | Deshacer · Rehacer |
 | Supr / Retroceso | Borrar selección (en dibujo: quitar el último vértice) |

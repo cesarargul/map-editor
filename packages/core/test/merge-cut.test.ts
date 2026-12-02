@@ -66,3 +66,33 @@ describe('Cortar polígono', () => {
     expect(res.sideA.length + res.sideB.length).toBe(3);
   });
 });
+
+describe('Copiar y pegar', () => {
+  it('empareja campos por nombre sin mayúsculas ni tildes, y detecta los que no tienen destino', async () => {
+    const { planPaste, mapProperties } = await import('../src/edit/clipboard.js');
+    const clip = {
+      sourceLayerId: 'a',
+      sourceLayerName: 'Red',
+      fields: [{ name: 'Código', type: 'string' as const }, { name: 'diametro', type: 'integer' as const }, { name: 'material', type: 'string' as const }],
+      features: [
+        { geometry: { type: 'LineString' as const, coordinates: [[0, 0], [1, 1]] }, properties: { Código: 'T-1', diametro: 300, material: 'PEAD' } },
+        { geometry: { type: 'Point' as const, coordinates: [0, 0] }, properties: {} },
+      ],
+    };
+    const target = {
+      id: 'b',
+      name: 'Tuberías',
+      geometryKind: 'LineString' as const,
+      fields: [{ name: 'codigo', type: 'string' as const }, { name: 'DIAMETRO', type: 'integer' as const }, { name: 'notas', type: 'string' as const }],
+      editable: true,
+      visible: true,
+    } as unknown as import('../src/types.js').LayerInfo;
+    const plan = planPaste(clip, target);
+    expect(plan).toMatchObject({ count: 1, rejected: 1, reason: null, mapping: { codigo: 'Código', DIAMETRO: 'diametro', notas: null }, unmatchedSource: ['material'], needsMapping: true });
+    expect(mapProperties(clip.features[0]!.properties, plan.mapping, ['material'])).toEqual({ codigo: 'T-1', DIAMETRO: 300, material: 'PEAD' });
+    // Motivos
+    expect(planPaste(null, target).reason).toMatch(/No hay nada copiado/);
+    expect(planPaste(clip, { ...target, editable: false }).reason).toMatch(/bloqueada/);
+    expect(planPaste({ ...clip, features: [clip.features[1]!] }, target).reason).toMatch(/Lo copiado son puntos/);
+  });
+});

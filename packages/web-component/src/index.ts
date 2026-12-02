@@ -1,5 +1,5 @@
 import { MeAttributePanel, MeAttributeTable } from './components/attributes.js';
-import { MeExportDialog, MeSnapSettings } from './components/dialogs.js';
+import { MeExportDialog, MePasteDialog, MeSnapSettings } from './components/dialogs.js';
 import { MeLayerPanel } from './components/layer-panel.js';
 import { MeBasemapSwitcher, MeEditActions, MeStatusBar } from './components/misc.js';
 import { MeToolbar } from './components/toolbar.js';
@@ -8,7 +8,7 @@ import { MeIssuesPanel, MeValidationSettings } from './components/issues.js';
 import { GEOMETRY_TOOLS, MeGeometryMenu } from './components/geometry-menu.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog };
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
 
@@ -27,6 +27,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-issues-panel': MeIssuesPanel,
   'me-validation-settings': MeValidationSettings,
   'me-geometry-menu': MeGeometryMenu,
+  'me-paste-dialog': MePasteDialog,
 };
 
 for (const [tag, ctor] of Object.entries(ELEMENTS)) {
@@ -49,5 +50,6 @@ declare global {
     'me-issues-panel': MeIssuesPanel;
     'me-validation-settings': MeValidationSettings;
     'me-geometry-menu': MeGeometryMenu;
+    'me-paste-dialog': MePasteDialog;
   }
 }
