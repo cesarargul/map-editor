@@ -1,0 +1,109 @@
+name: Conector PostGIS
+
+# Publica el conector (map-editor-pg) al crear una etiqueta «conector-vX.Y.Z»:
+# ejecutables para Windows, macOS y Linux en la release, imagen Docker en ghcr.io y, si hay
+# NPM_TOKEN, el paquete en npm. Con «Run workflow» solo genera los ejecutables (como artefactos).
+
+on:
+  push:
+    tags: ['conector-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  ejecutables:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter map-editor-pg typecheck
+      - name: Comprobar que la versión coincide con la etiqueta
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v="${GITHUB_REF_NAME#conector-v}"
+          grep -q "\"version\": \"$v\"" connector/package.json
+          grep -q "VERSION = '$v'" connector/src/version.ts
+      - name: Compilar ejecutables
+        working-directory: connector
+        run: |
+          mkdir -p dist-bin
+          for t in windows-x64 linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+            name="map-editor-pg-${t/darwin/macos}"
+            [ "${t%%-*}" = windows ] && name="$name.exe"
+            bun build --compile --minify --target="bun-$t" src/cli.ts --outfile "dist-bin/$name"
+          done
+          ls -l dist-bin
+          ./dist-bin/map-editor-pg-linux-x64 --ayuda
+      - uses: actions/upload-artifact@v4
+        with:
+          name: map-editor-pg
+          path: connector/dist-bin/*
+          retention-days: 14
+      - name: Publicar la release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Conector PostGIS ${{ github.ref_name }}
+          make_latest: true
+          files: connector/dist-bin/*
+          body: |
+            Conector PostGIS para Map Editor: descarga el ejecutable de tu sistema, ábrelo y déjalo abierto mientras usas el editor.
+            Los ejecutables aún no están firmados: en Windows, «Más información» → «Ejecutar de todas formas»; en macOS, `xattr -d com.apple.quarantine <fichero>`.
+            Docker: `docker run --rm -p 127.0.0.1:47800:47800 ghcr.io/${{ github.repository_owner }}/map-editor-pg`
+
+  docker:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Etiquetas de la imagen
+        id: tags
+        run: |
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "list=ghcr.io/$owner/map-editor-pg:${GITHUB_REF_NAME#conector-v},ghcr.io/$owner/map-editor-pg:latest" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: connector/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+
+  npm:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.NPM_TOKEN != ''
+      - uses: pnpm/action-setup@v4
+        if: env.NPM_TOKEN != ''
+      - uses: actions/setup-node@v4
+        if: env.NPM_TOKEN != ''
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - if: env.NPM_TOKEN != ''
+        run: pnpm install --frozen-lockfile && pnpm --filter map-editor-pg build
+      - if: env.NPM_TOKEN != ''
+        working-directory: connector
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

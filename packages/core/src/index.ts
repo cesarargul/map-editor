@@ -54,3 +54,17 @@ export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
 export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
 export { wmsTileUrl, proxiedUrl, type RasterLayerInfo } from './wms/source.js';
 export { readOgcService, readOgcItems, serviceBaseUrl, type OgcService, type OgcCollection, type ItemsOptions, type JsonFetcher } from './ogc/features.js';
+export {
+  PostgisConnectorClient,
+  ConnectorError,
+  connectorDownloads,
+  detectOs,
+  versionBefore,
+  DEFAULT_CONNECTOR_URL,
+  CONNECTOR_MIN_VERSION,
+  CONNECTOR_RELEASES_URL,
+  type ConnectorStatus,
+  type ConnectorConnection,
+  type ConnectorDownload,
+  type ConnectorOs,
+} from './postgis/connector.js';

@@ -23,7 +23,10 @@ export class MeOgcDialog extends EditorConsumer {
     working: { state: true },
     selected: { state: true },
     filter: { state: true },
+    initialUrl: { attribute: false },
   };
+  /** URL con la que conectar nada más abrir (p. ej. la sesión del conector PostGIS). */
+  declare initialUrl: string;
   declare url: string;
   declare service: OgcService | null;
   declare useProxy: boolean;
@@ -138,6 +141,14 @@ export class MeOgcDialog extends EditorConsumer {
     this.working = false;
     this.selected = new Set();
     this.filter = '';
+    this.initialUrl = '';
+  }
+
+  override firstUpdated(): void {
+    if (this.initialUrl) {
+      this.url = this.initialUrl;
+      void this.connect();
+    }
   }
 
   override render() {

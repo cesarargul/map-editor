@@ -234,6 +234,16 @@ export class MeLayerPanel extends EditorConsumer {
             >
               ${icons.globe} Servicio OGC API Features…
             </button>
+            <button
+              class="outline"
+              role="menuitem"
+              @click=${() => {
+                this.addMenu = false;
+                this.fire('me-open-postgis');
+              }}
+            >
+              ${icons.database} Base de datos (PostGIS)…
+            </button>
           </div>`
         : nothing}
       ${this.creating

@@ -1,0 +1,29 @@
+{
+  "name": "map-editor-pg",
+  "version": "0.1.0",
+  "description": "Conector PostGIS para Map Editor: ofrece las tablas de PostgreSQL/PostGIS como OGC API Features",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "map-editor-pg": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/cli.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "compile": "bun build --compile --minify src/cli.ts --outfile dist-bin/map-editor-pg"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.15.5",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

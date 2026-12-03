@@ -1596,3 +1596,87 @@ test('OGC API Features: límite de entidades con aviso, y errores claros', async
   expect(await msg).toContain('cargadas 3 de 5');
   await expect.poll(() => featureCount(page, 'Pozos')).toBe(3);
 });
+
+// --- PostGIS (conector) ------------------------------------------------------------------------
+
+/** Simula el conector PostGIS en 127.0.0.1:47800 (apagado hasta que se llama a `start`). */
+async function mockConnector(page: Page) {
+  const B = await mockOgc(page);
+  const state = { running: false, token: 'tok-123', conns: [] as Array<Record<string, unknown>>, logins: [] as Array<Record<string, unknown>> };
+  const json = (status: number, body: unknown) => ({ status, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await page.context().route('http://127.0.0.1:47800/**', async (r) => {
+    if (!state.running) return r.abort('connectionrefused');
+    const u = new URL(r.request().url());
+    const m = r.request().method();
+    const body = r.request().postData() ? JSON.parse(r.request().postData()!) : {};
+    const paired = r.request().headers()['x-pair-token'] === state.token;
+    if (u.pathname === '/estado') return r.fulfill(json(200, { app: 'map-editor-pg', version: '0.1.0', mode: 'personal', paired }));
+    if (u.pathname === '/emparejar') return body.codigo === '123456' ? r.fulfill(json(200, { token: state.token })) : r.fulfill(json(403, { error: 'Código de emparejamiento incorrecto.' }));
+    if (!paired) return r.fulfill(json(401, { error: 'Este navegador no está emparejado con el conector.' }));
+    if (u.pathname === '/conexiones' && m === 'GET') return r.fulfill(json(200, { conexiones: state.conns, editable: true }));
+    if (u.pathname === '/conexiones' && m === 'POST') {
+      const c = { id: `c${state.conns.length + 1}`, name: body.nombre || `${body.baseDeDatos} en ${body.host}`, host: body.host, port: body.puerto, database: body.baseDeDatos, ssl: body.ssl, fixed: false };
+      state.conns.push(c);
+      return r.fulfill(json(201, c));
+    }
+    const s = /^\/conexiones\/([^/]+)\/sesion$/.exec(u.pathname);
+    if (s && m === 'POST') {
+      state.logins.push(body);
+      if (body.contrasena !== 'buena') return r.fulfill(json(401, { error: 'Usuario o contraseña incorrectos.' }));
+      return r.fulfill(json(201, { sesion: 's1', ogc: B, postgis: '3.4.2', conexion: 'Red' }));
+    }
+    return r.fulfill(json(404, { error: 'no' }));
+  });
+  return state;
+}
+
+test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión, inicia sesión y carga tablas', async ({ page }) => {
+  const state = await mockConnector(page);
+  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').click();
+  await page.locator('me-layer-panel [role="menu"] button:has-text("Base de datos (PostGIS)")').click();
+  const dlg = page.locator('me-postgis-dialog');
+  // Sin conector: descargas para cada sistema (ejecutables de las releases)
+  await expect(dlg).toContainText('no se ha encontrado en este equipo');
+  const links = await dlg.locator('.downloads a').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+  expect(links).toContain('https://github.com/cesarargul/map-editor/releases/latest/download/map-editor-pg-windows-x64.exe');
+  expect(links).toHaveLength(5);
+
+  // Se abre el conector y se comprueba de nuevo: pide el código de emparejamiento
+  state.running = true;
+  await dlg.locator('button:has-text("Comprobar de nuevo")').click();
+  await dlg.locator('input[aria-label="Código de emparejamiento"]').fill('111 111');
+  await dlg.locator('button:has-text("Emparejar")').click();
+  await expect(dlg.locator('.error')).toContainText('Código de emparejamiento incorrecto');
+  await dlg.locator('input[aria-label="Código de emparejamiento"]').fill('123 456');
+  await dlg.locator('button:has-text("Emparejar")').click();
+
+  // Sin conexiones: formulario para añadir la primera
+  await dlg.locator('input[name="baseDeDatos"]').fill('red');
+  await dlg.locator('button:has-text("Guardar")').click();
+  await expect(dlg.locator('ul[aria-label="Conexiones"] li')).toContainText('localhost:5432/red');
+
+  // Contraseña mala: error claro; buena: abre el diálogo OGC con la sesión y sus tablas
+  await dlg.locator('input[name="usuario"]').fill('ana');
+  await dlg.locator('input[name="contrasena"]').fill('mala');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.error')).toContainText('Usuario o contraseña incorrectos');
+  await dlg.locator('input[name="contrasena"]').fill('buena');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg).toHaveCount(0);
+  const ogc = page.locator('me-ogc-dialog');
+  await expect(ogc.locator('.service')).toContainText('Servicio de prueba');
+  await ogc.locator('input[data-collection="pozos"]').check();
+  await ogc.locator('button:has-text("Cargar 1 colección")').click();
+  await expect(ogc).toHaveCount(0);
+  expect(await featureCount(page, 'Pozos')).toBe(5);
+  expect(state.logins.at(-1)).toEqual({ usuario: 'ana', contrasena: 'buena' });
+
+  // La contraseña no se guarda; el emparejamiento sí (la segunda vez va directo a las conexiones)
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  expect(stored).not.toContain('buena');
+  expect(stored).toContain('tok-123');
+  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').click();
+  await page.locator('me-layer-panel [role="menu"] button:has-text("Base de datos (PostGIS)")').click();
+  await expect(dlg.locator('ul[aria-label="Conexiones"] li')).toHaveCount(1);
+  await expect(dlg.locator('input[aria-label="Código de emparejamiento"]')).toHaveCount(0);
+});
