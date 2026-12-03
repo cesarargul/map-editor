@@ -6,9 +6,10 @@ import { MeToolbar } from './components/toolbar.js';
 import { MeVertexTable } from './components/vertices.js';
 import { MeIssuesPanel, MeValidationSettings } from './components/issues.js';
 import { GEOMETRY_TOOLS, MeGeometryMenu } from './components/geometry-menu.js';
+import { MeWmsDialog, WMS_EXAMPLES } from './components/wms.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES };
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
 
@@ -29,6 +30,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-geometry-menu': MeGeometryMenu,
   'me-paste-dialog': MePasteDialog,
   'me-distance-dialog': MeDistanceDialog,
+  'me-wms-dialog': MeWmsDialog,
 };
 
 for (const [tag, ctor] of Object.entries(ELEMENTS)) {
@@ -53,5 +55,6 @@ declare global {
     'me-geometry-menu': MeGeometryMenu;
     'me-paste-dialog': MePasteDialog;
     'me-distance-dialog': MeDistanceDialog;
+    'me-wms-dialog': MeWmsDialog;
   }
 }

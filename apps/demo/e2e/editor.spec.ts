@@ -1397,3 +1397,118 @@ test('Desplazar en paralelo y Zona de influencia desde el menú, con deshacer', 
   await dlg.locator('button.primary').click();
   await expect.poll(() => featureCount(page, 'parcelas')).toBe(3);
 });
+
+// --- Servicios WMS -----------------------------------------------------------------------------
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+const capsXml = (host: string) => readFileSync(new URL('../../../packages/core/test/fixtures/wms-130.xml', import.meta.url), 'utf8').replaceAll('wms.ejemplo.test', host);
+
+/** Simula un WMS con CORS, otro sin CORS y el proxy. Devuelve las URL pedidas. */
+async function mockWms(page: Page) {
+  const asked: string[] = [];
+  const answer = (url: URL) => {
+    const req = (url.searchParams.get('REQUEST') ?? url.searchParams.get('request') ?? '').toLowerCase();
+    const headers: Record<string, string> = { 'Access-Control-Allow-Origin': '*' };
+    return req === 'getcapabilities' ? { status: 200, headers: { ...headers, 'Content-Type': 'text/xml' }, body: capsXml(url.hostname) } : { status: 200, headers: { ...headers, 'Content-Type': 'image/png' }, body: PNG };
+  };
+  await page.context().route('https://wms.ejemplo.test/**', (r) => (asked.push(r.request().url()), r.fulfill(answer(new URL(r.request().url())))));
+  // Sin CORS: el navegador lo ve como un fallo de red (al responder a una petición interceptada, Playwright no aplica CORS)
+  await page.context().route('https://nocors.ejemplo.test/**', (r) => (asked.push(r.request().url()), r.abort('failed')));
+  await page.context().route('https://proxy.ejemplo.test/**', (r) => {
+    const u = new URL(r.request().url());
+    asked.push(u.toString());
+    const target = new URL(u.searchParams.get('url')!);
+    for (const [k, v] of u.searchParams) if (k !== 'url') target.searchParams.append(k, v);
+    return r.fulfill(answer(target));
+  });
+  return asked;
+}
+
+async function addWms(page: Page, url: string, layer: string) {
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMS"]').click();
+  const dlg = page.locator('me-wms-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMS"]').fill(url);
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.service')).toContainText('Servicio de prueba');
+  await dlg.locator(`input[data-layer="${layer}"]`).check();
+  await dlg.locator('button:has-text("Añadir 1 capa")').click();
+  await expect(dlg).toHaveCount(0);
+  return dlg;
+}
+
+test('WMS: conectar, elegir capas, ver las imágenes en Web Mercator, opacidad, visibilidad y recuperar la sesión', async ({ page }) => {
+  const asked = await mockWms(page);
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 6 }));
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMS"]').click();
+  const dlg = page.locator('me-wms-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMS"]').fill('https://wms.ejemplo.test/wms');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.service')).toContainText('Servicio de prueba');
+  await expect(dlg.locator('.service')).not.toContainText('proxy');
+  // Una capa que solo está en UTM no se puede elegir
+  await expect(dlg.locator('input[data-layer="solo25830"]')).toBeDisabled();
+  await expect(dlg).toContainText('no la ofrece en Web Mercator');
+  // Filtrar
+  await dlg.locator('input[aria-label="Filtrar capas del servicio"]').fill('carre');
+  await expect(dlg.locator('input[data-layer="solo25830"]')).toHaveCount(0);
+  await dlg.locator('input[data-layer="carreteras"]').check();
+  await dlg.locator('button:has-text("Añadir 1 capa")').click();
+
+  const item = page.locator('me-layer-panel li[data-raster]');
+  await expect(item).toContainText('Carreteras');
+  await expect(item.locator('img.legend')).toHaveAttribute('src', 'https://wms.ejemplo.test/leyenda.png');
+  await expect.poll(() => asked.filter((u) => u.includes('REQUEST=GetMap')).length).toBeGreaterThan(0);
+  const getMap = new URL(asked.find((u) => u.includes('REQUEST=GetMap'))!);
+  expect(getMap.searchParams.get('LAYERS')).toBe('carreteras');
+  expect(getMap.searchParams.get('CRS')).toBe('EPSG:3857');
+  expect(getMap.searchParams.get('map')).toBe('base');
+  expect(getMap.searchParams.get('BBOX')!.split(',').map(Number).every(Number.isFinite)).toBe(true);
+
+  // Va por debajo de las capas vectoriales del editor
+  await loadSample(page, 'parcelas.zip');
+  const order = await page.evaluate(() => window.editor.map.getStyle().layers.map((l) => l.id));
+  const wmsIdx = order.findIndex((id) => id.startsWith('wms-'));
+  expect(wmsIdx).toBeGreaterThan(-1);
+  expect(wmsIdx).toBeLessThan(order.findIndex((id) => id.startsWith('me-')));
+
+  // Opacidad y visibilidad
+  const rid = await page.evaluate(() => window.editor.getRasterLayers()[0]!.id);
+  await item.locator('input[aria-label="Opacidad de la capa WMS"]').fill('0.5');
+  await expect.poll(() => page.evaluate((id) => window.editor.map.getPaintProperty(`wms-${id}`, 'raster-opacity'), rid)).toBe(0.5);
+  await item.locator('button[aria-label="Ocultar capa WMS"]').click();
+  await expect.poll(() => page.evaluate((id) => window.editor.map.getLayoutProperty(`wms-${id}`, 'visibility'), rid)).toBe('none');
+
+  // Se recupera con la sesión
+  const saved = page.evaluate(() => new Promise((r) => window.editor.on('autosaved', r)));
+  await item.locator('button[aria-label="Mostrar capa WMS"]').click();
+  await saved;
+  await page.reload();
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('map-editor .banner button.primary').click();
+  await expect(page.locator('me-layer-panel li[data-raster]')).toContainText('Carreteras');
+  expect(await page.evaluate(() => window.editor.getRasterLayers()[0]!.opacity)).toBe(0.5);
+
+  // Quitar
+  await page.locator('me-layer-panel li[data-raster] button[aria-label="Quitar capa WMS"]').click();
+  await expect(page.locator('me-layer-panel li[data-raster]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.editor.map.getStyle().layers.some((l) => l.id.startsWith('wms-')))).toBe(false);
+});
+
+test('WMS sin CORS: sin proxy avisa; con proxy conecta y pide las imágenes a través de él', async ({ page }) => {
+  const asked = await mockWms(page);
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 6 }));
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMS"]').click();
+  const dlg = page.locator('me-wms-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMS"]').fill('https://nocors.ejemplo.test/wms');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.error')).toContainText('configura un proxy');
+  await dlg.locator('button[aria-label="Cerrar"]').click();
+
+  await page.evaluate(() => window.editor.setWmsProxy('https://proxy.ejemplo.test/'));
+  await addWms(page, 'https://nocors.ejemplo.test/wms', 'carreteras');
+  await expect(page.locator('me-layer-panel li[data-raster]')).toContainText('a través del proxy');
+  await expect.poll(() => asked.filter((u) => u.startsWith('https://proxy.ejemplo.test/') && u.includes('GetMap')).length).toBeGreaterThan(0);
+  const viaProxy = new URL(asked.find((u) => u.startsWith('https://proxy.ejemplo.test/') && u.includes('GetMap'))!);
+  expect(new URL(viaProxy.searchParams.get('url')!).hostname).toBe('nocors.ejemplo.test');
+  expect(viaProxy.searchParams.get('BBOX')!.split(',')).toHaveLength(4); // la caja, sustituida por MapLibre
+});

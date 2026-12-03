@@ -15,6 +15,9 @@ import { acceptsGeometry, foldName, mapProperties, planPaste, type ClipboardData
 import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
 import { offsetLine } from './edit/offset.js';
 import { destination } from './geom/geodesy.js';
+import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
+import { proxiedUrl, wmsTileUrl, type RasterLayerInfo } from './wms/source.js';
+import { uid } from './util/id.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
@@ -55,6 +58,13 @@ export interface MapEditorOptions {
   /** Opciones adicionales para `new maplibregl.Map`. */
   mapOptions?: Partial<MapOptions>;
   /**
+   * Proxy para servicios WMS que no permiten CORS (p. ej. el Cloudflare Worker de `proxy/`). Recibe
+   * la URL de destino en el parámetro `url` y añade a ella el resto de parámetros.
+   */
+  wmsProxy?: string;
+  /** Cuándo usar el proxy: `auto` (si la conexión directa falla; por defecto), `always` o `never`. */
+  wmsProxyMode?: 'auto' | 'always' | 'never';
+  /**
    * URL del worker de MapLibre (`maplibre-gl/dist/maplibre-gl-worker.mjs`). Necesaria cuando la
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
    */
@@ -89,6 +99,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'edit-state-changed': EditState;
   /** Operación larga en curso (leer ficheros, recuperar sesión, generar ficheros). */
   'busy-changed': { busy: boolean; label: string | null };
+  /** Han cambiado las capas WMS (añadir, quitar, visibilidad, opacidad, orden). */
+  'raster-layers-changed': { layers: RasterLayerInfo[] };
   /** Ha cambiado lo copiado (número de entidades). */
   'clipboard-changed': { count: number };
   /**
@@ -185,6 +197,8 @@ export class MapEditor {
     this.basemaps = options.basemaps ?? defaultBasemaps({ ...(options.osmTileUrl ? { osmTileUrl: options.osmTileUrl } : {}) });
     this.basemapId = this.basemaps.some((b) => b.id === options.basemap) ? options.basemap! : (this.basemaps[0]?.id ?? 'osm');
     this.snapper = new Snapper(normalizeSnapConfig(options.snapping));
+    this.wmsProxy = options.wmsProxy?.trim() || null;
+    this.wmsProxyMode = options.wmsProxyMode ?? 'auto';
     this.validator = new Validator(normalizeValidationConfig(options.validation));
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
@@ -226,6 +240,7 @@ export class MapEditor {
       this.map.once('load', async () => {
         this.styleReady = true;
         this.renderer.ensureAll();
+        this.syncRasters();
         this.renderIssues();
         this.bindMap();
         this.tool.activate(this.context);
@@ -237,6 +252,16 @@ export class MapEditor {
     this.map.on('error', (e) => {
       const err = (e as unknown as { error?: { message?: string } }).error;
       const msg = err?.message ?? '';
+      // Imágenes de un servicio WMS: avisar una vez por capa
+      const src = (e as unknown as { sourceId?: string }).sourceId;
+      if (src?.startsWith('wms-src-')) {
+        const r = this.rasters.find((x) => `wms-src-${x.id}` === src);
+        if (r && !this.rasterErrors.has(r.id)) {
+          this.rasterErrors.add(r.id);
+          this.message('warning', `No se han podido cargar las imágenes de «${r.title}».${r.useProxy || !this.wmsProxy ? ' Comprueba el servicio' + (this.wmsProxy ? ' y el proxy.' : '; si no permite CORS, configura un proxy.') : ''}`);
+        }
+        return;
+      }
       // Errores de teselas del fondo: avisar una sola vez por sesión
       if (/tile|fetch|load|Failed/i.test(msg) && !this.tileErrorShown) {
         this.tileErrorShown = true;
@@ -246,6 +271,7 @@ export class MapEditor {
   }
 
   private tileErrorShown = false;
+  private rasterErrors = new Set<string>();
   /** Dispositivo táctil principal (asas y tolerancias más grandes). */
   private readonly coarse: boolean;
   private lastTouchAt = 0;
@@ -493,6 +519,104 @@ export class MapEditor {
   /** Descarta la operación en curso de la herramienta activa (botón «Cancelar»). */
   cancelOperation(): void {
     this.tool.cancelOperation?.();
+  }
+
+  // --- Servicios WMS ------------------------------------------------------------------------------
+
+  private rasters: RasterLayerInfo[] = [];
+  private wmsProxy: string | null = null;
+  private wmsProxyMode: 'auto' | 'always' | 'never' = 'auto';
+
+  /** Configura el proxy para servicios WMS sin CORS (`null` para no usar ninguno). */
+  setWmsProxy(url: string | null, mode: 'auto' | 'always' | 'never' = this.wmsProxyMode): void {
+    this.wmsProxy = url?.trim() || null;
+    this.wmsProxyMode = mode;
+    this.syncRasters();
+  }
+
+  getWmsProxy(): { url: string | null; mode: 'auto' | 'always' | 'never' } {
+    return { url: this.wmsProxy, mode: this.wmsProxyMode };
+  }
+
+  /**
+   * Lee el GetCapabilities de un WMS. Prueba la conexión directa y, si falla (normalmente por CORS)
+   * y hay proxy en modo `auto`, a través del proxy. Devuelve las capacidades y si hace falta el proxy.
+   */
+  connectWms(url: string): Promise<{ capabilities: WmsCapabilities; useProxy: boolean }> {
+    return this.withBusy('Conectando con el servicio…', async () => {
+      let caps: string;
+      try {
+        caps = capabilitiesUrl(url);
+      } catch {
+        throw new Error('La dirección no es una URL válida (debe empezar por https://).');
+      }
+      const get = async (via: boolean) => {
+        const res = await fetch(via ? proxiedUrl(this.wmsProxy!, caps) : caps);
+        if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+        return parseWmsCapabilities(await res.text());
+      };
+      const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
+      if (canProxy && this.wmsProxyMode === 'always') return { capabilities: await get(true), useProxy: true };
+      try {
+        return { capabilities: await get(false), useProxy: false };
+      } catch (err) {
+        // Un fallo de red o de CORS llega como TypeError; un XML que no es WMS, como Error
+        const network = err instanceof TypeError;
+        if (!network) throw err;
+        if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
+        return { capabilities: await get(true), useProxy: true };
+      }
+    });
+  }
+
+  /** Añade una capa WMS (encima de las demás WMS). Devuelve la capa con su id. */
+  addWmsLayer(def: Omit<RasterLayerInfo, 'id' | 'kind' | 'opacity' | 'visible'> & { opacity?: number; visible?: boolean }): RasterLayerInfo {
+    const r: RasterLayerInfo = { opacity: 1, visible: true, ...def, id: uid('w'), kind: 'wms' };
+    this.rasters = [...this.rasters, r];
+    this.rastersChanged();
+    return r;
+  }
+
+  getRasterLayers(): RasterLayerInfo[] {
+    return this.rasters.map((r) => ({ ...r }));
+  }
+
+  updateRasterLayer(id: string, patch: Partial<Pick<RasterLayerInfo, 'title' | 'opacity' | 'visible'>>): void {
+    this.rasters = this.rasters.map((r) => (r.id === id ? { ...r, ...patch, opacity: Math.max(0, Math.min(1, patch.opacity ?? r.opacity)) } : r));
+    this.rastersChanged();
+  }
+
+  removeRasterLayer(id: string): void {
+    this.rasters = this.rasters.filter((r) => r.id !== id);
+    this.rasterErrors.delete(id);
+    this.rastersChanged();
+  }
+
+  /** Sube (1) o baja (-1) una capa WMS respecto a las demás WMS. */
+  moveRasterLayer(id: string, dir: 1 | -1): void {
+    const i = this.rasters.findIndex((r) => r.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= this.rasters.length) return;
+    const next = [...this.rasters];
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    this.rasters = next;
+    this.rastersChanged();
+  }
+
+  zoomToRasterLayer(id: string): void {
+    const b = this.rasters.find((r) => r.id === id)?.bbox;
+    if (b) this.fitBounds(b);
+  }
+
+  private rastersChanged(): void {
+    this.syncRasters();
+    this.events.emit('raster-layers-changed', { layers: this.getRasterLayers() });
+    this.autosaver?.schedule();
+  }
+
+  private syncRasters(): void {
+    if (!this.styleReady) return;
+    this.renderer.syncRasters(this.rasters, (r) => wmsTileUrl({ ...r, useProxy: r.useProxy || (this.wmsProxyMode === 'always' && !!this.wmsProxy) }, this.wmsProxy));
   }
 
   // --- Entrada numérica, paralela y zona de influencia ------------------------------------------
@@ -1234,6 +1358,8 @@ export class MapEditor {
     this.map.once('style.load', () => {
       this.styleReady = true;
       this.renderer.ensureAll();
+      this.renderer.forgetRasters();
+      this.syncRasters();
       for (const l of this.store.getLayers()) this.renderer.reload(l.id);
       for (const r of this.selection) this.setFeatureState(r, { selected: true });
       this.renderIssues();
@@ -1278,6 +1404,10 @@ export class MapEditor {
       idMap.set(l.info.id, info.id);
     }
     if (s.history && [...idMap].every(([a, b]) => a === b)) this.store.importHistory(s.history);
+    if (s.rasters?.length) {
+      this.rasters = s.rasters.map((r) => ({ ...r }));
+      this.rastersChanged();
+    }
     if (s.validation) {
       this.validator.config = normalizeValidationConfig(s.validation.config);
       this.validator.ignored.clear();
@@ -1778,6 +1908,7 @@ export class MapEditor {
         activeLayerId: this.activeLayer,
         view: this.currentView(),
         layers: this.store.getLayers().map((info) => ({ info, features: this.store.getFeatures(info.id, { includeDeleted: true }).map((f) => structuredClone(f)) })),
+        ...(this.rasters.length ? { rasters: this.getRasterLayers() } : {}),
         ...(historyEntries > 0 ? { history: this.store.exportHistory(historyEntries) } : {}),
         validation: { config: this.getValidationConfig(), ignored: [...this.validator.ignored] },
       }),
@@ -1799,7 +1930,7 @@ export class MapEditor {
       document.removeEventListener('visibilitychange', onVisibility);
     });
     const saved = await this.autosaver.load();
-    if (saved && saved.layers.length) {
+    if (saved && (saved.layers.length || saved.rasters?.length)) {
       const view = await this.autosaver.loadView(saved);
       if (view) saved.view = view;
       this.recoverable = saved;

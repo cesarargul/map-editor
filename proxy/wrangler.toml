@@ -1,0 +1,10 @@
+# Proxy CORS para servicios WMS del editor. Despliegue: `npx wrangler deploy` (ver README.md).
+name = "map-editor-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Servidores a los que se puede llamar (separados por comas; *.dominio incluye subdominios).
+ALLOWED_HOSTS = "*.es"
+# Webs que pueden usar el proxy. Pon aquí la de tu aplicación; `*` permite cualquiera.
+ALLOWED_ORIGINS = "https://cesarargul.github.io,http://localhost:5173,http://localhost:4173"

@@ -50,3 +50,5 @@ export { planPaste, mapProperties, acceptsGeometry, foldName, type ClipboardData
 export { azimuth, destination } from './geom/geodesy.js';
 export { offsetLine, offsetLineCoords } from './edit/offset.js';
 export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
+export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
+export { wmsTileUrl, proxiedUrl, type RasterLayerInfo } from './wms/source.js';

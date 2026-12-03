@@ -26,7 +26,9 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
 - [x] Fase 3 (geometría): menú Geometría con invertir, continuar y dividir línea, rotar, escalar, unir y cortar polígono
 - [x] Fase 3 (productividad): medir, copiar/pegar entre capas con emparejamiento de atributos, distancia y rumbo al dibujar, paralela y zona de influencia
-- [ ] Fase 4: WMS dinámicos, proxy CORS, catálogo recolectado con IA y buscador
+- [x] Fase 4 (1.ª entrega): WMS dinámicos por URL con proxy CORS (Cloudflare Worker incluido)
+- [ ] Capas de PostgreSQL/PostGIS
+- [ ] Fase 4: WMTS, catálogo de servicios recolectado con IA y buscador
 
 ## Demo en línea
 
@@ -164,6 +166,21 @@ El botón **Geometría** de la barra abre un menú con las operaciones sobre geo
   - **Cortar polígono:** toca el polígono (o usa el seleccionado) y dibuja una línea que lo atraviese, tocando fuera a un lado y al otro. Si la línea no llega a salir, se prolonga por sus extremos. Al aplicar, cada trozo pasa a ser una entidad con los mismos atributos (en un multipolígono, una por cada lado del corte). Los vértices nuevos del borde toman la Z interpolada.
 
 Cada operación es una sola entrada del historial: se deshace de una vez. API: `editor.getCommands()`, `editor.runCommand(id)` y el evento `commands-changed`; para operaciones propias, `editor.applyEdit({ label, update, add, remove })` aplica cambios agrupados y `editor.getToolUnavailableReason(id)` explica por qué una herramienta no está disponible.
+
+## Servicios WMS
+
+**Añadir un servicio:** el botón del globo del panel de capas abre «Añadir servicio WMS». Se escribe la URL del servicio (o se elige un ejemplo del IGN o del Catastro) y se pulsa *Conectar*. El editor lee su GetCapabilities (WMS 1.1.1 y 1.3.0) y muestra el árbol de capas, con filtro y formato de imagen. Se marcan las que se quieren añadir.
+
+**Limitación:** MapLibre pide las imágenes en Web Mercator, así que las capas que el servicio no ofrece en EPSG:3857 (o equivalente) aparecen deshabilitadas, con el motivo.
+
+**En el panel de capas,** las capas WMS forman su propia sección, por encima del mapa base y por debajo de las capas vectoriales. Cada una tiene visibilidad, opacidad, orden entre ellas, zoom a su extensión, leyenda (si el servicio la ofrece) y quitar. El filtro por nombre también las filtra, y se guardan con la sesión.
+
+**Proxy CORS.** Muchos WMS no permiten que el navegador lea sus respuestas (CORS). Con un proxy configurado (`wms-proxy="https://…"`), el editor se conecta directamente y, si falla, repite a través del proxy y pide también las imágenes por él. Esto es el modo `auto`, por defecto; también hay `always` y `never` (`wms-proxy-mode`). En [`proxy/`](proxy/README.md) hay un Cloudflare Worker listo para desplegar:
+- solo atiende a las webs permitidas (`ALLOWED_ORIGINS`);
+- solo llama a los servidores permitidos (`ALLOWED_HOSTS`, por defecto `*.es`);
+- nunca pide direcciones internas.
+
+API: `connectWms(url)`, `addWmsLayer(...)`, `getRasterLayers()`, `updateRasterLayer(id, { visible, opacity })`, `moveRasterLayer`, `removeRasterLayer`, `zoomToRasterLayer`, `setWmsProxy(url, modo)` y el evento `raster-layers-changed`. En Angular: entradas `wmsProxy` y `wmsProxyMode` (o en `provideMapEditor`).
 
 ## Medir
 
