@@ -10,6 +10,7 @@ export {
   readFiles,
   writeLayer,
   readGeoJsonObject,
+  defaultExportFormat,
   memorySource,
   setXmlParser,
   configureSqlJs,
@@ -52,3 +53,4 @@ export { offsetLine, offsetLineCoords } from './edit/offset.js';
 export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
 export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
 export { wmsTileUrl, proxiedUrl, type RasterLayerInfo } from './wms/source.js';
+export { readOgcService, readOgcItems, serviceBaseUrl, type OgcService, type OgcCollection, type ItemsOptions, type JsonFetcher } from './ogc/features.js';

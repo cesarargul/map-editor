@@ -12,9 +12,11 @@ const KIND_LABEL: Record<GeometryKind, string> = { Point: 'Puntos', LineString: 
 
 /** Panel de capas: visibilidad, capa activa, color, orden, exportar y abrir ficheros. */
 export class MeLayerPanel extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true }, filter: { state: true } };
+  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true }, filter: { state: true }, addMenu: { state: true } };
   declare renaming: string | null;
   declare creating: boolean;
+  /** Menú «Añadir capas» abierto (archivos o servicio). */
+  declare addMenu: boolean;
   /** Texto del filtro por nombre (se aplica según se escribe). */
   declare filter: string;
 
@@ -98,6 +100,15 @@ export class MeLayerPanel extends EditorConsumer {
         padding: 12px;
         text-align: center;
       }
+      .add-menu {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 0 8px 8px;
+      }
+      .add-menu button {
+        justify-content: flex-start;
+      }
       .create {
         display: flex;
         gap: 4px;
@@ -177,6 +188,7 @@ export class MeLayerPanel extends EditorConsumer {
     super();
     this.renaming = null;
     this.creating = false;
+    this.addMenu = false;
     this.filter = '';
     this.watch = ['raster-layers-changed', 'layers-changed', 'active-layer-changed', 'features-changed'];
   }
@@ -192,7 +204,7 @@ export class MeLayerPanel extends EditorConsumer {
       <header>
         <h3>Capas${q ? ` (${shown.length} de ${layers.length})` : ''}</h3>
         <div>
-          <button class="icon" title="Abrir ficheros" aria-label="Abrir ficheros" @click=${() => this.renderRoot.querySelector<HTMLInputElement>('input[type=file]')!.click()}>
+          <button class="icon" title="Añadir capas: archivos o servicios" aria-label="Añadir capas" aria-haspopup="menu" aria-expanded=${this.addMenu} @click=${() => (this.addMenu = !this.addMenu)}>
             ${icons.upload}
           </button>
           <button class="icon" title="Nueva capa" aria-label="Nueva capa" @click=${() => (this.creating = !this.creating)}>${icons.plus}</button>
@@ -200,6 +212,30 @@ export class MeLayerPanel extends EditorConsumer {
         </div>
         <input type="file" multiple accept=${SUPPORTED_EXTENSIONS.map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
+      ${this.addMenu
+        ? html`<div class="add-menu" role="menu" aria-label="Añadir capas">
+            <button
+              class="outline"
+              role="menuitem"
+              @click=${() => {
+                this.addMenu = false;
+                this.renderRoot.querySelector<HTMLInputElement>('input[type=file]')!.click();
+              }}
+            >
+              ${icons.upload} Seleccionar archivos
+            </button>
+            <button
+              class="outline"
+              role="menuitem"
+              @click=${() => {
+                this.addMenu = false;
+                this.fire('me-open-ogc');
+              }}
+            >
+              ${icons.globe} Servicio OGC API Features…
+            </button>
+          </div>`
+        : nothing}
       ${this.creating
         ? html`<div class="create">
             ${(['Point', 'LineString', 'Polygon'] as const).map(
@@ -342,6 +378,7 @@ export class MeLayerPanel extends EditorConsumer {
           : html`${l.name}`}
         <small>
           ${KIND_LABEL[l.geometryKind]} · ${count} ${l.source.hasZ ? '· 3D' : ''} · ${l.source.crs}
+          ${l.source.format === 'ogcapi' ? html`· <span title=${`Colección «${String(l.source.formatOptions?.['collection'] ?? '')}» de ${String(l.source.formatOptions?.['service'] ?? '')}`}>OGC API</span>` : nothing}
           ${ch.new ? html`<span class="badge new" title="Nuevas">+${ch.new}</span>` : nothing}
           ${ch.modified ? html`<span class="badge modified" title="Modificadas">~${ch.modified}</span>` : nothing}
           ${ch.deleted ? html`<span class="badge deleted" title="Borradas">−${ch.deleted}</span>` : nothing}

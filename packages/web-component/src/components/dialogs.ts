@@ -1,6 +1,6 @@
 import { css, html, nothing } from 'lit';
 import type { ExportFormat, ExportScope, PastePlan, SnapConfig, SnapType } from '@map-editor/core';
-import { ALL_SNAP_TYPES, EXPORT_FORMATS, KNOWN_CRS } from '@map-editor/core';
+import { ALL_SNAP_TYPES, defaultExportFormat, EXPORT_FORMATS, KNOWN_CRS } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -75,7 +75,8 @@ export class MeExportDialog extends EditorConsumer {
     const layer = ed?.getLayer(this.layerId);
     if (!ed || !layer) return nothing;
     const ch = ed.store.changeSummary(layer.id);
-    const original = layer.source.format === 'memory' ? 'geojson' : layer.source.format;
+    const original = defaultExportFormat(layer.source.format);
+    const tag = layer.source.format === 'memory' || layer.source.format === 'ogcapi' ? ' (recomendado)' : ' (original)';
     const crsOptions = KNOWN_CRS.some((c) => c.code === layer.source.crs) ? KNOWN_CRS : [{ code: layer.source.crs, name: 'CRS original' }, ...KNOWN_CRS];
     return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Descargar capa" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
@@ -85,7 +86,7 @@ export class MeExportDialog extends EditorConsumer {
       <div class="grid">
         <label for="fmt">Formato</label>
         <select id="fmt">
-          ${EXPORT_FORMATS.map((f) => html`<option value=${f.id} ?selected=${f.id === original}>${f.name}${f.id === original ? ' (original)' : ''}</option>`)}
+          ${EXPORT_FORMATS.map((f) => html`<option value=${f.id} ?selected=${f.id === original}>${f.name}${f.id === original ? tag : ''}</option>`)}
         </select>
         <label for="crs">Sistema de referencia</label>
         <select id="crs">

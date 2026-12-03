@@ -16,6 +16,8 @@ import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
 import { offsetLine } from './edit/offset.js';
 import { destination } from './geom/geodesy.js';
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
+import { readOgcItems, readOgcService, type OgcCollection, type OgcService } from './ogc/features.js';
+import { readGeoJsonObject } from './io/index.js';
 import { proxiedUrl, wmsTileUrl, type RasterLayerInfo } from './wms/source.js';
 import { uid } from './util/id.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
@@ -617,6 +619,88 @@ export class MapEditor {
   private syncRasters(): void {
     if (!this.styleReady) return;
     this.renderer.syncRasters(this.rasters, (r) => wmsTileUrl({ ...r, useProxy: r.useProxy || (this.wmsProxyMode === 'always' && !!this.wmsProxy) }, this.wmsProxy));
+  }
+
+  // --- Servicios OGC API Features --------------------------------------------------------------
+
+  /** JSON de un servicio (directo o por el proxy). Si el servidor devuelve HTML, se pide de nuevo con `f=json`. */
+  private async getJson(url: string, useProxy: boolean): Promise<unknown> {
+    const go = async (u: string) => {
+      const res = await fetch(useProxy && this.wmsProxy ? proxiedUrl(this.wmsProxy, u) : u, { headers: { Accept: 'application/geo+json, application/json;q=0.9, */*;q=0.1' } });
+      if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      const type = res.headers.get('Content-Type') ?? '';
+      return { json: /json/i.test(type), res };
+    };
+    let { json, res } = await go(url);
+    if (!json) {
+      const u = new URL(url);
+      u.searchParams.set('f', 'json');
+      ({ json, res } = await go(u.toString()));
+    }
+    try {
+      return await res.json();
+    } catch {
+      throw new Error('La respuesta del servicio no es JSON.');
+    }
+  }
+
+  /**
+   * Conecta con un servicio OGC API Features y lista sus colecciones. Como con los WMS, si la
+   * conexión directa falla (normalmente por CORS) y hay proxy, se repite a través de él.
+   */
+  connectOgcFeatures(url: string): Promise<{ service: OgcService; useProxy: boolean }> {
+    return this.withBusy('Conectando con el servicio…', async () => {
+      try {
+        new URL(url.trim());
+      } catch {
+        throw new Error('La dirección no es una URL válida (debe empezar por https://).');
+      }
+      const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
+      if (canProxy && this.wmsProxyMode === 'always') return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
+      try {
+        return { service: await readOgcService(url, (u) => this.getJson(u, false)), useProxy: false };
+      } catch (err) {
+        if (!(err instanceof TypeError)) throw err;
+        if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
+        return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
+      }
+    });
+  }
+
+  /**
+   * Carga una colección de un servicio OGC API Features como capa editable. `bbox: 'view'` trae solo
+   * la zona visible; `max` limita las entidades (10.000 por defecto). La capa recuerda el servicio,
+   * la colección, su CRS de almacenamiento (para descargarla en él) y el id de cada entidad.
+   */
+  loadOgcCollection(service: Pick<OgcService, 'url' | 'title'>, collection: OgcCollection, opts: { useProxy?: boolean; bbox?: 'view' | [number, number, number, number] | null; max?: number } = {}): Promise<LayerInfo | null> {
+    return this.withBusy(`Descargando «${collection.title}»…`, async () => {
+      const b = this.map.getBounds();
+      const bbox = opts.bbox === 'view' ? ([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] as [number, number, number, number]) : (opts.bbox ?? null);
+      const res = await readOgcItems(collection, (u) => this.getJson(u, !!opts.useProxy), { bbox, max: opts.max ?? 10000 });
+      if (!res.features.length) {
+        this.message('warning', `«${collection.title}»: no hay entidades${bbox ? ' en la zona visible' : ''}.`);
+        return null;
+      }
+      const imported = readGeoJsonObject({ type: 'FeatureCollection', features: res.features }, collection.title, undefined, 'EPSG:4326');
+      const info = this.store.addLayer({
+        name: collection.title,
+        source: {
+          ...imported.source,
+          format: 'ogcapi',
+          crs: collection.storageCrs ?? 'EPSG:4326',
+          crsGuessed: false,
+          formatOptions: { service: service.url, serviceTitle: service.title, collection: collection.id, itemsUrl: collection.itemsUrl, useProxy: !!opts.useProxy },
+        },
+        features: imported.features,
+        ...(imported.fields ? { fields: imported.fields } : {}),
+      });
+      this.setActiveLayer(info.id);
+      const n = this.store.featureCount(info.id);
+      if (res.truncated) this.message('warning', `«${collection.title}»: cargadas ${n} de ${res.matched ?? 'más'} entidades (límite alcanzado). Acerca el mapa y carga solo la zona visible para ver el resto.`);
+      else this.message('info', `Capa «${collection.title}» cargada (${n} entidades).`);
+      if (!bbox) this.fitLayers([info.id]);
+      return info;
+    });
   }
 
   // --- Entrada numérica, paralela y zona de influencia ------------------------------------------

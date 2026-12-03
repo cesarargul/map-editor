@@ -544,3 +544,26 @@ test('móvil: añadir un servicio WMS desde el panel de capas', async ({ page })
   await dlg.locator('button:has-text("Añadir 1 capa")').tap();
   await expect(page.locator('me-layer-panel li[data-raster]')).toContainText('Carreteras');
 });
+
+test('móvil: añadir capas → servicio OGC API Features', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const B = 'https://ogc.ejemplo.test/api';
+  const json = (body: unknown) => ({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await page.context().route('https://ogc.ejemplo.test/**', (r) => {
+    const p = new URL(r.request().url()).pathname;
+    if (p === '/api') return r.fulfill(json({ title: 'Móvil', links: [{ rel: 'data', href: `${B}/collections` }] }));
+    if (p === '/api/collections') return r.fulfill(json({ collections: [{ id: 'puntos', title: 'Puntos' }] }));
+    return r.fulfill(json({ type: 'FeatureCollection', features: [{ type: 'Feature', id: 1, geometry: { type: 'Point', coordinates: [-3.7, 40.4] }, properties: { a: 1 } }], links: [] }));
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').tap();
+  await page.locator('me-layer-panel [role="menu"] button:has-text("Servicio OGC API Features")').tap();
+  const dlg = page.locator('me-ogc-dialog');
+  await expect(dlg.locator('.dialog')).toBeInViewport({ ratio: 1 });
+  await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(B);
+  await dlg.locator('button:has-text("Conectar")').tap();
+  await dlg.locator('input[data-collection="puntos"]').tap();
+  await dlg.locator('button:has-text("Cargar 1 colección")').tap();
+  await expect(page.locator('me-layer-panel li').filter({ hasText: 'Puntos' })).toHaveCount(1);
+});

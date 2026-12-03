@@ -258,7 +258,7 @@ const CHANGE_LABEL = { new: 'nuevo', modified: 'modificado', deleted: 'borrado',
 
 export async function writeLayer(layer: LayerInfo, allFeatures: readonly Readonly<EditorFeature>[], options: ExportOptions = {}, config?: IoConfig): Promise<ExportResult> {
   const warnings: string[] = [];
-  const format = (options.format ?? (layer.source.format === 'memory' ? 'geojson' : layer.source.format)) as string;
+  const format = (options.format ?? defaultExportFormat(layer.source.format)) as string;
   const scope = options.scope ?? 'all';
   const geographicOnly = format === 'kml' || format === 'gpx';
   let crs = normalizeCrsCode(options.crs ?? layer.source.crs ?? 'EPSG:4326');
@@ -349,6 +349,11 @@ function sanitizeFileName(s: string): string {
 }
 
 /** Metadatos de origen para capas creadas desde cero en el editor. */
+/** Formato de descarga por defecto: el de origen; GeoJSON para capas nuevas y GeoPackage para las de servicios. */
+export function defaultExportFormat(format: LayerSource['format']): ExportFormat {
+  return format === 'memory' ? 'geojson' : format === 'ogcapi' ? 'gpkg' : format;
+}
+
 export function memorySource(hasZ = false): LayerSource {
   return { format: 'memory', crs: 'EPSG:4326', hasZ };
 }

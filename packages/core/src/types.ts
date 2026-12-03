@@ -9,10 +9,11 @@ export type FeatureStatus = 'original' | 'new' | 'modified' | 'deleted';
 export type GeometryKind = 'Point' | 'LineString' | 'Polygon' | 'Mixed';
 
 /** Formatos de origen soportados. `gdal` agrupa los formatos leídos con GDAL-WASM. */
-export type SourceFormat = 'geojson' | 'shapefile' | 'kml' | 'gpx' | 'gpkg' | 'flatgeobuf' | 'gdal' | 'memory';
+/** Formatos de origen. `ogcapi`: colección de un servicio OGC API Features. */
+export type SourceFormat = 'geojson' | 'shapefile' | 'kml' | 'gpx' | 'gpkg' | 'flatgeobuf' | 'gdal' | 'memory' | 'ogcapi';
 
 /** Formatos de exportación. */
-export type ExportFormat = Exclude<SourceFormat, 'memory'>;
+export type ExportFormat = Exclude<SourceFormat, 'memory' | 'ogcapi'>;
 
 export type FieldType = 'string' | 'number' | 'integer' | 'boolean' | 'date';
 
