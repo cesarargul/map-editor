@@ -5,8 +5,8 @@
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "build": "pnpm --filter \"./packages/**\" -r build",
-    "test": "pnpm --filter @map-editor/core test",
-    "typecheck": "pnpm --filter \"./packages/**\" --filter demo -r typecheck",
+    "test": "pnpm --filter @map-editor/core --filter map-editor-proxy test",
+    "typecheck": "pnpm --filter \"./packages/**\" --filter demo --filter map-editor-proxy -r typecheck",
     "dev": "pnpm --filter demo dev",
     "e2e": "pnpm --filter demo e2e"
   },

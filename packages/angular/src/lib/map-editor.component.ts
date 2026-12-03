@@ -68,6 +68,9 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   readonly sqlWasmUrl = input<string>();
   readonly gdalPath = input<string>();
   readonly osmTileUrl = input<string>();
+  /** Proxy CORS para servicios WMS y cuándo usarlo (`auto`, `always`, `never`). */
+  readonly wmsProxy = input<string>();
+  readonly wmsProxyMode = input<'auto' | 'always' | 'never'>();
 
   // --- Salidas --------------------------------------------------------------------------------
   readonly ready = output<MapEditor>();
@@ -121,6 +124,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
     el.sqlWasmUrl = this.sqlWasmUrl() ?? c.sqlWasmUrl ?? '';
     el.gdalPath = this.gdalPath() ?? c.gdalPath ?? '';
     el.workerUrl = this.workerUrl() ?? c.workerUrl ?? '';
+    el.wmsProxy = this.wmsProxy() ?? c.wmsProxy ?? '';
+    el.wmsProxyMode = this.wmsProxyMode() ?? c.wmsProxyMode ?? 'auto';
     const snapping = this.snapping() ?? c.snapping;
     if (snapping) el.snapping = snapping;
     const validation = this.validation() ?? c.validation;

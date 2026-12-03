@@ -16,6 +16,9 @@ export interface MapEditorConfig {
   snapping?: Partial<SnapConfig>;
   /** Tolerancias XY/Z y reglas de la validación de geometrías. */
   validation?: Partial<ValidationConfig>;
+  /** Proxy CORS para servicios WMS (ver `proxy/` del repositorio) y cuándo usarlo. */
+  wmsProxy?: string;
+  wmsProxyMode?: 'auto' | 'always' | 'never';
 }
 
 export const MAP_EDITOR_CONFIG = new InjectionToken<MapEditorConfig>('MAP_EDITOR_CONFIG', {

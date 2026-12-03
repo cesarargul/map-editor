@@ -30,7 +30,8 @@ type UiPart = (typeof ALL_UI)[number];
  * `<map-editor>`: editor vectorial completo listo para usar en cualquier aplicación.
  *
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
- * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `ui` (partes visibles),
+ * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
+ * `wms-proxy-mode` (proxy CORS para WMS), `ui` (partes visibles),
  * `theme` (light|dark).
  * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
  * Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message`.
@@ -46,6 +47,8 @@ export class MapEditorElement extends LitElement {
     sqlWasmUrl: { type: String, attribute: 'sql-wasm-url' },
     gdalPath: { type: String, attribute: 'gdal-path' },
     workerUrl: { type: String, attribute: 'worker-url' },
+    wmsProxy: { type: String, attribute: 'wms-proxy' },
+    wmsProxyMode: { type: String, attribute: 'wms-proxy-mode' },
     ui: { type: String },
     snapping: { attribute: false },
     validation: { attribute: false },
@@ -74,6 +77,10 @@ export class MapEditorElement extends LitElement {
   declare sqlWasmUrl: string;
   declare gdalPath: string;
   declare workerUrl: string;
+  /** Proxy CORS para servicios WMS (ver `proxy/`). */
+  declare wmsProxy: string;
+  /** `auto` (por defecto), `always` o `never`. */
+  declare wmsProxyMode: 'auto' | 'always' | 'never';
   declare ui: string;
   declare snapping: Partial<SnapConfig> | undefined;
   /** Tolerancias XY/Z y reglas de la validación de geometrías. */
@@ -81,7 +88,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'wms' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -452,6 +459,8 @@ export class MapEditorElement extends LitElement {
     this.sqlWasmUrl = '';
     this.gdalPath = '';
     this.workerUrl = '';
+    this.wmsProxy = '';
+    this.wmsProxyMode = 'auto';
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
     this.validation = undefined;
@@ -504,6 +513,8 @@ export class MapEditorElement extends LitElement {
       ...(this.snapping ? { snapping: this.snapping } : {}),
       ...(this.validation ? { validation: this.validation } : {}),
       ...(this.workerUrl ? { workerUrl: this.workerUrl } : {}),
+      ...(this.wmsProxy ? { wmsProxy: this.wmsProxy } : {}),
+      wmsProxyMode: this.wmsProxyMode,
       autosave: this.noAutosave ? false : { key: this.storageKey },
       // El teclado se gestiona en el propio componente para que funcione con el foco en cualquier panel
       keyboard: false,
@@ -596,6 +607,7 @@ export class MapEditorElement extends LitElement {
     if (changed.has('basemap') && changed.get('basemap') !== undefined) ed.setBasemap(this.basemap);
     if (changed.has('snapping') && this.snapping && changed.get('snapping') !== undefined) ed.setSnapConfig(this.snapping);
     if (changed.has('validation') && this.validation && changed.get('validation') !== undefined) void ed.setValidationConfig(this.validation);
+    if ((changed.has('wmsProxy') && changed.get('wmsProxy') !== undefined) || (changed.has('wmsProxyMode') && changed.get('wmsProxyMode') !== undefined)) ed.setWmsProxy(this.wmsProxy || null, this.wmsProxyMode);
     if (changed.has('tableOpen') || changed.has('issuesOpen') || changed.has('issuesCollapsed')) requestAnimationFrame(() => ed.map.resize());
   }
 
@@ -694,6 +706,7 @@ export class MapEditorElement extends LitElement {
         ${ed && (this.dialog?.kind === 'offset' || this.dialog?.kind === 'buffer')
           ? html`<me-distance-dialog .editor=${ed} .kind=${this.dialog.kind} @me-close-dialog=${() => (this.dialog = null)}></me-distance-dialog>`
           : nothing}
+        ${ed && this.dialog?.kind === 'wms' ? html`<me-wms-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-wms-dialog>` : nothing}
         ${ed && this.dialog?.kind === 'paste'
           ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
           : nothing}
@@ -737,7 +750,14 @@ export class MapEditorElement extends LitElement {
       </button>
       ${showLayers || showAttrs
         ? html`<div class="side">
-            ${showLayers ? html`<me-layer-panel class="panel" .editor=${ed} @me-open-export=${(e: CustomEvent<{ layerId: string }>) => (this.dialog = { kind: 'export', layerId: e.detail.layerId })}></me-layer-panel>` : nothing}
+            ${showLayers
+              ? html`<me-layer-panel
+                  class="panel"
+                  .editor=${ed}
+                  @me-open-export=${(e: CustomEvent<{ layerId: string }>) => (this.dialog = { kind: 'export', layerId: e.detail.layerId })}
+                  @me-open-wms=${() => (this.dialog = { kind: 'wms' })}
+                ></me-layer-panel>`
+              : nothing}
             ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => (this.attrDismissed = true)}></me-attribute-panel>` : nothing}
           </div>`
         : nothing}

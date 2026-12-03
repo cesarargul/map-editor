@@ -1,4 +1,5 @@
 import { devices, expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
 test.use(pixel);
@@ -523,4 +524,23 @@ test('móvil: distancia y rumbo del siguiente tramo con los campos de la barra',
   expect(c).toHaveLength(2);
   const d = await page.evaluate(([a, b]) => (window.mapEditorCore as unknown as { haversine(a: number[], b: number[]): number }).haversine(a!, b!), [c[0]!, c[1]!]);
   expect(d).toBeCloseTo(25.5, 3);
+});
+
+test('móvil: añadir un servicio WMS desde el panel de capas', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const caps = readFileSync(new URL('../../../packages/core/test/fixtures/wms-130.xml', import.meta.url), 'utf8');
+  await page.context().route('https://wms.ejemplo.test/**', (r) => {
+    const isCaps = /GetCapabilities/i.test(r.request().url());
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': isCaps ? 'text/xml' : 'image/png' }, body: isCaps ? caps : Buffer.alloc(0) });
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMS"]').tap();
+  const dlg = page.locator('me-wms-dialog');
+  await expect(dlg.locator('.dialog')).toBeInViewport({ ratio: 1 });
+  await dlg.locator('input[aria-label="URL del servicio WMS"]').fill('https://wms.ejemplo.test/wms');
+  await dlg.locator('button:has-text("Conectar")').tap();
+  await dlg.locator('input[data-layer="carreteras"]').tap();
+  await dlg.locator('button:has-text("Añadir 1 capa")').tap();
+  await expect(page.locator('me-layer-panel li[data-raster]')).toContainText('Carreteras');
 });

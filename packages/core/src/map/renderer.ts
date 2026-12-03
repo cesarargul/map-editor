@@ -2,6 +2,7 @@ import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type { ExpressionSpecification, GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 import type { FeatureStore } from '../store/store.js';
 import type { EditorFeature, LayerInfo } from '../types.js';
+import type { RasterLayerInfo } from '../wms/source.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
 export const ISSUES_SOURCE = 'me-issues';
@@ -16,6 +17,8 @@ export const PART_COLOR = '#00b8d4';
 const STATUS_COLOR: ExpressionSpecification = ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', 'transparent'];
 
 export const sourceId = (layerId: string) => `me-src-${layerId}`;
+export const rasterSourceId = (id: string) => `wms-src-${id}`;
+export const rasterLayerId = (id: string) => `wms-${id}`;
 export const renderLayerIds = (layerId: string) => ({
   fill: `me-${layerId}-fill`,
   changes: `me-${layerId}-changes`,
@@ -284,6 +287,52 @@ export class Renderer {
       type: 'FeatureCollection',
       features: this.store.getFeatures(layerId).filter((f) => f.geometry).map(toRenderFeature),
     };
+  }
+
+  private rasterUrls = new Map<string, string>();
+
+  /**
+   * Sincroniza las capas WMS: entre el mapa base y las capas vectoriales, en el orden de la lista
+   * (la última, encima). Recrea la fuente si cambia su URL (p. ej. al pasar a usar el proxy).
+   */
+  syncRasters(rasters: RasterLayerInfo[], tileUrl: (r: RasterLayerInfo) => string): void {
+    const map = this.map;
+    const ids = new Set(rasters.map((r) => r.id));
+    for (const [id] of this.rasterUrls) {
+      if (ids.has(id)) continue;
+      if (map.getLayer(rasterLayerId(id))) map.removeLayer(rasterLayerId(id));
+      if (map.getSource(rasterSourceId(id))) map.removeSource(rasterSourceId(id));
+      this.rasterUrls.delete(id);
+    }
+    for (const r of rasters) {
+      const url = tileUrl(r);
+      const exists = !!map.getSource(rasterSourceId(r.id));
+      if (exists && this.rasterUrls.get(r.id) !== url) {
+        if (map.getLayer(rasterLayerId(r.id))) map.removeLayer(rasterLayerId(r.id));
+        map.removeSource(rasterSourceId(r.id));
+      }
+      if (!map.getSource(rasterSourceId(r.id))) {
+        map.addSource(rasterSourceId(r.id), {
+          type: 'raster',
+          tiles: [url],
+          tileSize: 256,
+          ...(r.bbox ? { bounds: r.bbox } : {}),
+          ...(r.serviceTitle ? { attribution: r.serviceTitle } : {}),
+        });
+      }
+      this.rasterUrls.set(r.id, url);
+      if (!map.getLayer(rasterLayerId(r.id))) map.addLayer({ id: rasterLayerId(r.id), type: 'raster', source: rasterSourceId(r.id) });
+      map.setPaintProperty(rasterLayerId(r.id), 'raster-opacity', r.opacity);
+      map.setLayoutProperty(rasterLayerId(r.id), 'visibility', r.visible ? 'visible' : 'none');
+    }
+    // Orden: todas por debajo de la primera capa del editor (vectoriales, marcadores y asas)
+    const firstEditor = map.getStyle().layers.find((l) => l.id.startsWith('me-'))?.id;
+    for (const r of rasters) map.moveLayer(rasterLayerId(r.id), firstEditor);
+  }
+
+  /** Tras cambiar el estilo (mapa base) las fuentes WMS hay que volver a crearlas. */
+  forgetRasters(): void {
+    this.rasterUrls.clear();
   }
 
   private firstOverlayLayer(): string | undefined {

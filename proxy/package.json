@@ -1,0 +1,16 @@
+{
+  "name": "map-editor-proxy",
+  "private": true,
+  "type": "module",
+  "description": "Proxy CORS para servicios WMS (Cloudflare Worker)",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

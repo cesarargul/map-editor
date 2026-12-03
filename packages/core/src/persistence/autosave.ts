@@ -1,4 +1,5 @@
 import type { ValidationConfig } from '../quality/types.js';
+import type { RasterLayerInfo } from '../wms/source.js';
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
 import type { HistoryEntry } from '../store/store.js';
 import type { EditorFeature, LayerInfo } from '../types.js';
@@ -33,6 +34,8 @@ export interface SavedSession {
   /** Vista al guardar. La vista más reciente se guarda aparte (`saveView`) para no reescribir las capas al mover el mapa. */
   view?: SavedView;
   layers: Array<{ info: LayerInfo; features: EditorFeature[] }>;
+  /** Capas WMS. */
+  rasters?: RasterLayerInfo[];
   history?: { undo: HistoryEntry[]; redo: HistoryEntry[] };
   /** Configuración de la validación e incidencias ignoradas. */
   validation?: { config: Partial<ValidationConfig>; ignored: string[] };
@@ -127,10 +130,10 @@ export function summarize(session: SavedSession): SessionSummary {
   }
   return {
     savedAt: session.savedAt,
-    layerCount: session.layers.length,
+    layerCount: session.layers.length + (session.rasters?.length ?? 0),
     featureCount,
     changeCount,
-    layerNames: session.layers.map((l) => l.info.name),
+    layerNames: [...session.layers.map((l) => l.info.name), ...(session.rasters ?? []).map((r) => r.title)],
   };
 }
 

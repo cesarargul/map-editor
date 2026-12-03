@@ -132,6 +132,34 @@ export class MeLayerPanel extends EditorConsumer {
         width: 16px;
         height: 16px;
       }
+      h4.sub {
+        margin: 6px 12px 2px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--me-fg-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      ul.rasters {
+        flex: 0 0 auto;
+        max-height: 45%;
+      }
+      .wms-icon svg {
+        width: 18px;
+        height: 18px;
+        color: var(--me-fg-muted);
+      }
+      .actions input[type='range'] {
+        width: 90px;
+        margin-right: auto;
+      }
+      img.legend {
+        grid-column: 1 / -1;
+        max-width: 100%;
+        justify-self: start;
+        background: #fff;
+        border-radius: 4px;
+      }
       .defz {
         display: flex;
         align-items: center;
@@ -150,7 +178,7 @@ export class MeLayerPanel extends EditorConsumer {
     this.renaming = null;
     this.creating = false;
     this.filter = '';
-    this.watch = ['layers-changed', 'active-layer-changed', 'features-changed'];
+    this.watch = ['raster-layers-changed', 'layers-changed', 'active-layer-changed', 'features-changed'];
   }
 
   override render() {
@@ -168,6 +196,7 @@ export class MeLayerPanel extends EditorConsumer {
             ${icons.upload}
           </button>
           <button class="icon" title="Nueva capa" aria-label="Nueva capa" @click=${() => (this.creating = !this.creating)}>${icons.plus}</button>
+          <button class="icon" title="Añadir servicio WMS" aria-label="Añadir servicio WMS" @click=${() => this.fire('me-open-wms')}>${icons.globe}</button>
         </div>
         <input type="file" multiple accept=${SUPPORTED_EXTENSIONS.map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
@@ -189,9 +218,49 @@ export class MeLayerPanel extends EditorConsumer {
           </ul>`
         : layers.length
           ? nothing
-          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o crea una capa nueva.</p>`}
-      ${this.renderDefaultZ(layers.find((l) => l.id === active))}
+          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o crea una capa nueva. También puedes añadir un servicio WMS (botón del globo).</p>`}
+      ${this.renderDefaultZ(layers.find((l) => l.id === active))} ${this.renderRasters(q)}
     `;
+  }
+
+  /** Servicios WMS: imágenes por debajo de las capas vectoriales (la de arriba de la lista, encima). */
+  private renderRasters(q: string) {
+    const ed = this.editor!;
+    const all = ed.getRasterLayers().slice().reverse();
+    const rasters = q ? all.filter((r) => fold(r.title).includes(q)) : all;
+    if (!rasters.length) return nothing;
+    return html`<h4 class="sub">Servicios WMS</h4>
+      <ul class="rasters">
+        ${rasters.map(
+          (r) => html`<li data-raster=${r.id}>
+            <button class="icon" title=${r.visible ? 'Ocultar' : 'Mostrar'} aria-label=${r.visible ? 'Ocultar capa WMS' : 'Mostrar capa WMS'} @click=${() => ed.updateRasterLayer(r.id, { visible: !r.visible })}>
+              ${r.visible ? icons.eye : icons.eyeOff}
+            </button>
+            <span class="wms-icon" aria-hidden="true">${icons.globe}</span>
+            <div class="name" title=${`${r.title} · ${r.serviceTitle ?? ''}`}>
+              ${r.title}
+              <small>WMS · ${r.serviceTitle ?? new URL(r.url).hostname}${r.useProxy ? ' · a través del proxy' : ''}</small>
+            </div>
+            <div class="actions">
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                .value=${String(r.opacity)}
+                title=${`Opacidad ${Math.round(r.opacity * 100)} %`}
+                aria-label="Opacidad de la capa WMS"
+                @input=${(e: Event) => ed.updateRasterLayer(r.id, { opacity: Number((e.target as HTMLInputElement).value) })}
+              />
+              <button title="Subir" aria-label="Subir capa WMS" ?disabled=${all.indexOf(r) === 0} @click=${() => ed.moveRasterLayer(r.id, 1)}>${icons.up}</button>
+              <button title="Bajar" aria-label="Bajar capa WMS" ?disabled=${all.indexOf(r) === all.length - 1} @click=${() => ed.moveRasterLayer(r.id, -1)}>${icons.down}</button>
+              ${r.bbox ? html`<button title="Zoom a la capa" aria-label="Zoom a la capa WMS" @click=${() => ed.zoomToRasterLayer(r.id)}>${icons.zoom}</button>` : nothing}
+              <button title="Quitar capa" aria-label="Quitar capa WMS" @click=${() => ed.removeRasterLayer(r.id)}>${icons.close}</button>
+            </div>
+            ${r.legendUrl && r.visible ? html`<img class="legend" src=${r.legendUrl} alt=${`Leyenda de ${r.title}`} loading="lazy" />` : nothing}
+          </li>`,
+        )}
+      </ul>`;
   }
 
   /** Filtro por nombre, siempre visible; se aplica según se escribe. */

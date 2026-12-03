@@ -42,6 +42,7 @@ export const icons = {
   paste: icon(svg`<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h4"/>`),
   offset: icon(svg`<path d="M4 16c4-6 8-8 16-8"/><path d="M4 20c4-6 8-8 16-8" stroke-dasharray="2.5 2"/>`),
   buffer: icon(svg`<path d="M7 12h10"/><rect x="3" y="7" width="18" height="10" rx="5" stroke-dasharray="2.5 2"/>`),
+  globe: icon(svg`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>`),
   reverse: icon(svg`<path d="M4 8h14l-3-3M20 16H6l3 3"/>`),
   info: icon(svg`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>`),
 };

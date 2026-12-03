@@ -10,7 +10,7 @@ export function setXmlParser(ctor: DomParserCtor): void {
   ParserCtor = ctor;
 }
 
-function parseXml(text: string): Document {
+export function parseXml(text: string): Document {
   const Ctor = ParserCtor ?? (globalThis as { DOMParser?: DomParserCtor }).DOMParser;
   if (!Ctor) throw new Error('No hay DOMParser disponible: usa setXmlParser() fuera del navegador.');
   return new Ctor().parseFromString(text, 'text/xml') as Document;
