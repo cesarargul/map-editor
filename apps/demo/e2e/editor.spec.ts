@@ -599,7 +599,7 @@ test('los paneles de capas y de atributos tienen cada uno su propio scroll', asy
     const side = root.querySelector('.side')!;
     const layers = root.querySelector('me-layer-panel')!;
     const attrs = root.querySelector('me-attribute-panel')!;
-    const ul = layers.shadowRoot!.querySelector('ul')!;
+    const ul = layers.shadowRoot!.querySelector('.scroll')!;
     const wrap = attrs.shadowRoot!.querySelector('.wrap')!;
     const before = { ul: ul.scrollTop, wrap: wrap.scrollTop };
     wrap.scrollTop = 120;
