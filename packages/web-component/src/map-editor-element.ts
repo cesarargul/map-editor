@@ -187,6 +187,10 @@ export class MapEditorElement extends LitElement {
         flex: 0 1 auto;
         min-height: 0;
       }
+      /* Sin panel de atributos, el de capas usa todo el alto disponible */
+      .side > me-layer-panel:only-child {
+        max-height: 100%;
+      }
       /* Menú «Geometría»: junto a la barra de herramientas */
       .geo-menu {
         position: absolute;
@@ -420,6 +424,9 @@ export class MapEditorElement extends LitElement {
         }
         me-layer-panel {
           max-height: 50%;
+        }
+        .side > me-layer-panel:only-child {
+          max-height: 100%;
         }
         /* Debajo de los controles de zoom y la brújula del mapa */
         .side-toggle {

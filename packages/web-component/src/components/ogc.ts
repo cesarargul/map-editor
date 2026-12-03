@@ -42,15 +42,18 @@ export class MeOgcDialog extends EditorConsumer {
       :host {
         position: absolute;
         inset: 0;
-        display: grid;
-        place-items: center;
+        /* Flex (no grid): así el max-height del diálogo se resuelve y su contenido hace scroll */
+        display: flex;
+        align-items: center;
+        justify-content: center;
         background: rgba(0, 0, 0, 0.35);
         z-index: 20;
         padding: 16px;
       }
       .dialog {
         width: min(640px, 100%);
-        max-height: calc(100% - 32px);
+        max-height: 100%;
+        min-height: 0;
         display: flex;
         flex-direction: column;
         padding: 16px;

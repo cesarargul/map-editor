@@ -567,3 +567,60 @@ test('móvil: añadir capas → servicio OGC API Features', async ({ page }) => 
   await dlg.locator('button:has-text("Cargar 1 colección")').tap();
   await expect(page.locator('me-layer-panel li').filter({ hasText: 'Puntos' })).toHaveCount(1);
 });
+
+test('móvil: con muchas colecciones el diálogo cabe en pantalla y la lista hace scroll hasta el botón de cargar', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const B = 'https://ogc.ejemplo.test/api';
+  const json = (body: unknown) => ({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await page.context().route('https://ogc.ejemplo.test/**', (r) => {
+    const p = new URL(r.request().url()).pathname;
+    if (p === '/api') return r.fulfill(json({ title: 'Servicio grande', links: [{ rel: 'data', href: `${B}/collections` }] }));
+    if (p === '/api/collections') return r.fulfill(json({ collections: Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, title: `Colección ${i}`, description: 'Una descripción larga que ocupa dos líneas en la pantalla del móvil' })) }));
+    return r.fulfill(json({ type: 'FeatureCollection', features: [], links: [] }));
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').tap();
+  await page.locator('me-layer-panel [role="menu"] button:has-text("Servicio OGC API Features")').tap();
+  const dlg = page.locator('me-ogc-dialog');
+  await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(B);
+  await dlg.locator('button:has-text("Conectar")').tap();
+  await expect(dlg.locator('input[data-collection]')).toHaveCount(40);
+  await expect(dlg.locator('.dialog')).toBeInViewport({ ratio: 1 });
+  await expect(dlg.locator('footer button.primary')).toBeInViewport({ ratio: 1 });
+  // La última colección se alcanza desplazando la lista con el dedo
+  const last = dlg.locator('input[data-collection="c39"]');
+  await last.scrollIntoViewIfNeeded();
+  await last.tap();
+  await expect(dlg.locator('footer button.primary')).toContainText('Cargar 1 colección');
+});
+
+test('móvil: con servicios WMS, el panel de capas hace scroll hasta la última capa', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const caps = readFileSync(new URL('../../../packages/core/test/fixtures/wms-130.xml', import.meta.url), 'utf8');
+  await page.context().route('https://wms.ejemplo.test/**', (r) => {
+    const isCaps = /GetCapabilities/i.test(r.request().url());
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': isCaps ? 'text/xml' : 'image/png' }, body: isCaps ? caps : Buffer.alloc(0) });
+  });
+  await page.evaluate(() => {
+    for (let i = 1; i <= 6; i++) window.editor.createLayer(`Capa ${i}`, 'Point');
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMS"]').tap();
+  const dlg = page.locator('me-wms-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMS"]').fill('https://wms.ejemplo.test/wms');
+  await dlg.locator('button:has-text("Conectar")').tap();
+  await dlg.locator('input[data-layer="carreteras"]').tap();
+  await dlg.locator('button:has-text("Añadir 1 capa")').tap();
+  await expect(dlg).toHaveCount(0);
+
+  // Un solo scroll para capas y servicios: con el dedo se llega a la primera capa (la de abajo) y al WMS
+  const scroller = page.locator('me-layer-panel .scroll');
+  const box = (await scroller.boundingBox())!;
+  expect(box.height).toBeGreaterThan(150);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 3000);
+  await expect(page.locator('me-layer-panel li[data-raster]')).toBeInViewport();
+  await expect(page.locator('me-layer-panel li').filter({ hasText: 'Capa 1' })).toBeInViewport();
+});
