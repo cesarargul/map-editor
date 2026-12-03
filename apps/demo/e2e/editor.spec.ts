@@ -1638,7 +1638,7 @@ test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión
   // Sin conector: descargas para cada sistema (ejecutables de las releases)
   await expect(dlg).toContainText('no se ha encontrado en este equipo');
   const links = await dlg.locator('.downloads a').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
-  expect(links).toContain('https://github.com/cesarargul/map-editor/releases/latest/download/map-editor-pg-windows-x64.exe');
+  expect(links).toContain('https://github.com/cesarargul/map-editor/releases/download/conector-v0.1.0/map-editor-pg-windows-x64.exe');
   expect(links).toHaveLength(5);
 
   // Se abre el conector y se comprueba de nuevo: pide el código de emparejamiento

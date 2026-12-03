@@ -63,6 +63,7 @@ export {
   DEFAULT_CONNECTOR_URL,
   CONNECTOR_MIN_VERSION,
   CONNECTOR_RELEASES_URL,
+  CONNECTOR_VERSION,
   type ConnectorStatus,
   type ConnectorConnection,
   type ConnectorDownload,

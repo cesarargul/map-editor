@@ -8,7 +8,7 @@ Programa pequeño que ofrece las tablas de PostgreSQL/PostGIS a [Map Editor](../
 
 ## Uso personal (en tu equipo)
 
-1. Descarga el ejecutable de tu sistema desde las [releases](https://github.com/cesarargul/map-editor/releases/latest) (el editor te ofrece el adecuado):
+1. Descarga el ejecutable de tu sistema desde las [releases](https://github.com/cesarargul/map-editor/releases) (el editor te ofrece el adecuado):
    - Windows: `map-editor-pg-windows-x64.exe`;
    - macOS: `map-editor-pg-macos-arm64` (Apple Silicon) o `map-editor-pg-macos-x64` (Intel);
    - Linux: `map-editor-pg-linux-x64` o `map-editor-pg-linux-arm64`.
@@ -93,4 +93,4 @@ MAP_EDITOR_PG_TEST=postgres://postgres:clave@127.0.0.1:5432/prueba pnpm --filter
 pnpm --filter map-editor-pg compile   # ejecutable con Bun
 ```
 
-Para publicar una versión: sube la versión en `package.json` y `src/version.ts` y crea la etiqueta `conector-vX.Y.Z`. El flujo *Conector PostGIS* genera los ejecutables, la release, la imagen Docker y, si hay `NPM_TOKEN`, el paquete npm.
+Para publicar una versión: sube la versión en `package.json`, `src/version.ts` y `CONNECTOR_VERSION` (`packages/core/src/postgis/connector.ts`, la que enlaza el editor) y crea la etiqueta `conector-vX.Y.Z`. El flujo *Conector PostGIS* genera los ejecutables, la release, la imagen Docker y, si hay `NPM_TOKEN`, el paquete npm.

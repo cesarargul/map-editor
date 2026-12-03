@@ -7,8 +7,14 @@
 export const DEFAULT_CONNECTOR_URL = 'http://127.0.0.1:47800';
 /** Versión mínima del conector que entiende este editor. */
 export const CONNECTOR_MIN_VERSION = '0.1.0';
-/** Descargas del conector: últimas versiones publicadas en GitHub. */
-export const CONNECTOR_RELEASES_URL = 'https://github.com/cesarargul/map-editor/releases/latest';
+/**
+ * Versión del conector que se descarga desde el editor (la de la etiqueta `conector-vX.Y.Z`).
+ * Se enlaza a la versión exacta y no a «latest», porque GitHub no considera «latest» las
+ * versiones marcadas como pre-release y el repositorio puede tener otras releases.
+ */
+export const CONNECTOR_VERSION = '0.1.0';
+/** Releases del repositorio en GitHub. */
+export const CONNECTOR_RELEASES_URL = 'https://github.com/cesarargul/map-editor/releases';
 
 export interface ConnectorStatus {
   app: 'map-editor-pg';
@@ -39,7 +45,7 @@ export interface ConnectorDownload {
 }
 
 /** Ejecutables publicados por el flujo de GitHub Actions del conector. */
-export function connectorDownloads(base = `${CONNECTOR_RELEASES_URL}/download`): ConnectorDownload[] {
+export function connectorDownloads(base = `${CONNECTOR_RELEASES_URL}/download/conector-v${CONNECTOR_VERSION}`): ConnectorDownload[] {
   const d = (os: ConnectorDownload['os'], label: string, file: string) => ({ os, label, file, url: `${base}/${file}` });
   return [
     d('windows', 'Windows (x64)', 'map-editor-pg-windows-x64.exe'),
