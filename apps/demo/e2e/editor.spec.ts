@@ -1512,3 +1512,87 @@ test('WMS sin CORS: sin proxy avisa; con proxy conecta y pide las imágenes a tr
   expect(new URL(viaProxy.searchParams.get('url')!).hostname).toBe('nocors.ejemplo.test');
   expect(viaProxy.searchParams.get('BBOX')!.split(',')).toHaveLength(4); // la caja, sustituida por MapLibre
 });
+
+// --- OGC API Features --------------------------------------------------------------------------
+
+/** Simula un servicio OGC API Features con dos colecciones; «pozos» tiene 5 entidades en páginas de 2. */
+async function mockOgc(page: Page) {
+  const B = 'https://ogc.ejemplo.test/api';
+  const pozo = (i: number) => ({ type: 'Feature', id: 100 + i, geometry: { type: 'Point', coordinates: [-3.70 + i * 0.001, 40.40, 640 + i] }, properties: { codigo: `P-${i}`, profundidad: 10 + i } });
+  const all = [0, 1, 2, 3, 4].map(pozo);
+  const json = (body: unknown, type = 'application/json') => ({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': type }, body: JSON.stringify(body) });
+  await page.context().route('https://ogc.ejemplo.test/**', (r) => {
+    const u = new URL(r.request().url());
+    // La portada devuelve HTML si no se pide f=json (como algunos servidores)
+    if (u.pathname === '/api' || u.pathname === '/api/') {
+      if (u.searchParams.get('f') !== 'json') return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html' }, body: '<html>Portada</html>' });
+      return r.fulfill(json({ title: 'Servicio de prueba', links: [{ rel: 'data', type: 'application/json', href: `${B}/collections` }] }));
+    }
+    if (u.pathname === '/api/collections')
+      return r.fulfill(json({ collections: [
+        { id: 'pozos', title: 'Pozos', description: 'Pozos de registro', storageCrs: 'http://www.opengis.net/def/crs/EPSG/0/25830', extent: { spatial: { bbox: [[-3.71, 40.39, -3.69, 40.41]] } }, links: [{ rel: 'items', type: 'application/geo+json', href: `${B}/collections/pozos/items` }] },
+        { id: 'tramos', title: 'Tramos', links: [{ rel: 'items', type: 'application/geo+json', href: `${B}/collections/tramos/items` }] },
+      ] }));
+    if (u.pathname === '/api/collections/pozos/items') {
+      const off = Number(u.searchParams.get('offset') ?? 0);
+      const lim = Math.min(Number(u.searchParams.get('limit') ?? 2), 2);
+      const next = off + lim < all.length ? [{ rel: 'next', type: 'application/geo+json', href: `${B}/collections/pozos/items?offset=${off + lim}&limit=${lim}` }] : [];
+      return r.fulfill(json({ type: 'FeatureCollection', numberMatched: all.length, features: all.slice(off, off + lim), links: next }, 'application/geo+json'));
+    }
+    return r.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'no' });
+  });
+  return B;
+}
+
+async function openOgcDialog(page: Page) {
+  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').click();
+  await page.locator('me-layer-panel [role="menu"] button:has-text("Servicio OGC API Features")').click();
+  return page.locator('me-ogc-dialog');
+}
+
+test('OGC API Features: conectar, cargar una colección paginada con Z y su CRS, y descargarla en GeoPackage', async ({ page }) => {
+  const B = await mockOgc(page);
+  const dlg = await openOgcDialog(page);
+  await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(`${B}/`);
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.service')).toContainText('Servicio de prueba');
+  await expect(dlg.locator('input[data-collection]')).toHaveCount(2);
+  await dlg.locator('input[aria-label="Filtrar colecciones"]').fill('pozo');
+  await expect(dlg.locator('input[data-collection]')).toHaveCount(1);
+  await dlg.locator('input[data-collection="pozos"]').check();
+  await dlg.locator('button:has-text("Cargar 1 colección")').click();
+  await expect(dlg).toHaveCount(0);
+
+  const info = await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'Pozos')!;
+    const fs = window.editor.store.getFeatures(l.id);
+    return { n: fs.length, crs: l.source.crs, format: l.source.format, hasZ: l.source.hasZ, ids: fs.map((f) => f.sourceId), z: (fs[0]!.geometry as unknown as { coordinates: number[] }).coordinates[2], fields: l.fields.map((f) => f.name) };
+  });
+  expect(info).toEqual({ n: 5, crs: 'EPSG:25830', format: 'ogcapi', hasZ: true, ids: [100, 101, 102, 103, 104], z: 640, fields: ['codigo', 'profundidad'] });
+  await expect(page.locator('me-layer-panel li').filter({ hasText: 'Pozos' })).toContainText('OGC API');
+
+  // Descargar: GeoPackage recomendado y en su CRS de almacenamiento
+  await page.locator('me-layer-panel li').filter({ hasText: 'Pozos' }).locator('button[aria-label="Descargar capa"]').click();
+  const exp = page.locator('me-export-dialog');
+  await expect(exp.locator('#fmt')).toHaveValue('gpkg');
+  await expect(exp.locator('#fmt option:checked')).toContainText('(recomendado)');
+  await expect(exp.locator('#crs')).toHaveValue('EPSG:25830');
+  const [download] = await Promise.all([page.waitForEvent('download'), exp.locator('button.primary').click()]);
+  expect(download.suggestedFilename()).toBe('Pozos.gpkg');
+});
+
+test('OGC API Features: límite de entidades con aviso, y errores claros', async ({ page }) => {
+  const B = await mockOgc(page);
+  const dlg = await openOgcDialog(page);
+  await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill('https://ogc.ejemplo.test/nada');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.error')).toContainText('404');
+  await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(B);
+  await dlg.locator('button:has-text("Conectar")').click();
+  await dlg.locator('input[data-collection="pozos"]').check();
+  await dlg.locator('input[aria-label="Máximo de entidades por colección"]').fill('3');
+  const msg = page.evaluate(() => new Promise<string>((r) => window.editor.on('message', (m) => m.level === 'warning' && r(m.text))));
+  await dlg.locator('button:has-text("Cargar 1 colección")').click();
+  expect(await msg).toContain('cargadas 3 de 5');
+  await expect.poll(() => featureCount(page, 'Pozos')).toBe(3);
+});

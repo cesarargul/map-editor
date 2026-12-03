@@ -27,7 +27,8 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Fase 3 (geometría): menú Geometría con invertir, continuar y dividir línea, rotar, escalar, unir y cortar polígono
 - [x] Fase 3 (productividad): medir, copiar/pegar entre capas con emparejamiento de atributos, distancia y rumbo al dibujar, paralela y zona de influencia
 - [x] Fase 4 (1.ª entrega): WMS dinámicos por URL con proxy CORS (Cloudflare Worker incluido)
-- [ ] Capas de PostgreSQL/PostGIS
+- [x] Cliente OGC API Features (colecciones como capas editables)
+- [ ] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features)
 - [ ] Fase 4: WMTS, catálogo de servicios recolectado con IA y buscador
 
 ## Demo en línea
@@ -166,6 +167,27 @@ El botón **Geometría** de la barra abre un menú con las operaciones sobre geo
   - **Cortar polígono:** toca el polígono (o usa el seleccionado) y dibuja una línea que lo atraviese, tocando fuera a un lado y al otro. Si la línea no llega a salir, se prolonga por sus extremos. Al aplicar, cada trozo pasa a ser una entidad con los mismos atributos (en un multipolígono, una por cada lado del corte). Los vértices nuevos del borde toman la Z interpolada.
 
 Cada operación es una sola entrada del historial: se deshace de una vez. API: `editor.getCommands()`, `editor.runCommand(id)` y el evento `commands-changed`; para operaciones propias, `editor.applyEdit({ label, update, add, remove })` aplica cambios agrupados y `editor.getToolUnavailableReason(id)` explica por qué una herramienta no está disponible.
+
+## Servicios OGC API Features
+
+El botón de añadir capas del panel de capas (el de la flecha) ofrece **Seleccionar archivos** o **Servicio OGC API Features…**.
+
+**Cómo se usa:**
+- Escribe la URL del servicio (o elige un ejemplo) y pulsa *Conectar*. Vale la página de inicio, la de colecciones o la de una colección.
+- El editor lista sus colecciones, con filtro.
+- Elige las que quieras cargar, si solo la zona visible y el máximo de entidades por colección (10.000 por defecto).
+
+Cada colección se carga como una capa normal: se edita, se valida y se descarga.
+
+**Al cargar:**
+- **Paginación:** se siguen los enlaces `next` del servicio hasta el máximo. Si se queda corto, avisa de cuántas había.
+- **Datos que se conservan:** la Z; el sistema de referencia de almacenamiento (`storageCrs`), que es el que se propone al descargar; y el identificador de cada entidad, que servirá para guardar los cambios en el servicio más adelante.
+- **Formato:** como la capa no viene de un fichero, al descargar se recomienda GeoPackage.
+- **CORS:** si el servidor lo bloquea, se usa el mismo proxy que para los WMS.
+
+Es la base para conectar con **PostGIS**: un conector local o de red ofrecerá las tablas de la base de datos con este mismo estándar. También sirve con GeoServer, QGIS Server, pg_featureserv, ldproxy o pygeoapi.
+
+API: `connectOgcFeatures(url)` y `loadOgcCollection(servicio, colección, { bbox: 'view', max })`; sin mapa, `readOgcService` y `readOgcItems`.
 
 ## Servicios WMS
 
