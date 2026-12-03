@@ -88,7 +88,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'wms' } | { kind: 'ogc' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'wms' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -706,7 +706,10 @@ export class MapEditorElement extends LitElement {
         ${ed && (this.dialog?.kind === 'offset' || this.dialog?.kind === 'buffer')
           ? html`<me-distance-dialog .editor=${ed} .kind=${this.dialog.kind} @me-close-dialog=${() => (this.dialog = null)}></me-distance-dialog>`
           : nothing}
-        ${ed && this.dialog?.kind === 'ogc' ? html`<me-ogc-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-ogc-dialog>` : nothing}
+        ${ed && this.dialog?.kind === 'ogc' ? html`<me-ogc-dialog .editor=${ed} .initialUrl=${this.dialog.url ?? ''} @me-close-dialog=${() => (this.dialog = null)}></me-ogc-dialog>` : nothing}
+        ${ed && this.dialog?.kind === 'postgis'
+          ? html`<me-postgis-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)} @me-open-ogc=${(e: CustomEvent<{ url: string }>) => (this.dialog = { kind: 'ogc', url: e.detail.url })}></me-postgis-dialog>`
+          : nothing}
         ${ed && this.dialog?.kind === 'wms' ? html`<me-wms-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-wms-dialog>` : nothing}
         ${ed && this.dialog?.kind === 'paste'
           ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
@@ -758,6 +761,7 @@ export class MapEditorElement extends LitElement {
                   @me-open-export=${(e: CustomEvent<{ layerId: string }>) => (this.dialog = { kind: 'export', layerId: e.detail.layerId })}
                   @me-open-wms=${() => (this.dialog = { kind: 'wms' })}
                   @me-open-ogc=${() => (this.dialog = { kind: 'ogc' })}
+                  @me-open-postgis=${() => (this.dialog = { kind: 'postgis' })}
                 ></me-layer-panel>`
               : nothing}
             ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => (this.attrDismissed = true)}></me-attribute-panel>` : nothing}

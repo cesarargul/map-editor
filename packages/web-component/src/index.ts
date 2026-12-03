@@ -8,9 +8,10 @@ import { MeIssuesPanel, MeValidationSettings } from './components/issues.js';
 import { GEOMETRY_TOOLS, MeGeometryMenu } from './components/geometry-menu.js';
 import { MeWmsDialog, WMS_EXAMPLES } from './components/wms.js';
 import { MeOgcDialog, OGC_EXAMPLES } from './components/ogc.js';
+import { MePostgisDialog } from './components/postgis.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog };
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
 
@@ -33,6 +34,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-distance-dialog': MeDistanceDialog,
   'me-wms-dialog': MeWmsDialog,
   'me-ogc-dialog': MeOgcDialog,
+  'me-postgis-dialog': MePostgisDialog,
 };
 
 for (const [tag, ctor] of Object.entries(ELEMENTS)) {
@@ -59,5 +61,6 @@ declare global {
     'me-distance-dialog': MeDistanceDialog;
     'me-wms-dialog': MeWmsDialog;
     'me-ogc-dialog': MeOgcDialog;
+    'me-postgis-dialog': MePostgisDialog;
   }
 }

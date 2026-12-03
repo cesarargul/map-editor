@@ -170,7 +170,7 @@ Cada operación es una sola entrada del historial: se deshace de una vez. API: `
 
 ## Servicios OGC API Features
 
-El botón de añadir capas del panel de capas (el de la flecha) ofrece **Seleccionar archivos** o **Servicio OGC API Features…**.
+El botón de añadir capas del panel de capas (el de la flecha) ofrece **Seleccionar archivos**, **Servicio OGC API Features…** o **Base de datos (PostGIS)…**.
 
 **Cómo se usa:**
 - Escribe la URL del servicio (o elige un ejemplo) y pulsa *Conectar*. Vale la página de inicio, la de colecciones o la de una colección.
@@ -185,9 +185,23 @@ Cada colección se carga como una capa normal: se edita, se valida y se descarga
 - **Formato:** como la capa no viene de un fichero, al descargar se recomienda GeoPackage.
 - **CORS:** si el servidor lo bloquea, se usa el mismo proxy que para los WMS.
 
-Es la base para conectar con **PostGIS**: un conector local o de red ofrecerá las tablas de la base de datos con este mismo estándar. También sirve con GeoServer, QGIS Server, pg_featureserv, ldproxy o pygeoapi.
+También sirve con GeoServer, QGIS Server, pg_featureserv, ldproxy o pygeoapi.
 
 API: `connectOgcFeatures(url)` y `loadOgcCollection(servicio, colección, { bbox: 'view', max })`; sin mapa, `readOgcService` y `readOgcItems`.
+
+## Bases de datos PostGIS
+
+El navegador no puede conectarse directamente a PostgreSQL, así que se usa el **conector PostGIS** (`map-editor-pg`): un pequeño programa que ofrece las tablas como OGC API Features. Detalles en [connector/README.md](connector/README.md).
+
+**Cómo se usa:** *Añadir capas → Base de datos (PostGIS)…*
+1. El editor busca el conector en este equipo (`http://127.0.0.1:47800`). Si no lo encuentra, ofrece la descarga para tu sistema (Windows, macOS o Linux), o la dirección de un conector de red.
+2. La primera vez, escribe el **código de emparejamiento** que muestra la ventana del conector.
+3. Añade una conexión (servidor, puerto, base de datos) o elige una existente, e inicia sesión con tu usuario de PostgreSQL. La contraseña no se guarda en el navegador.
+4. Se abre la lista de tablas con geometría que puedes leer; las elegidas se cargan como capas editables.
+
+De momento las tablas se cargan, se editan y se descargan; **guardar en la base de datos** llegará más adelante. Las tablas sin clave primaria se marcan porque no se podrán guardar. Las curvas se convierten en líneas, la Z se conserva y se propone su SRID al descargar.
+
+Desde el móvil no se puede ejecutar el conector, pero sí usar uno de red (modo equipo, con HTTPS).
 
 ## Servicios WMS
 
