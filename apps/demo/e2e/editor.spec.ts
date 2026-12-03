@@ -1291,3 +1291,109 @@ test('Copiar y pegar entre capas: emparejar atributos, añadir campos y deshacer
   await expect.poll(() => featureCount(page, 'calles')).toBe(2);
   expect(await page.evaluate((id) => window.editor.getLayer(id)!.fields.map((x) => x.name), calles.id)).toEqual(['nombre', 'tipo']);
 });
+
+const distAz = (page: Page, a: number[], b: number[]) =>
+  page.evaluate(([p, q]) => {
+    const c = window.mapEditorCore as unknown as { haversine(a: number[], b: number[]): number; azimuth(a: number[], b: number[]): number };
+    return { d: c.haversine(p!, q!), az: c.azimuth(p!, q!) };
+  }, [a, b]);
+
+test('Entrada numérica al dibujar: distancia y rumbo, o hacia el cursor; empezar a teclear un número', async ({ page }) => {
+  await page.evaluate(() => {
+    window.editor.createLayer('Trazado', 'LineString');
+    window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 17 });
+  });
+  await page.locator('me-toolbar button[aria-label="Dibujar línea"]').click();
+  const box = (await page.locator('map-editor #map').boundingBox())!;
+  const cx = box.x + box.width / 2 - 150;
+  const cy = box.y + box.height / 2;
+  await page.mouse.click(cx, cy);
+  const len = page.locator('me-edit-actions input[aria-label="Distancia del siguiente tramo (m)"]');
+  await expect(len).toBeVisible();
+  // Teclear un número con el foco en el mapa lleva a la distancia
+  await page.keyboard.press('1');
+  await expect(len).toBeFocused();
+  await page.keyboard.type('00');
+  await page.locator('me-edit-actions input[aria-label="Rumbo (grados desde el norte)"]').fill('90');
+  await page.keyboard.press('Enter');
+  await expect(len).toHaveValue('');
+  const coords = () =>
+    page.evaluate(() => (window.editor as unknown as { tools: Record<string, { coords: number[][] }> }).tools['draw-line']!.coords);
+  let c = await coords();
+  expect(c).toHaveLength(2);
+  let m = await distAz(page, c[0]!, c[1]!);
+  expect(m.d).toBeCloseTo(100, 3);
+  expect(m.az).toBeCloseTo(90, 3);
+
+  // Sin rumbo: hacia el cursor (al norte del último vértice)
+  const p = await page.evaluate((q) => window.editor.map.project(q as [number, number]), c[1]!);
+  await page.mouse.move(box.x + p.x, box.y + p.y - 120);
+  await len.fill('50');
+  await len.press('Enter');
+  c = await coords();
+  m = await distAz(page, c[1]!, c[2]!);
+  expect(m.d).toBeCloseTo(50, 3);
+  expect(Math.abs(m.az - 360) < 1 || m.az < 1).toBe(true);
+
+  await page.locator('me-edit-actions button:has-text("Terminar")').click();
+  expect(await page.evaluate(() => window.editor.store.featureCount(window.editor.getLayers()[0]!.id))).toBe(1);
+});
+
+test('Desplazar en paralelo y Zona de influencia desde el menú, con deshacer', async ({ page }) => {
+  await loadSample(page, 'red_abastecimiento.geojson');
+  await loadSample(page, 'parcelas.zip');
+  const red = await page.evaluate(() => window.editor.getLayers().find((l) => l.name === 'red_abastecimiento')!.id);
+  const select = (i: number[]) => page.evaluate(([id, idx]) => window.editor.setSelection((idx as number[]).map((n) => ({ layerId: id as string, featureId: window.editor.store.getFeatures(id as string)[n]!.id }))), [red, i] as const);
+  const openMenu = () => page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+
+  // Paralela a 10 m a la izquierda de T-002 (va hacia el este): queda al norte
+  await select([1]);
+  await openMenu();
+  await page.locator('me-geometry-menu button[data-action="offset"]').click();
+  const dlg = page.locator('me-distance-dialog');
+  await dlg.locator('#dist').fill('10');
+  await dlg.locator('button.primary').click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(() => featureCount(page, 'red_abastecimiento')).toBe(4);
+  const par = await lineUtm(page, 3);
+  expect(par[0]![0]).toBeCloseTo(440200, 0);
+  expect(par[0]![1]).toBeCloseTo(4474010, 0);
+  expect(par[1]![2]).toBe(650.2); // conserva la Z
+  expect(await page.evaluate((id) => window.editor.store.getFeatures(id)[3]!.properties['codigo'], red)).toBe('T-002');
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect.poll(() => featureCount(page, 'red_abastecimiento')).toBe(3);
+
+  // Con un polígono seleccionado no se puede desplazar en paralelo
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'parcelas')!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  await openMenu();
+  await expect(page.locator('me-geometry-menu button[data-action="offset"]')).toContainText('Solo se pueden desplazar en paralelo líneas');
+  await page.keyboard.press('Escape');
+
+  // Zona de 10 m de T-002 en una capa nueva, con sus atributos
+  await select([1]);
+  await openMenu();
+  await page.locator('me-geometry-menu button[data-action="buffer"]').click();
+  await dlg.locator('#dist').fill('10');
+  await dlg.locator('button.primary').click();
+  await expect(dlg).toHaveCount(0);
+  const zone = await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name.startsWith('Zona de 10 m'))!;
+    const f = window.editor.store.getFeatures(l.id)[0]!;
+    return { n: window.editor.store.featureCount(l.id), area: (window.mapEditorCore as unknown as { areaM2(g: unknown): number }).areaM2(f.geometry), codigo: f.properties['codigo'], kind: l.geometryKind };
+  });
+  expect(zone).toMatchObject({ n: 1, codigo: 'T-002', kind: 'Polygon' });
+  expect(Math.abs(zone.area - (2 * 10 * 150 + Math.PI * 100)) / zone.area).toBeLessThan(0.01);
+
+  // Dos tuberías fundidas en una zona dentro de «parcelas»
+  await select([1, 2]);
+  await openMenu();
+  await page.locator('me-geometry-menu button[data-action="buffer"]').click();
+  await dlg.locator('#dist').fill('5');
+  await dlg.locator('#target').selectOption({ label: 'parcelas' });
+  await dlg.locator('#dissolve').check();
+  await dlg.locator('button.primary').click();
+  await expect.poll(() => featureCount(page, 'parcelas')).toBe(3);
+});
