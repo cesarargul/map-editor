@@ -12,6 +12,7 @@ const TOOLS: Array<{ id: ToolId; label: string; key: string; icon: keyof typeof 
   { id: 'draw-polygon', label: 'Dibujar polígono', key: 'G', icon: 'polygon', help: 'Clic: añadir vértice · Clic en el primero, doble clic o Intro: cerrar · Esc: cancelar' },
   { id: 'move', label: 'Mover entidades', key: 'M', icon: 'move', help: 'Arrastrar una entidad o la selección. El vértice más cercano al cursor se engancha.' },
   { id: 'measure', label: 'Medir distancias y áreas', key: 'R', icon: 'ruler', help: 'Toca puntos para medir la longitud (en planta y en 3D con la Z de los enganches) y, con 3 o más, el área. Doble clic, Intro o Terminar acaba la medida.' },
+  { id: 'info', label: 'Información de capas WMS/WMTS', key: 'I', icon: 'info', help: 'Toca el mapa para consultar a la vez todas las capas WMS y WMTS visibles (GetFeatureInfo). Los resultados aparecen en un panel, una sección por capa.' },
   { id: 'vertices', label: 'Tabla de vértices', key: 'E', icon: 'vertices', help: 'Selecciona una entidad para listar sus vértices y editar sus coordenadas. Toca un vértice en el mapa o una fila de la tabla para localizarlo; también se pueden arrastrar, insertar y borrar.' },
 ];
 

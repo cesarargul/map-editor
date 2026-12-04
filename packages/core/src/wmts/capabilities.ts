@@ -40,6 +40,9 @@ export interface WmtsLayer {
   resourceUrls: Array<{ format: string; template: string }>;
   /** Dimensiones (TIME, ELEVATION…) con su valor por defecto. */
   dimensions: Array<{ identifier: string; default: string }>;
+  /** Formatos de GetFeatureInfo de la capa y plantillas REST de consulta. */
+  infoFormats: string[];
+  infoResourceUrls: Array<{ format: string; template: string }>;
 }
 
 export interface WmtsCapabilities {
@@ -120,6 +123,10 @@ export function parseWmtsCapabilities(xml: string): WmtsCapabilities {
       tileMatrixSets: children(l, 'TileMatrixSetLink').map((t) => text(t, 'TileMatrixSet')),
       resourceUrls: children(l, 'ResourceURL')
         .filter((r) => (r.getAttribute('resourceType') ?? 'tile') === 'tile')
+        .map((r) => ({ format: r.getAttribute('format') ?? '', template: r.getAttribute('template') ?? '' })),
+      infoFormats: children(l, 'InfoFormat').map((f) => f.textContent?.trim() ?? ''),
+      infoResourceUrls: children(l, 'ResourceURL')
+        .filter((r) => r.getAttribute('resourceType') === 'FeatureInfo')
         .map((r) => ({ format: r.getAttribute('format') ?? '', template: r.getAttribute('template') ?? '' })),
       dimensions: children(l, 'Dimension').map((d) => ({ identifier: text(d, 'Identifier'), default: text(d, 'Default') || (child(d, 'Value')?.textContent?.trim() ?? '') })),
     };
@@ -228,4 +235,39 @@ export function wmtsCapabilitiesUrl(url: string): string {
   out.searchParams.set('SERVICE', 'WMTS');
   out.searchParams.set('REQUEST', 'GetCapabilities');
   return out.toString();
+}
+
+/**
+ * Plantilla de GetFeatureInfo de una capa WMTS con `{z}`, `{x}`, `{y}` (tesela) e `{i}`, `{j}`
+ * (píxel dentro de la tesela), o `null` si el servicio no permite consultar la capa.
+ */
+export function wmtsInfoTemplate(caps: WmtsCapabilities, layer: WmtsLayer, grid: WmtsMercatorGrid, infoFormat: string, style?: string): string | null {
+  const st = style ?? layer.styles.find((s) => s.isDefault)?.identifier ?? layer.styles[0]?.identifier ?? 'default';
+  const rest = layer.infoResourceUrls.find((r) => r.format === infoFormat);
+  if (rest) {
+    let t = rest.template;
+    const sub = (name: string, value: string) => (t = t.replace(new RegExp(`\\{${name}\\}`, 'gi'), value));
+    sub('TileMatrixSet', grid.tileMatrixSet);
+    sub('TileMatrix', `${grid.matrixPrefix}{z}`);
+    sub('TileRow', '{y}');
+    sub('TileCol', '{x}');
+    sub('Style', st);
+    sub('J', '{j}');
+    sub('I', '{i}');
+    for (const d of layer.dimensions) sub(d.identifier, d.default);
+    return t;
+  }
+  if (!caps.featureInfoUrl || !layer.infoFormats.includes(infoFormat)) return null;
+  const u = new URL(caps.featureInfoUrl);
+  const p = u.searchParams;
+  p.set('SERVICE', 'WMTS');
+  p.set('REQUEST', 'GetFeatureInfo');
+  p.set('VERSION', '1.0.0');
+  p.set('LAYER', layer.identifier);
+  p.set('STYLE', st);
+  p.set('FORMAT', layer.formats[0] ?? 'image/png');
+  p.set('INFOFORMAT', infoFormat);
+  p.set('TILEMATRIXSET', grid.tileMatrixSet);
+  for (const d of layer.dimensions) p.set(d.identifier, d.default);
+  return `${u.toString()}&TILEMATRIX=${encodeURIComponent(grid.matrixPrefix)}{z}&TILEROW={y}&TILECOL={x}&I={i}&J={j}`;
 }

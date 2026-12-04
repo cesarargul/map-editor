@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { layerMercatorGrid, wmtsTemplate, type WmtsCapabilities, type WmtsLayer } from '@map-editor/core';
+import { chooseInfoFormat, layerMercatorGrid, wmtsInfoTemplate, wmtsTemplate, type WmtsCapabilities, type WmtsLayer } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -270,6 +270,9 @@ export class MeWmtsDialog extends EditorConsumer {
         // Formato: el elegido si la capa lo tiene; si no, PNG (transparencia) o el primero
         const format = (this.format && l.formats.includes(this.format) ? this.format : null) ?? l.formats.find((f) => /png/i.test(f)) ?? l.formats[0] ?? 'image/png';
         const style = l.styles.find((s) => s.isDefault) ?? l.styles[0];
+        // Consulta de información (GetFeatureInfo), si el servicio la ofrece para la capa
+        const infoFormat = chooseInfoFormat([...l.infoFormats, ...l.infoResourceUrls.map((r) => r.format)]);
+        const infoUrl = infoFormat ? wmtsInfoTemplate(c, l, grid, infoFormat, style?.identifier) : null;
         this.editor!.addWmtsLayer({
           title: l.title,
           template: wmtsTemplate(c, l, grid, { format, fallbackUrl: this.url.trim() }),
@@ -282,6 +285,7 @@ export class MeWmtsDialog extends EditorConsumer {
           serviceTitle: c.title,
           ...(l.bbox ? { bbox: l.bbox } : {}),
           ...(style?.legendUrl ? { legendUrl: style.legendUrl } : {}),
+          ...(infoUrl && infoFormat ? { infoUrl, infoFormat } : {}),
         });
       }
       this.close();

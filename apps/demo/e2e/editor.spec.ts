@@ -346,7 +346,7 @@ test('las herramientas de dibujo solo aparecen si la capa activa es de ese tipo'
   await page.evaluate(() => window.editor.setActiveLayer(null));
   for (const l of ['Dibujar punto', 'Dibujar línea', 'Dibujar polígono']) await expect(draw(l)).toHaveCount(0);
   // Rotar y Escalar actúan sobre la selección (de cualquier capa editable), no sobre la capa activa
-  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale', 'measure']);
+  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale', 'measure', 'info']);
 });
 
 test('capa nueva enganchada a elementos 3D: pasa a 3D y el snap sobre lo dibujado devuelve Z', async ({ page }) => {
@@ -1777,4 +1777,100 @@ test('WMTS REST sin CORS: se conecta y pide las teselas a través del proxy; un 
   const target = new URL(new URL(asked.filter((u) => u.startsWith('https://proxy.ejemplo.test/') && u.includes('gwc')).at(-1)!).searchParams.get('url')!);
   expect(target.pathname).toMatch(/^\/gwc\/rest\/wmts\/red:carreteras\/lineas\/EPSG:900913\/EPSG:900913:\d+\/\d+\/\d+$/);
   expect(target.searchParams.get('time')).toBe('2024');
+});
+
+// --- Consulta de información (GetFeatureInfo) --------------------------------------------------
+
+/** Toca el centro del mapa con la herramienta «Información». */
+async function identifyAtCenter(page: Page) {
+  await page.locator('me-toolbar button[aria-label="Información de capas WMS/WMTS"]').click();
+  const c = await page.evaluate(() => window.editor.map.getCenter().toArray() as [number, number]);
+  const p = await toScreen(page, c);
+  await page.mouse.click(p.x, p.y);
+}
+
+test('Información: consulta a la vez las capas WMS y WMTS visibles y muestra una sección por capa', async ({ page }) => {
+  await mockWms(page);
+  await mockWmts(page);
+  const info: string[] = [];
+  // Las rutas de la página van antes que las del contexto: solo se responde aquí a GetFeatureInfo
+  await page.route('https://wms.ejemplo.test/**', (r) => {
+    const u = r.request().url();
+    if (!/GetFeatureInfo/i.test(u)) return r.fallback();
+    info.push(u);
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html; charset=utf-8' }, body: '<html><body><table><tr><th>Nombre</th><td>Autovía A-6</td></tr></table><script>parent.hacked=1</script></body></html>' });
+  });
+  await page.route('https://wmts.ejemplo.test/**', (r) => {
+    const u = r.request().url();
+    if (!/GetFeatureInfo/i.test(u)) return r.fallback();
+    info.push(u);
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html' }, body: '<html><body>  </body></html>' });
+  });
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 8 }));
+  await addWms(page, 'https://wms.ejemplo.test/wms', 'carreteras');
+  await expect(page.locator('me-layer-panel li[data-raster]')).toContainText('Carreteras');
+
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMTS"]').click();
+  const dlg = page.locator('me-wmts-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMTS"]').fill('https://wmts.ejemplo.test/pnoa');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await dlg.locator('input[data-layer="OI.OrthoimageCoverage"]').check();
+  await dlg.locator('button:has-text("Añadir 1 capa")').click();
+  await expect(dlg).toHaveCount(0);
+
+  await identifyAtCenter(page);
+  const panel = page.locator('me-feature-info');
+  await expect(panel).toBeVisible();
+  // La capa con datos, con su HTML aislado (sin scripts)
+  const wmsSection = panel.locator('section[data-layer]').filter({ hasText: 'Carreteras' });
+  await expect(wmsSection).toContainText('WMS');
+  await expect(wmsSection.locator('iframe')).toHaveAttribute('sandbox', '');
+  await expect(page.frameLocator('me-feature-info iframe').locator('td')).toHaveText('Autovía A-6');
+  expect(await page.evaluate(() => (window as unknown as { hacked?: number }).hacked)).toBeUndefined();
+  // La vacía, agrupada al final
+  await expect(panel.locator('.empty-list')).toContainText('Sin datos en este punto');
+  await expect(panel.locator('.empty-list')).toContainText('Ortofoto');
+
+  const wms = new URL(info.find((u) => u.includes('wms.ejemplo.test'))!);
+  expect(Object.fromEntries(['QUERY_LAYERS', 'INFO_FORMAT', 'CRS', 'I', 'J', 'WIDTH'].map((k) => [k, wms.searchParams.get(k)]))).toEqual({ QUERY_LAYERS: 'carreteras', INFO_FORMAT: 'text/html', CRS: 'EPSG:3857', I: '50', J: '50', WIDTH: '101' });
+  const bbox = wms.searchParams.get('BBOX')!.split(',').map(Number);
+  const [cx, cy] = await page.evaluate(() => window.mapEditorCore.toMercator(window.editor.map.getCenter().toArray()));
+  expect(Math.abs((bbox[0]! + bbox[2]!) / 2 - cx!)).toBeLessThan(1000);
+  expect(Math.abs((bbox[1]! + bbox[3]!) / 2 - cy!)).toBeLessThan(1000);
+  const wmts = new URL(info.find((u) => u.includes('wmts.ejemplo.test'))!);
+  expect(wmts.searchParams.get('REQUEST')).toBe('GetFeatureInfo');
+  expect(wmts.searchParams.get('LAYER')).toBe('OI.OrthoimageCoverage');
+  expect(wmts.searchParams.get('INFOFORMAT')).toBe('text/html');
+  for (const k of ['TILEMATRIX', 'TILEROW', 'TILECOL', 'I', 'J']) expect(wmts.searchParams.get(k)).toMatch(/^\d+$/);
+
+  // Una capa oculta no se consulta
+  info.length = 0;
+  await page.locator('me-layer-panel li[data-raster][data-kind="wmts"] button[aria-label="Ocultar capa WMTS"]').click();
+  await identifyAtCenter(page);
+  await expect(panel.locator('.empty-list')).toHaveCount(0);
+  await expect(panel.locator('section[data-layer]')).toHaveCount(1);
+  expect(info.every((u) => !u.includes('wmts.ejemplo.test'))).toBe(true);
+
+  // Cerrar y salir de la herramienta quitan el panel
+  await panel.locator('button[aria-label="Cerrar la información"]').click();
+  await expect(panel).toHaveCount(0);
+  await identifyAtCenter(page);
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('select');
+});
+
+test('Información: sin capas consultables avisa; un error del servicio se muestra junto a su capa', async ({ page }) => {
+  await mockWms(page);
+  await page.route('https://wms.ejemplo.test/**', (r) => (/GetFeatureInfo/i.test(r.request().url()) ? r.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'fallo' }) : r.fallback()));
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 8 }));
+  await identifyAtCenter(page);
+  const panel = page.locator('me-feature-info');
+  await expect(panel).toContainText('No hay capas WMS ni WMTS visibles que se puedan consultar');
+
+  await addWms(page, 'https://wms.ejemplo.test/wms', 'carreteras');
+  await identifyAtCenter(page);
+  await expect(panel.locator('.empty-list')).toContainText('Carreteras');
+  await expect(panel.locator('.empty-list .error')).toContainText('500');
 });

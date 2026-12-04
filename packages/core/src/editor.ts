@@ -29,6 +29,8 @@ import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
 import { MeasureTool } from './tools/measure.js';
+import { InfoTool } from './tools/info.js';
+import { parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
 import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
@@ -120,6 +122,11 @@ export interface EditorEvents extends Record<string, unknown> {
   'validation-config-changed': { config: ValidationConfig };
   /** Incidencia marcada en el mapa (`null` si ninguna). */
   'issue-focused': { id: string | null };
+  /**
+   * Consulta de información (GetFeatureInfo) en un punto: primero con `loading` y sin resultados,
+   * luego con los resultados de cada capa. `lngLat` es `null` cuando se cierra la consulta.
+   */
+  'feature-info': { lngLat: Position | null; loading: boolean; results: FeatureInfoResult[] };
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -144,6 +151,7 @@ const TOOL_NAME: Record<ToolId, string> = {
   scale: 'Escalar',
   'cut-polygon': 'Cortar polígono',
   measure: 'Medir',
+  info: 'Información',
 };
 
 const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
@@ -235,6 +243,7 @@ export class MapEditor {
       scale: new TransformTool('scale'),
       'cut-polygon': new CutPolygonTool(),
       measure: new MeasureTool(),
+      info: new InfoTool(),
     };
     this.tool = this.tools.select;
 
@@ -641,6 +650,70 @@ export class MapEditor {
   private syncRasters(): void {
     if (!this.styleReady) return;
     this.renderer.syncRasters(this.rasters, (r) => rasterTileUrl({ ...r, useProxy: r.useProxy || (this.wmsProxyMode === 'always' && !!this.wmsProxy) }, this.wmsProxy));
+  }
+
+  // --- Consulta de información (GetFeatureInfo) ----------------------------------------------
+
+  private infoSeq = 0;
+
+  /** Capas WMS/WMTS visibles que se pueden consultar (de arriba abajo). */
+  getQueryableRasterLayers(): RasterLayerInfo[] {
+    return this.getRasterLayers()
+      .filter((r) => r.visible && r.infoUrl)
+      .reverse();
+  }
+
+  /**
+   * Consulta las capas WMS/WMTS visibles en un punto (GetFeatureInfo). Emite `feature-info` al
+   * empezar y al terminar, y devuelve los resultados de cada capa (de arriba abajo).
+   */
+  async identify(lngLat: Position): Promise<FeatureInfoResult[]> {
+    const seq = ++this.infoSeq;
+    const layers = this.getQueryableRasterLayers();
+    const point: Position = [lngLat[0]!, lngLat[1]!];
+    this.events.emit('feature-info', { lngLat: point, loading: layers.length > 0, results: [] });
+    if (!layers.length) return [];
+    const zoom = this.map.getZoom();
+    const results = await Promise.all(layers.map((r) => this.queryRaster(r, point, zoom)));
+    // Una consulta más reciente sustituye a esta
+    if (seq === this.infoSeq) this.events.emit('feature-info', { lngLat: point, loading: false, results });
+    return results;
+  }
+
+  /** Cierra la consulta de información (quita la marca del mapa). */
+  clearFeatureInfo(): void {
+    this.infoSeq++;
+    (this.tools.info as InfoTool).clear();
+    this.events.emit('feature-info', { lngLat: null, loading: false, results: [] });
+  }
+
+  private async queryRaster(r: RasterLayerInfo, lngLat: Position, zoom: number): Promise<FeatureInfoResult> {
+    const base = { layerId: r.id, title: r.title, kind: r.kind } as const;
+    const url = r.kind === 'wms' ? wmsFeatureInfoUrl(r, lngLat, zoom) : wmtsFeatureInfoUrl(r, lngLat, zoom);
+    if (!url) return { ...base, empty: true, error: 'La capa no se puede consultar.' };
+    const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
+    const get = async (via: boolean) => {
+      const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
+      if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      return { body: await res.text(), type: res.headers.get('content-type') ?? r.infoFormat ?? '' };
+    };
+    try {
+      let out: { body: string; type: string };
+      if (r.useProxy && this.wmsProxy) out = await get(true);
+      else {
+        try {
+          out = await get(false);
+        } catch (err) {
+          // Sin CORS en la consulta (aunque las imágenes se vean): a través del proxy si lo hay
+          if (!(err instanceof TypeError) || !canProxy) throw err;
+          out = await get(true);
+        }
+      }
+      return { ...base, ...parseFeatureInfo(out.body, out.type) };
+    } catch (err) {
+      const msg = err instanceof TypeError ? 'No se ha podido consultar el servicio (¿permite el acceso desde el navegador?).' : err instanceof Error ? err.message : String(err);
+      return { ...base, empty: true, error: msg };
+    }
   }
 
   // --- Servicios OGC API Features --------------------------------------------------------------
@@ -1603,6 +1676,7 @@ export class MapEditor {
       message: (lvl, t) => self.message(lvl, t),
       stateChanged: () => self.emitEditState(),
       applyEdit: (ops) => self.applyEdit(ops),
+      identify: (p) => void self.identify(p),
     };
   }
 
@@ -1794,7 +1868,7 @@ export class MapEditor {
       return;
     }
     if (mod || e.altKey) return;
-    const shortcuts: Record<string, ToolId> = { v: 'select', p: 'draw-point', l: 'draw-line', g: 'draw-polygon', m: 'move', e: 'vertices', r: 'measure' };
+    const shortcuts: Record<string, ToolId> = { v: 'select', p: 'draw-point', l: 'draw-line', g: 'draw-polygon', m: 'move', e: 'vertices', r: 'measure', i: 'info' };
     const tool = shortcuts[e.key.toLowerCase()];
     if (tool) {
       this.setTool(tool);

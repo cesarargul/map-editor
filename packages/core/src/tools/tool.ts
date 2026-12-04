@@ -6,7 +6,7 @@ import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.js';
 
-export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line' | 'split-line' | 'rotate' | 'scale' | 'cut-polygon' | 'measure';
+export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line' | 'split-line' | 'rotate' | 'scale' | 'cut-polygon' | 'measure' | 'info';
 
 export interface ToolPointerEvent {
   point: ScreenPoint;
@@ -62,6 +62,8 @@ export interface ToolContext {
    * la Z según la capa y deja seleccionado el resultado. Devuelve las entidades cambiadas y nuevas.
    */
   applyEdit(ops: EditOps): FeatureRef[];
+  /** Consulta las capas WMS/WMTS visibles en un punto (GetFeatureInfo); el resultado llega por evento. */
+  identify(lngLat: Position): void;
 }
 
 /** Estado de edición que la interfaz necesita para mostrar acciones (útil en pantallas táctiles). */

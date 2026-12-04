@@ -12,7 +12,7 @@
       <ows:WGS84BoundingBox><ows:LowerCorner>-18.5 27.5</ows:LowerCorner><ows:UpperCorner>4.6 44.0</ows:UpperCorner></ows:WGS84BoundingBox>
       <ows:Identifier>OI.OrthoimageCoverage</ows:Identifier>
       <Style isDefault="true"><ows:Title>Por defecto</ows:Title><ows:Identifier>default</ows:Identifier><LegendURL format="image/png" xlink:href="https://wmts.ejemplo.test/leyenda.png"/></Style>
-      <Format>image/jpeg</Format><Format>image/png</Format>
+      <Format>image/jpeg</Format><Format>image/png</Format><InfoFormat>text/html</InfoFormat><InfoFormat>text/plain</InfoFormat>
       <TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink>
       <TileMatrixSetLink><TileMatrixSet>EPSG:25830</TileMatrixSet></TileMatrixSetLink>
     </Layer>

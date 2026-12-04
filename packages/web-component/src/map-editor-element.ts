@@ -11,6 +11,7 @@ import {
   type ValidationConfig,
   type PastePlan,
 } from '@map-editor/core';
+import type { FeatureInfoState } from './components/feature-info.js';
 import { icons } from './icons.js';
 import { controls, theme } from './styles.js';
 
@@ -66,6 +67,7 @@ export class MapEditorElement extends LitElement {
     geometryOpen: { state: true },
     issuesCollapsed: { state: true },
     busyLabel: { state: true },
+    featureInfo: { state: true },
   };
 
   declare basemap: string;
@@ -107,6 +109,8 @@ export class MapEditorElement extends LitElement {
   private onMq = (e: MediaQueryListEvent) => (this.narrow = e.matches);
   declare recoverable: SessionSummary | null;
   declare busyLabel: string | null;
+  /** Resultado de la última consulta de información (GetFeatureInfo). */
+  declare featureInfo: FeatureInfoState | null;
   private busyShownAt = 0;
   private busyHideTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -201,6 +205,15 @@ export class MapEditorElement extends LitElement {
         overflow: auto;
         /* Por encima de los avisos: el menú lo ha abierto el usuario */
         z-index: 26;
+      }
+      /* Resultados de la consulta de información: sobre la barra de estado */
+      .info-panel {
+        position: absolute;
+        left: 10px;
+        bottom: 60px;
+        width: min(380px, calc(100% - 20px));
+        max-height: calc(100% - 140px);
+        z-index: 5;
       }
       .side-toggle {
         position: absolute;
@@ -436,6 +449,11 @@ export class MapEditorElement extends LitElement {
         .toolbar {
           right: 54px;
         }
+        .info-panel {
+          right: 10px;
+          width: auto;
+          max-height: 50%;
+        }
         .geo-menu {
           top: 62px;
           left: 10px;
@@ -486,6 +504,7 @@ export class MapEditorElement extends LitElement {
     this.issuesCollapsed = false;
     this.geometryOpen = false;
     this.busyLabel = null;
+    this.featureInfo = null;
     this.whenReady = new Promise((r) => (this.resolveReady = r));
   }
 
@@ -540,8 +559,11 @@ export class MapEditorElement extends LitElement {
         // la herramienta «Vértices» abre su tabla abajo, en lugar de la validación
         if (tool === 'vertices') this.issuesOpen = false;
         this.geometryOpen = false;
+        // al dejar la herramienta «Información» se cierra su panel
+        if (tool !== 'info' && this.featureInfo?.lngLat) ed.clearFeatureInfo();
         this.requestUpdate();
       }),
+      ed.on('feature-info', (e) => (this.featureInfo = e.lngLat ? e : null)),
       ed.on('validation-changed', () => this.requestUpdate()),
       ed.on('paste-mapping-needed', (plan) => (this.dialog = { kind: 'paste', plan })),
       ed.on('selection-changed', () => {
@@ -688,6 +710,7 @@ export class MapEditorElement extends LitElement {
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
+              ${this.featureInfo?.lngLat ? html`<me-feature-info class="info-panel panel" .editor=${ed} .info=${this.featureInfo}></me-feature-info>` : nothing}
               <div class="bottom-left">
                 ${this.has('basemaps') ? html`<me-basemap-switcher .editor=${ed}></me-basemap-switcher>` : nothing}
                 ${this.has('table') && (!this.tableOpen || this.issuesOpen) && ed.getTool() !== 'vertices'
