@@ -12,6 +12,7 @@ import {
   type PastePlan,
 } from '@map-editor/core';
 import type { FeatureInfoState } from './components/feature-info.js';
+import { DEFAULT_CATALOG_URL, type OpenServiceDetail } from './components/catalog.js';
 import { icons } from './icons.js';
 import { controls, theme } from './styles.js';
 
@@ -50,6 +51,7 @@ export class MapEditorElement extends LitElement {
     workerUrl: { type: String, attribute: 'worker-url' },
     wmsProxy: { type: String, attribute: 'wms-proxy' },
     wmsProxyMode: { type: String, attribute: 'wms-proxy-mode' },
+    catalogUrl: { type: String, attribute: 'catalog-url' },
     ui: { type: String },
     snapping: { attribute: false },
     validation: { attribute: false },
@@ -83,6 +85,8 @@ export class MapEditorElement extends LitElement {
   declare wmsProxy: string;
   /** `auto` (por defecto), `always` o `never`. */
   declare wmsProxyMode: 'auto' | 'always' | 'never';
+  /** URL del catálogo de servicios (por defecto, el publicado en el repositorio). */
+  declare catalogUrl: string;
   declare ui: string;
   declare snapping: Partial<SnapConfig> | undefined;
   /** Tolerancias XY/Z y reglas de la validación de geometrías. */
@@ -90,7 +94,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'wms' } | { kind: 'wmts' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -486,6 +490,7 @@ export class MapEditorElement extends LitElement {
     this.workerUrl = '';
     this.wmsProxy = '';
     this.wmsProxyMode = 'auto';
+    this.catalogUrl = '';
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
     this.validation = undefined;
@@ -740,8 +745,20 @@ export class MapEditorElement extends LitElement {
         ${ed && this.dialog?.kind === 'postgis'
           ? html`<me-postgis-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)} @me-open-ogc=${(e: CustomEvent<{ url: string }>) => (this.dialog = { kind: 'ogc', url: e.detail.url })}></me-postgis-dialog>`
           : nothing}
-        ${ed && this.dialog?.kind === 'wms' ? html`<me-wms-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-wms-dialog>` : nothing}
-        ${ed && this.dialog?.kind === 'wmts' ? html`<me-wmts-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-wmts-dialog>` : nothing}
+        ${ed && this.dialog?.kind === 'wms'
+          ? html`<me-wms-dialog .editor=${ed} .initialUrl=${this.dialog.url ?? ''} .initialLayer=${this.dialog.layer ?? ''} @me-close-dialog=${() => (this.dialog = null)}></me-wms-dialog>`
+          : nothing}
+        ${ed && this.dialog?.kind === 'wmts'
+          ? html`<me-wmts-dialog .editor=${ed} .initialUrl=${this.dialog.url ?? ''} .initialLayer=${this.dialog.layer ?? ''} @me-close-dialog=${() => (this.dialog = null)}></me-wmts-dialog>`
+          : nothing}
+        ${ed && this.dialog?.kind === 'catalog'
+          ? html`<me-catalog-dialog
+              .editor=${ed}
+              .catalogUrl=${this.catalogUrl || DEFAULT_CATALOG_URL}
+              @me-close-dialog=${() => (this.dialog = null)}
+              @me-open-service=${(e: CustomEvent<OpenServiceDetail>) => (this.dialog = { kind: e.detail.kind, url: e.detail.url, ...(e.detail.layer ? { layer: e.detail.layer } : {}) })}
+            ></me-catalog-dialog>`
+          : nothing}
         ${ed && this.dialog?.kind === 'paste'
           ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
           : nothing}
@@ -794,6 +811,7 @@ export class MapEditorElement extends LitElement {
                   @me-open-wmts=${() => (this.dialog = { kind: 'wmts' })}
                   @me-open-ogc=${() => (this.dialog = { kind: 'ogc' })}
                   @me-open-postgis=${() => (this.dialog = { kind: 'postgis' })}
+                  @me-open-catalog=${() => (this.dialog = { kind: 'catalog' })}
                 ></me-layer-panel>`
               : nothing}
             ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => (this.attrDismissed = true)}></me-attribute-panel>` : nothing}

@@ -31,7 +31,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features), de momento de solo lectura
 - [x] Fase 4: WMTS por URL
 - [x] Fase 4: GetFeatureInfo (consultar capas WMS y WMTS)
-- [ ] Fase 4: catálogo de servicios recolectado con IA y buscador
+- [x] Fase 4: catálogo de servicios WMS/WMTS con buscador (capas con GitHub Actions; servicios nuevos con una tarea semanal de Claude)
 
 ## Demo en línea
 
@@ -172,7 +172,7 @@ Cada operación es una sola entrada del historial: se deshace de una vez. API: `
 
 ## Servicios OGC API Features
 
-La cabecera del panel de capas tiene un botón para cada forma de añadir capas: **nueva capa** (+), **abrir archivos** (flecha), **servicio WMS** (globo), **servicio WMTS** (cuadrícula), **servicio OGC API Features** (nube) y **base de datos PostGIS** (cilindro).
+La cabecera del panel de capas tiene un botón para cada forma de añadir capas: **nueva capa** (+), **abrir archivos** (flecha), **servicio WMS** (globo), **servicio WMTS** (cuadrícula), **servicio OGC API Features** (nube), **base de datos PostGIS** (cilindro) y **catálogo de servicios** (libro con lupa).
 
 **Cómo se usa:**
 - Escribe la URL del servicio (o elige un ejemplo) y pulsa *Conectar*. Vale la página de inicio, la de colecciones o la de una colección.
@@ -231,6 +231,23 @@ API: `connectWms(url)`, `addWmsLayer(...)`, `getRasterLayers()`, `updateRasterLa
 En el panel de capas van en la misma sección que los WMS («Servicios WMS / WMTS»), con las mismas opciones, y se guardan con la sesión. Si se pega la URL de un WMS en el diálogo de WMTS (o al revés), avisa de qué botón usar.
 
 API: `connectWmts(url)` y `addWmtsLayer(...)`; sin mapa, `parseWmtsCapabilities`, `layerMercatorGrid` y `wmtsTemplate`.
+
+## Catálogo de servicios
+
+El botón del libro con lupa del panel de capas abre el **catálogo de servicios**: un buscador de capas WMS y WMTS de organismos públicos españoles (IGN, Catastro, ministerios, comunidades autónomas…).
+
+- **Buscar:** se escribe lo que se busca («ortofoto», «catastro», «ríos», «geología»…). Las tildes y las mayúsculas dan igual. Tienen que aparecer todas las palabras, en la capa o en su servicio (título, organismo, temas). Se puede filtrar por WMS o WMTS. Sin texto, se listan los servicios.
+- **Añadir:** el botón de un resultado abre «Añadir servicio WMS/WMTS» ya conectado y con esa capa elegida (con su proxy si hace falta); queda pulsar «Añadir 1 capa». Los servicios aún sin capas recolectadas se abren enteros.
+- Solo aparecen las capas que el mapa puede mostrar (en Web Mercator).
+
+**Cómo se recolecta** (carpeta `catalog/` y workflow `.github/workflows/catalog.yml`):
+
+- **Capas (GitHub Actions, cada lunes y a mano desde *Actions → Catálogo de servicios*):** se pide el GetCapabilities de cada servicio de `catalog/sources.json` y se escribe `apps/demo/public/catalog.json` (un servicio por línea). Si un servicio no responde, se conservan sus capas anteriores y se anota el error. Si cambia algo, llega una PR («Catálogo de servicios: actualización automática») con el informe. Para que el workflow pueda abrirla hay que activar *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*; esas PR no lanzan la CI por sí mismas. No usa ninguna clave ni tiene coste.
+- **Servicios nuevos (tarea programada de Claude Code, cada lunes a las 6:55, hora de Madrid):** Claude busca en la web servicios WMS/WMTS públicos españoles que aún no están en la lista, los añade a `catalog/sources.json` (con `"origin": "ia"`) y abre una PR. En esa PR, el workflow comprueba que cada servicio nuevo responde a su GetCapabilities y tiene capas en Web Mercator: el resumen del job lista cuáles valen, y la comprobación falla si alguno no; hay que quitarlo antes de fusionar. Cuenta como uso de la suscripción de Claude, no de la API.
+
+En local: `pnpm --filter map-editor-catalog collect` (todo el catálogo) o `collect --check` (solo los servicios nuevos de la lista).
+
+El componente usa por defecto el catálogo publicado en este repositorio; otro se indica con el atributo `catalog-url`. API: `searchCatalog(catalogo, texto, { kind })`, `wmsCatalogLayers` y `wmtsCatalogLayers`.
 
 ## Consultar información (GetFeatureInfo)
 

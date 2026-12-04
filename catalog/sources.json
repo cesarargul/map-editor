@@ -1,0 +1,20 @@
+[
+  {"kind": "wms", "url": "https://www.ign.es/wms-inspire/ign-base", "title": "IGN Base", "organism": "Instituto Geográfico Nacional", "keywords": ["mapa base", "callejero"]},
+  {"kind": "wms", "url": "https://www.ign.es/wms-inspire/pnoa-ma", "title": "PNOA máxima actualidad", "organism": "Instituto Geográfico Nacional", "keywords": ["ortofoto", "PNOA", "imagen aérea"]},
+  {"kind": "wms", "url": "https://www.ign.es/wms-inspire/mapa-raster", "title": "Mapa ráster del IGN", "organism": "Instituto Geográfico Nacional", "keywords": ["MTN", "topográfico"]},
+  {"kind": "wms", "url": "https://www.ign.es/wms-inspire/unidades-administrativas", "title": "Unidades administrativas", "organism": "Instituto Geográfico Nacional", "keywords": ["límites", "municipios", "provincias"]},
+  {"kind": "wms", "url": "https://www.ign.es/wms-inspire/cuadriculas", "title": "Cuadrículas cartográficas", "organism": "Instituto Geográfico Nacional", "keywords": ["hojas MTN", "cuadrícula"]},
+  {"kind": "wms", "url": "https://www.ign.es/wms/pnoa-historico", "title": "PNOA histórico", "organism": "Instituto Geográfico Nacional", "keywords": ["ortofoto", "histórico", "vuelo americano"]},
+  {"kind": "wms", "url": "https://servicios.idee.es/wms-inspire/hidrografia", "title": "Hidrografía", "organism": "Instituto Geográfico Nacional (IDEE)", "keywords": ["ríos", "agua"]},
+  {"kind": "wms", "url": "https://servicios.idee.es/wms-inspire/transportes", "title": "Redes de transporte", "organism": "Instituto Geográfico Nacional (IDEE)", "keywords": ["carreteras", "ferrocarril"]},
+  {"kind": "wms", "url": "https://servicios.idee.es/wms-inspire/mdt", "title": "Modelos digitales del terreno", "organism": "Instituto Geográfico Nacional (IDEE)", "keywords": ["relieve", "elevaciones", "sombreado"]},
+  {"kind": "wms", "url": "https://servicios.idee.es/wms-inspire/ocupacion-suelo", "title": "Ocupación del suelo", "organism": "Instituto Geográfico Nacional (IDEE)", "keywords": ["SIOSE", "usos del suelo"]},
+  {"kind": "wms", "url": "https://ovc.catastro.meh.es/cartografia/INSPIRE/spadgcwms.aspx", "title": "Catastro (INSPIRE)", "organism": "Dirección General del Catastro", "keywords": ["parcelas", "edificios"]},
+  {"kind": "wms", "url": "https://ovc.catastro.meh.es/Cartografia/WMS/ServidorWMS.aspx", "title": "Catastro", "organism": "Dirección General del Catastro", "keywords": ["parcelas", "catastro"]},
+  {"kind": "wms", "url": "https://wms.mapama.gob.es/sig/Biodiversidad/ENP/wms.aspx", "title": "Espacios naturales protegidos", "organism": "Ministerio para la Transición Ecológica", "keywords": ["espacios naturales protegidos", "medio ambiente"]},
+  {"kind": "wms", "url": "https://mapas.igme.es/gis/services/Cartografia_Geologica/IGME_MAGNA_50/MapServer/WMSServer", "title": "Mapa geológico MAGNA 50", "organism": "Instituto Geológico y Minero de España", "keywords": ["geología", "MAGNA"]},
+  {"kind": "wms", "url": "https://geoserveis.icgc.cat/servei/catalunya/mapa-base/wms", "title": "Mapa base de Cataluña", "organism": "Institut Cartogràfic i Geològic de Catalunya", "keywords": ["Cataluña", "mapa base"]},
+  {"kind": "wmts", "url": "https://www.ign.es/wmts/ign-base", "title": "IGN Base", "organism": "Instituto Geográfico Nacional", "keywords": ["mapa base"]},
+  {"kind": "wmts", "url": "https://www.ign.es/wmts/pnoa-ma", "title": "PNOA máxima actualidad", "organism": "Instituto Geográfico Nacional", "keywords": ["ortofoto", "PNOA"]},
+  {"kind": "wmts", "url": "https://www.ign.es/wmts/mapa-raster", "title": "Mapa ráster del IGN", "organism": "Instituto Geográfico Nacional", "keywords": ["MTN", "topográfico"]}
+]

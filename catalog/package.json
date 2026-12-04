@@ -1,0 +1,20 @@
+{
+  "name": "map-editor-catalog",
+  "private": true,
+  "type": "module",
+  "description": "Recolección del catálogo de servicios WMS/WMTS (GitHub Actions)",
+  "scripts": {
+    "collect": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

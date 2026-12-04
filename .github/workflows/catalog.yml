@@ -1,0 +1,78 @@
+name: Catálogo de servicios
+
+# - Cada lunes (y a mano): pide el GetCapabilities de los servicios de catalog/sources.json y,
+#   si cambia el catálogo, abre o actualiza una PR con apps/demo/public/catalog.json.
+# - En las PR que cambian catalog/sources.json (p. ej. la búsqueda semanal de servicios nuevos
+#   con Claude): comprueba que los servicios nuevos responden; falla si alguno no vale.
+on:
+  schedule:
+    - cron: '17 3 * * 1' # lunes, 03:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - catalog/sources.json
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: catalogo-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Comprobar los servicios nuevos
+        run: |
+          status=0
+          pnpm --filter map-editor-catalog collect --check --report "$RUNNER_TEMP/informe.md" || status=$?
+          cat "$RUNNER_TEMP/informe.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Recolectar
+        run: |
+          pnpm --filter map-editor-catalog collect --report "$RUNNER_TEMP/informe.md"
+          cat "$RUNNER_TEMP/informe.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Abrir o actualizar la PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- apps/demo/public/catalog.json; then
+            echo "Sin cambios en el catálogo."
+            exit 0
+          fi
+          branch=catalogo/actualizacion
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add apps/demo/public/catalog.json
+          git commit -m "Catálogo de servicios: actualización automática"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" --base main --title "Catálogo de servicios: actualización automática" --body-file "$RUNNER_TEMP/informe.md"
+          else
+            gh pr edit "$branch" --body-file "$RUNNER_TEMP/informe.md"
+          fi
