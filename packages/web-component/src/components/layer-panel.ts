@@ -206,6 +206,7 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title="Añadir servicio WMTS" aria-label="Añadir servicio WMTS" @click=${() => this.fire('me-open-wmts')}>${icons.tiles}</button>
           <button class="icon" title="Servicio OGC API Features" aria-label="Servicio OGC API Features" @click=${() => this.fire('me-open-ogc')}>${icons.cloud}</button>
           <button class="icon" title="Base de datos PostGIS" aria-label="Base de datos PostGIS" @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
+          <button class="icon" title="Catálogo de servicios" aria-label="Catálogo de servicios" @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
         </div>
         <input type="file" multiple accept=${SUPPORTED_EXTENSIONS.map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
@@ -228,7 +229,7 @@ export class MeLayerPanel extends EditorConsumer {
           </ul>`
         : layers.length
           ? nothing
-          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o usa los botones de arriba: nueva capa, abrir archivos, servicio WMS o WMTS, OGC API Features o base de datos PostGIS.</p>`}
+          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o usa los botones de arriba: nueva capa, abrir archivos, servicio WMS o WMTS, OGC API Features, base de datos PostGIS o catálogo de servicios.</p>`}
         ${this.renderDefaultZ(layers.find((l) => l.id === active))} ${this.renderRasters(q)}
       </div>
     `;

@@ -11,9 +11,11 @@ import { MeOgcDialog, OGC_EXAMPLES } from './components/ogc.js';
 import { MeWmtsDialog, WMTS_EXAMPLES } from './components/wmts.js';
 import { MePostgisDialog } from './components/postgis.js';
 import { MeFeatureInfo } from './components/feature-info.js';
+import { DEFAULT_CATALOG_URL, MeCatalogDialog } from './components/catalog.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL };
+export type { OpenServiceDetail } from './components/catalog.js';
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
 
@@ -39,6 +41,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-ogc-dialog': MeOgcDialog,
   'me-postgis-dialog': MePostgisDialog,
   'me-feature-info': MeFeatureInfo,
+  'me-catalog-dialog': MeCatalogDialog,
 };
 
 for (const [tag, ctor] of Object.entries(ELEMENTS)) {
@@ -68,5 +71,6 @@ declare global {
     'me-ogc-dialog': MeOgcDialog;
     'me-postgis-dialog': MePostgisDialog;
     'me-feature-info': MeFeatureInfo;
+    'me-catalog-dialog': MeCatalogDialog;
   }
 }

@@ -1681,7 +1681,7 @@ test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión
 test('panel de capas: un botón para cada forma de añadir capas', async ({ page }) => {
   await ready(page);
   const labels = await page.locator('me-layer-panel header .tools button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Añadir servicio WMTS', 'Servicio OGC API Features', 'Base de datos PostGIS']);
+  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Añadir servicio WMTS', 'Servicio OGC API Features', 'Base de datos PostGIS', 'Catálogo de servicios']);
   // «Abrir archivos» abre directamente el selector de ficheros
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('me-layer-panel button[aria-label="Abrir archivos"]').click()]);
   expect(chooser.isMultiple()).toBe(true);
@@ -1873,4 +1873,79 @@ test('Información: sin capas consultables avisa; un error del servicio se muest
   await identifyAtCenter(page);
   await expect(panel.locator('.empty-list')).toContainText('Carreteras');
   await expect(panel.locator('.empty-list .error')).toContainText('500');
+});
+
+// --- Catálogo de servicios ---------------------------------------------------------------------
+
+const TEST_CATALOG = {
+  version: 1,
+  services: [
+    { id: 'wms.ejemplo.test/wms', kind: 'wms', url: 'https://wms.ejemplo.test/wms', title: 'Servicio de prueba', organism: 'Organismo de prueba', layers: [{ name: 'carreteras', title: 'Carreteras', queryable: true }] },
+    { id: 'wmts.ejemplo.test/pnoa', kind: 'wmts', url: 'https://wmts.ejemplo.test/pnoa', title: 'Ortofotos de prueba', organism: 'Otro organismo', keywords: ['PNOA'], layers: [{ name: 'OI.OrthoimageCoverage', title: 'Ortofoto' }] },
+    { id: 'geologia.ejemplo.test/wms', kind: 'wms', url: 'https://geologia.ejemplo.test/wms', title: 'Mapa geológico', organism: 'Instituto geológico', layers: [] },
+  ],
+};
+
+async function mockCatalog(page: Page, body: unknown = TEST_CATALOG, status = 200) {
+  await page.route('**/catalog.json', (r) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }));
+}
+
+test('Catálogo: buscar una capa y añadirla (abre el diálogo del servicio con la capa elegida)', async ({ page }) => {
+  await mockWms(page);
+  await mockWmts(page);
+  await mockCatalog(page);
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 6 }));
+  await page.locator('me-layer-panel button[aria-label="Catálogo de servicios"]').click();
+  const cat = page.locator('me-catalog-dialog');
+  await expect(cat).toContainText('3 servicios · 2 capas');
+  // Sin texto: la lista de servicios
+  await expect(cat.locator('li[data-service]')).toHaveCount(3);
+  // Busca sin tildes y en los datos del servicio
+  const search = cat.locator('input[aria-label="Buscar en el catálogo"]');
+  await expect(search).toBeFocused();
+  await search.fill('pnoa');
+  await expect(cat.locator('li[data-layer]')).toHaveCount(1);
+  await expect(cat.locator('li[data-layer]')).toContainText('Ortofoto');
+  await search.fill('nada de nada');
+  await expect(cat).toContainText('No hay resultados');
+  // Filtro por tipo
+  await search.fill('');
+  await cat.locator('button:has-text("WMTS")').click();
+  await expect(cat.locator('li[data-service]')).toHaveCount(1);
+  await cat.locator('button:has-text("Todos")').click();
+
+  await search.fill('carretera');
+  const hit = cat.locator('li[data-layer="carreteras"]');
+  await expect(hit).toContainText('Servicio de prueba · Organismo de prueba · consultable');
+  await hit.locator('button').click();
+  await expect(cat).toHaveCount(0);
+  // Se abre el diálogo WMS ya conectado y con la capa elegida
+  const dlg = page.locator('me-wms-dialog');
+  await expect(dlg.locator('input[aria-label="URL del servicio WMS"]')).toHaveValue('https://wms.ejemplo.test/wms');
+  await expect(dlg.locator('input[data-layer="carreteras"]')).toBeChecked();
+  await dlg.locator('button:has-text("Añadir 1 capa")').click();
+  await expect(page.locator('me-layer-panel li[data-raster]')).toContainText('Carreteras');
+
+  // Una capa WMTS
+  await page.locator('me-layer-panel button[aria-label="Catálogo de servicios"]').click();
+  await cat.locator('input[aria-label="Buscar en el catálogo"]').fill('ortofoto');
+  await cat.locator('li[data-layer="OI.OrthoimageCoverage"] button').click();
+  const wmts = page.locator('me-wmts-dialog');
+  await expect(wmts.locator('input[data-layer="OI.OrthoimageCoverage"]')).toBeChecked();
+  await wmts.locator('button:has-text("Añadir 1 capa")').click();
+  await expect(page.locator('me-layer-panel li[data-raster][data-kind="wmts"]')).toContainText('Ortofoto');
+
+  // Un servicio aún sin capas recolectadas se abre entero
+  await page.locator('me-layer-panel button[aria-label="Catálogo de servicios"]').click();
+  await cat.locator('input[aria-label="Buscar en el catálogo"]').fill('geologico');
+  await cat.locator('li[data-service="geologia.ejemplo.test/wms"] button[aria-label="Abrir el servicio Mapa geológico"]').click();
+  await expect(page.locator('me-wms-dialog input[aria-label="URL del servicio WMS"]')).toHaveValue('https://geologia.ejemplo.test/wms');
+});
+
+test('Catálogo: si no se puede descargar, lo dice', async ({ page }) => {
+  await mockCatalog(page, { error: 'x' }, 404);
+  await page.locator('me-layer-panel button[aria-label="Catálogo de servicios"]').click();
+  await expect(page.locator('me-catalog-dialog [role=alert]')).toContainText('No se ha podido descargar el catálogo (404)');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('me-catalog-dialog')).toHaveCount(0);
 });

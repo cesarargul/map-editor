@@ -1,0 +1,62 @@
+name: Catálogo de servicios
+
+# Recolecta cada semana los GetCapabilities del catálogo de servicios WMS/WMTS y, con la API
+# de Claude (secreto ANTHROPIC_API_KEY), busca servicios nuevos. Los cambios llegan como PR.
+on:
+  schedule:
+    - cron: '17 3 * * 1' # lunes, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      discover:
+        description: 'Buscar servicios nuevos con IA'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: catalogo
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Recolectar
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DISCOVER: ${{ github.event_name == 'schedule' || inputs.discover }}
+        run: |
+          flags="--report $RUNNER_TEMP/informe.md"
+          if [ "$DISCOVER" = "true" ]; then flags="$flags --discover"; fi
+          pnpm --filter map-editor-catalog collect $flags
+          cat "$RUNNER_TEMP/informe.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Abrir o actualizar la PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- apps/demo/public/catalog.json catalog/sources.json; then
+            echo "Sin cambios en el catálogo."
+            exit 0
+          fi
+          branch=catalogo/actualizacion
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add apps/demo/public/catalog.json catalog/sources.json
+          git commit -m "Catálogo de servicios: actualización automática"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" --base main --title "Catálogo de servicios: actualización automática" --body-file "$RUNNER_TEMP/informe.md"
+          else
+            gh pr edit "$branch" --body-file "$RUNNER_TEMP/informe.md"
+          fi

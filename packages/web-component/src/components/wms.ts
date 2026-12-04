@@ -26,6 +26,8 @@ export class MeWmsDialog extends EditorConsumer {
     selected: { state: true },
     filter: { state: true },
     format: { state: true },
+    initialUrl: { attribute: false },
+    initialLayer: { attribute: false },
   };
   declare url: string;
   declare caps: WmsCapabilities | null;
@@ -35,6 +37,10 @@ export class MeWmsDialog extends EditorConsumer {
   declare selected: Set<string>;
   declare filter: string;
   declare format: string;
+  /** URL con la que se abre (p. ej. desde el catálogo): se conecta al abrir. */
+  declare initialUrl: string;
+  /** Capa que se deja elegida al conectar. */
+  declare initialLayer: string;
 
   static override styles = [
     theme,
@@ -153,6 +159,15 @@ export class MeWmsDialog extends EditorConsumer {
     this.selected = new Set();
     this.filter = '';
     this.format = 'image/png';
+    this.initialUrl = '';
+    this.initialLayer = '';
+  }
+
+  override firstUpdated(): void {
+    if (this.initialUrl) {
+      this.url = this.initialUrl;
+      void this.connect();
+    }
   }
 
   override render() {
@@ -262,6 +277,13 @@ export class MeWmsDialog extends EditorConsumer {
       const formats = capabilities.formats;
       this.format = formats.find((f) => f === 'image/png') ?? formats.find((f) => /png/i.test(f)) ?? formats[0] ?? 'image/png';
       if (!flattenWmsLayers(capabilities.layers).some(({ layer }) => layer.name)) this.error = 'El servicio no tiene capas que se puedan pedir.';
+      // Desde el catálogo: la capa queda elegida y a la vista
+      const pick = this.initialLayer;
+      if (pick && flattenWmsLayers(capabilities.layers).some(({ layer }) => layer.name === pick && webMercatorCode(layer))) {
+        this.selected = new Set([pick]);
+        this.filter = pick;
+      }
+      this.initialLayer = '';
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
