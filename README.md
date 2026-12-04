@@ -30,7 +30,8 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Cliente OGC API Features (colecciones como capas editables)
 - [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features), de momento de solo lectura
 - [x] Fase 4: WMTS por URL
-- [ ] Fase 4: GetFeatureInfo, catálogo de servicios recolectado con IA y buscador
+- [x] Fase 4: GetFeatureInfo (consultar capas WMS y WMTS)
+- [ ] Fase 4: catálogo de servicios recolectado con IA y buscador
 
 ## Demo en línea
 
@@ -231,6 +232,20 @@ En el panel de capas van en la misma sección que los WMS («Servicios WMS / WMT
 
 API: `connectWmts(url)` y `addWmtsLayer(...)`; sin mapa, `parseWmtsCapabilities`, `layerMercatorGrid` y `wmtsTemplate`.
 
+## Consultar información (GetFeatureInfo)
+
+La herramienta **Información** (botón ⓘ, tecla **I**) consulta lo que hay en un punto en las capas WMS y WMTS. Al tocar el mapa se consultan **a la vez todas las capas WMS y WMTS visibles** que el servicio permite consultar (en los WMS, las marcadas como `queryable`; en los WMTS, las que declaran `InfoFormat`). En el panel de capas, los WMS consultables lo indican con «· consultable».
+
+Los resultados salen en un panel (abajo a la izquierda; en el móvil, a todo el ancho):
+
+- **una sección por capa con datos**, en el orden del panel de capas (la de arriba primero). Si el servicio devuelve GeoJSON/JSON se ve una tabla de atributos por entidad; si devuelve HTML, se muestra aislado (sin scripts ni acceso a la página); si es texto o GML, tal cual;
+- **«Sin datos en este punto»**, al final, con las capas que no tienen nada ahí. Si una falla (error del servicio, sin CORS y sin proxy…), el motivo aparece junto a su nombre;
+- si no hay ninguna capa consultable visible, un aviso.
+
+Una consulta nueva sustituye a la anterior; el panel se cierra con la X o al cambiar de herramienta (Esc vuelve a Seleccionar). Se pide el formato más útil que ofrezca el servicio (GeoJSON > JSON > HTML > texto > GML). En los WMS se consulta una ventana de 101 × 101 px a la escala del mapa (la tolerancia del servidor equivale a la de la pantalla); en los WMTS, el píxel de la tesela que se está viendo. Si el servicio no permite CORS, se usa el proxy como en las imágenes.
+
+API: `identify([lng, lat])` (devuelve los resultados y emite `feature-info`), `clearFeatureInfo()` y `getQueryableRasterLayers()`; sin mapa, `wmsFeatureInfoUrl`, `wmtsFeatureInfoUrl` y `parseFeatureInfo`.
+
 
 ## Medir
 
@@ -347,7 +362,7 @@ La configuración es JSON serializable. Desde la interfaz se edita con el botón
 
 | Tecla | Acción |
 |---|---|
-| V · P · L · G · M · E · R | Seleccionar · Punto · Línea · Polígono · Mover · Tabla de vértices · Medir (P, L y G solo si la capa activa es de ese tipo) |
+| V · P · L · G · M · E · R · I | Seleccionar · Punto · Línea · Polígono · Mover · Tabla de vértices · Medir · Información de capas WMS/WMTS (P, L y G solo si la capa activa es de ese tipo) |
 | Ctrl+C · Ctrl+V | Copiar la selección · Pegar en la capa activa |
 | S | Activar/desactivar snapping |
 | Ctrl+Z · Ctrl+Y (Ctrl+Mayús+Z) | Deshacer · Rehacer |

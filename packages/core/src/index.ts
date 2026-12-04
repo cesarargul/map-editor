@@ -52,12 +52,14 @@ export { azimuth, destination } from './geom/geodesy.js';
 export { offsetLine, offsetLineCoords } from './edit/offset.js';
 export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
 export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
+export { chooseInfoFormat, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
 export { wmsTileUrl, wmtsTileUrl, rasterTileUrl, proxiedUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
 export {
   parseWmtsCapabilities,
   mercatorGrid,
   layerMercatorGrid,
   wmtsTemplate,
+  wmtsInfoTemplate,
   wmtsCapabilitiesUrl,
   crsCode,
   type WmtsCapabilities,

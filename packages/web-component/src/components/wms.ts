@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { flattenWmsLayers, webMercatorCode, type WmsCapabilities, type WmsLayer } from '@map-editor/core';
+import { chooseInfoFormat, flattenWmsLayers, webMercatorCode, type WmsCapabilities, type WmsLayer } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -244,7 +244,7 @@ export class MeWmsDialog extends EditorConsumer {
             this.selected = s;
           }}
         />
-        <span>${l.title}<small>${name}${code ? '' : ' · no se puede mostrar: el servicio no la ofrece en Web Mercator (EPSG:3857)'}</small></span>
+        <span>${l.title}<small>${name}${l.queryable && this.caps?.featureInfoUrl ? ' · consultable' : ''}${code ? '' : ' · no se puede mostrar: el servicio no la ofrece en Web Mercator (EPSG:3857)'}</small></span>
       </label>
     </li>`;
   }
@@ -280,6 +280,8 @@ export class MeWmsDialog extends EditorConsumer {
       const crs = webMercatorCode(layer);
       if (!crs) continue;
       const legend = layer.styles[0]?.legendUrl;
+      // Consulta de información (GetFeatureInfo) si la capa es consultable
+      const infoFormat = layer.queryable && c.featureInfoUrl ? chooseInfoFormat(c.featureInfoFormats) : null;
       this.editor!.addWmsLayer({
         title: layer.title,
         url: base,
@@ -293,6 +295,7 @@ export class MeWmsDialog extends EditorConsumer {
         serviceTitle: c.title,
         ...(layer.bbox ? { bbox: layer.bbox } : {}),
         ...(legend ? { legendUrl: legend } : {}),
+        ...(infoFormat ? { infoUrl: c.featureInfoUrl!, infoFormat } : {}),
       });
     }
     this.close();

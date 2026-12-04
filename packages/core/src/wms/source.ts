@@ -12,6 +12,13 @@ interface RasterLayerBase {
   legendUrl?: string;
   /** Título del servicio. */
   serviceTitle?: string;
+  /**
+   * Consulta de información (GetFeatureInfo): URL base en los WMS, plantilla con `{z}`, `{x}`, `{y}`,
+   * `{i}` y `{j}` en los WMTS. Sin ella, la capa no se puede consultar.
+   */
+  infoUrl?: string;
+  /** Formato de la respuesta de GetFeatureInfo. */
+  infoFormat?: string;
 }
 
 /** Capa WMS: imágenes GetMap por tesela. */
