@@ -1681,10 +1681,100 @@ test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión
 test('panel de capas: un botón para cada forma de añadir capas', async ({ page }) => {
   await ready(page);
   const labels = await page.locator('me-layer-panel header .tools button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Servicio OGC API Features', 'Base de datos PostGIS']);
+  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Añadir servicio WMTS', 'Servicio OGC API Features', 'Base de datos PostGIS']);
   // «Abrir archivos» abre directamente el selector de ficheros
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('me-layer-panel button[aria-label="Abrir archivos"]').click()]);
   expect(chooser.isMultiple()).toBe(true);
   await page.locator('me-layer-panel button[aria-label="Base de datos PostGIS"]').click();
   await expect(page.locator('me-postgis-dialog')).toHaveCount(1);
+});
+
+// --- Servicios WMTS ----------------------------------------------------------------------------
+
+const wmtsXml = (name: string) => readFileSync(new URL(`../../../packages/core/test/fixtures/${name}`, import.meta.url), 'utf8');
+
+/** WMTS en KVP con CORS (wmts.ejemplo.test), otro REST sin CORS (rest.ejemplo.test) y el proxy. */
+async function mockWmts(page: Page) {
+  const asked: string[] = [];
+  const answer = (url: URL) => {
+    const caps = /GetCapabilities/i.test(url.search) || url.pathname.endsWith('.xml');
+    const body = caps ? wmtsXml(url.hostname.startsWith('rest') ? 'wmts-rest.xml' : 'wmts-kvp.xml') : PNG;
+    return { status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': caps ? 'text/xml' : 'image/png' }, body };
+  };
+  await page.context().route('https://wmts.ejemplo.test/**', (r) => (asked.push(r.request().url()), r.fulfill(answer(new URL(r.request().url())))));
+  await page.context().route('https://rest.ejemplo.test/**', (r) => (asked.push(r.request().url()), r.abort('failed')));
+  await page.context().route('https://proxy.ejemplo.test/**', (r) => {
+    const u = new URL(r.request().url());
+    asked.push(u.toString());
+    return r.fulfill(answer(new URL(u.searchParams.get('url')!)));
+  });
+  return asked;
+}
+
+test('WMTS: conectar, elegir capas, teselas en la rejilla de Web Mercator y recuperar la sesión', async ({ page }) => {
+  const asked = await mockWmts(page);
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 6 }));
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMTS"]').click();
+  const dlg = page.locator('me-wmts-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMTS"]').fill('https://wmts.ejemplo.test/pnoa');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.service')).toContainText('Servicio WMTS de ortofotos');
+  // La capa que solo está en UTM no se puede elegir
+  await expect(dlg.locator('input[data-layer="solo_utm"]')).toBeDisabled();
+  await expect(dlg).toContainText('no la ofrece en la rejilla de Web Mercator');
+  await dlg.locator('input[data-layer="OI.OrthoimageCoverage"]').check();
+  await dlg.locator('button:has-text("Añadir 1 capa")').click();
+  await expect(dlg).toHaveCount(0);
+
+  const item = page.locator('me-layer-panel li[data-raster]');
+  await expect(item).toContainText('Ortofoto');
+  await expect(item).toContainText('WMTS · Servicio WMTS de ortofotos');
+  await expect(item.locator('img.legend')).toHaveAttribute('src', 'https://wmts.ejemplo.test/leyenda.png');
+  await expect.poll(() => asked.filter((u) => u.includes('REQUEST=GetTile')).length).toBeGreaterThan(0);
+  const tile = new URL(asked.find((u) => u.includes('REQUEST=GetTile'))!);
+  expect(Object.fromEntries(['LAYER', 'STYLE', 'FORMAT', 'TILEMATRIXSET', 'TILEMATRIX'].map((k) => [k, tile.searchParams.get(k)]))).toEqual({
+    LAYER: 'OI.OrthoimageCoverage',
+    STYLE: 'default',
+    FORMAT: 'image/png',
+    TILEMATRIXSET: 'GoogleMapsCompatible',
+    TILEMATRIX: expect.stringMatching(/^\d+$/),
+  });
+  expect(Number(tile.searchParams.get('TILECOL'))).toBeGreaterThanOrEqual(0);
+  const info = await page.evaluate(() => {
+    const r = window.editor.getRasterLayers()[0]!;
+    const src = window.editor.map.getSource(`wms-src-${r.id}`) as unknown as { minzoom: number; maxzoom: number; tileSize: number };
+    return { kind: r.kind, minzoom: src.minzoom, maxzoom: src.maxzoom, tileSize: src.tileSize };
+  });
+  expect(info).toEqual({ kind: 'wmts', minzoom: 0, maxzoom: 20, tileSize: 256 });
+
+  // Se recupera con la sesión
+  const saved = page.evaluate(() => new Promise((r) => window.editor.on('autosaved', r)));
+  await item.locator('input[aria-label="Opacidad de la capa WMTS"]').fill('0.5');
+  await saved;
+  await page.reload();
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('map-editor .banner button.primary').click();
+  await expect(page.locator('me-layer-panel li[data-raster][data-kind="wmts"]')).toContainText('Ortofoto');
+});
+
+test('WMTS REST sin CORS: se conecta y pide las teselas a través del proxy; un WMS en el diálogo de WMTS avisa', async ({ page }) => {
+  // El WMS primero: la última ruta del proxy registrada (la del WMTS) es la que responde
+  await mockWms(page);
+  const asked = await mockWmts(page);
+  await page.evaluate(() => window.editor.setWmsProxy('https://proxy.ejemplo.test/'));
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.5, 40.5], zoom: 7 }));
+  await page.locator('me-layer-panel button[aria-label="Añadir servicio WMTS"]').click();
+  const dlg = page.locator('me-wmts-dialog');
+  await dlg.locator('input[aria-label="URL del servicio WMTS"]').fill('https://wms.ejemplo.test/wms');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.error')).toContainText('Es un servicio WMS');
+  await dlg.locator('input[aria-label="URL del servicio WMTS"]').fill('https://rest.ejemplo.test/gwc/rest/wmts/WMTSCapabilities.xml');
+  await dlg.locator('button:has-text("Conectar")').click();
+  await expect(dlg.locator('.service')).toContainText('a través del proxy');
+  await dlg.locator('input[data-layer="red:carreteras"]').check();
+  await dlg.locator('button:has-text("Añadir 1 capa")').click();
+  await expect.poll(() => asked.filter((u) => u.startsWith('https://proxy.ejemplo.test/') && u.includes('gwc')).length).toBeGreaterThan(1);
+  const target = new URL(new URL(asked.filter((u) => u.startsWith('https://proxy.ejemplo.test/') && u.includes('gwc')).at(-1)!).searchParams.get('url')!);
+  expect(target.pathname).toMatch(/^\/gwc\/rest\/wmts\/red:carreteras\/lineas\/EPSG:900913\/EPSG:900913:\d+\/\d+\/\d+$/);
+  expect(target.searchParams.get('time')).toBe('2024');
 });

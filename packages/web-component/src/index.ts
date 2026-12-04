@@ -8,10 +8,11 @@ import { MeIssuesPanel, MeValidationSettings } from './components/issues.js';
 import { GEOMETRY_TOOLS, MeGeometryMenu } from './components/geometry-menu.js';
 import { MeWmsDialog, WMS_EXAMPLES } from './components/wms.js';
 import { MeOgcDialog, OGC_EXAMPLES } from './components/ogc.js';
+import { MeWmtsDialog, WMTS_EXAMPLES } from './components/wmts.js';
 import { MePostgisDialog } from './components/postgis.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog };
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
 
@@ -33,6 +34,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-paste-dialog': MePasteDialog,
   'me-distance-dialog': MeDistanceDialog,
   'me-wms-dialog': MeWmsDialog,
+  'me-wmts-dialog': MeWmtsDialog,
   'me-ogc-dialog': MeOgcDialog,
   'me-postgis-dialog': MePostgisDialog,
 };
@@ -60,6 +62,7 @@ declare global {
     'me-paste-dialog': MePasteDialog;
     'me-distance-dialog': MeDistanceDialog;
     'me-wms-dialog': MeWmsDialog;
+    'me-wmts-dialog': MeWmtsDialog;
     'me-ogc-dialog': MeOgcDialog;
     'me-postgis-dialog': MePostgisDialog;
   }

@@ -18,7 +18,8 @@ import { destination } from './geom/geodesy.js';
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
 import { readOgcItems, readOgcService, type OgcCollection, type OgcService } from './ogc/features.js';
 import { readGeoJsonObject } from './io/index.js';
-import { proxiedUrl, wmsTileUrl, type RasterLayerInfo } from './wms/source.js';
+import { proxiedUrl, rasterTileUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
+import { parseWmtsCapabilities, wmtsCapabilitiesUrl, type WmtsCapabilities } from './wmts/capabilities.js';
 import { uid } from './util/id.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
@@ -545,24 +546,37 @@ export class MapEditor {
    * y hay proxy en modo `auto`, a través del proxy. Devuelve las capacidades y si hace falta el proxy.
    */
   connectWms(url: string): Promise<{ capabilities: WmsCapabilities; useProxy: boolean }> {
+    return this.readCapabilities(url, capabilitiesUrl, (xml) => {
+      // Un WMTS en el diálogo de WMS: avisar de dónde añadirlo
+      if (/<(\w+:)?Capabilities[\s>]/.test(xml) && /wmts/i.test(xml.slice(0, 2000))) throw new Error('Es un servicio WMTS, no WMS: añádelo con el botón «Añadir servicio WMTS».');
+      return parseWmsCapabilities(xml);
+    });
+  }
+
+  /** Lee el GetCapabilities de un WMTS (directo o a través del proxy, como en `connectWms`). */
+  connectWmts(url: string): Promise<{ capabilities: WmtsCapabilities; useProxy: boolean }> {
+    return this.readCapabilities(url, wmtsCapabilitiesUrl, parseWmtsCapabilities);
+  }
+
+  private readCapabilities<T>(url: string, toCaps: (url: string) => string, parse: (xml: string) => T): Promise<{ capabilities: T; useProxy: boolean }> {
     return this.withBusy('Conectando con el servicio…', async () => {
       let caps: string;
       try {
-        caps = capabilitiesUrl(url);
+        caps = toCaps(url);
       } catch {
         throw new Error('La dirección no es una URL válida (debe empezar por https://).');
       }
       const get = async (via: boolean) => {
         const res = await fetch(via ? proxiedUrl(this.wmsProxy!, caps) : caps);
         if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
-        return parseWmsCapabilities(await res.text());
+        return parse(await res.text());
       };
       const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
       if (canProxy && this.wmsProxyMode === 'always') return { capabilities: await get(true), useProxy: true };
       try {
         return { capabilities: await get(false), useProxy: false };
       } catch (err) {
-        // Un fallo de red o de CORS llega como TypeError; un XML que no es WMS, como Error
+        // Un fallo de red o de CORS llega como TypeError; un XML que no es del servicio, como Error
         const network = err instanceof TypeError;
         if (!network) throw err;
         if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
@@ -572,8 +586,16 @@ export class MapEditor {
   }
 
   /** Añade una capa WMS (encima de las demás WMS). Devuelve la capa con su id. */
-  addWmsLayer(def: Omit<RasterLayerInfo, 'id' | 'kind' | 'opacity' | 'visible'> & { opacity?: number; visible?: boolean }): RasterLayerInfo {
-    const r: RasterLayerInfo = { opacity: 1, visible: true, ...def, id: uid('w'), kind: 'wms' };
+  addWmsLayer(def: Omit<WmsRasterInfo, 'id' | 'kind' | 'opacity' | 'visible'> & { opacity?: number; visible?: boolean }): WmsRasterInfo {
+    const r: WmsRasterInfo = { opacity: 1, visible: true, ...def, id: uid('w'), kind: 'wms' };
+    this.rasters = [...this.rasters, r];
+    this.rastersChanged();
+    return r;
+  }
+
+  /** Añade una capa WMTS (encima de las demás capas de imagen). Devuelve la capa con su id. */
+  addWmtsLayer(def: Omit<WmtsRasterInfo, 'id' | 'kind' | 'opacity' | 'visible'> & { opacity?: number; visible?: boolean }): WmtsRasterInfo {
+    const r: WmtsRasterInfo = { opacity: 1, visible: true, ...def, id: uid('w'), kind: 'wmts' };
     this.rasters = [...this.rasters, r];
     this.rastersChanged();
     return r;
@@ -618,7 +640,7 @@ export class MapEditor {
 
   private syncRasters(): void {
     if (!this.styleReady) return;
-    this.renderer.syncRasters(this.rasters, (r) => wmsTileUrl({ ...r, useProxy: r.useProxy || (this.wmsProxyMode === 'always' && !!this.wmsProxy) }, this.wmsProxy));
+    this.renderer.syncRasters(this.rasters, (r) => rasterTileUrl({ ...r, useProxy: r.useProxy || (this.wmsProxyMode === 'always' && !!this.wmsProxy) }, this.wmsProxy));
   }
 
   // --- Servicios OGC API Features --------------------------------------------------------------
