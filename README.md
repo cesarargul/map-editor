@@ -29,7 +29,8 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Fase 4 (1.ª entrega): WMS dinámicos por URL con proxy CORS (Cloudflare Worker incluido)
 - [x] Cliente OGC API Features (colecciones como capas editables)
 - [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features), de momento de solo lectura
-- [ ] Fase 4: WMTS, catálogo de servicios recolectado con IA y buscador
+- [x] Fase 4: WMTS por URL
+- [ ] Fase 4: GetFeatureInfo, catálogo de servicios recolectado con IA y buscador
 
 ## Demo en línea
 
@@ -170,7 +171,7 @@ Cada operación es una sola entrada del historial: se deshace de una vez. API: `
 
 ## Servicios OGC API Features
 
-La cabecera del panel de capas tiene un botón para cada forma de añadir capas: **nueva capa** (+), **abrir archivos** (flecha), **servicio WMS** (globo), **servicio OGC API Features** (nube) y **base de datos PostGIS** (cilindro).
+La cabecera del panel de capas tiene un botón para cada forma de añadir capas: **nueva capa** (+), **abrir archivos** (flecha), **servicio WMS** (globo), **servicio WMTS** (cuadrícula), **servicio OGC API Features** (nube) y **base de datos PostGIS** (cilindro).
 
 **Cómo se usa:**
 - Escribe la URL del servicio (o elige un ejemplo) y pulsa *Conectar*. Vale la página de inicio, la de colecciones o la de una colección.
@@ -217,6 +218,19 @@ Desde el móvil no se puede ejecutar el conector, pero sí usar uno de red (modo
 - nunca pide direcciones internas.
 
 API: `connectWms(url)`, `addWmsLayer(...)`, `getRasterLayers()`, `updateRasterLayer(id, { visible, opacity })`, `moveRasterLayer`, `removeRasterLayer`, `zoomToRasterLayer`, `setWmsProxy(url, modo)` y el evento `raster-layers-changed`. En Angular: entradas `wmsProxy` y `wmsProxyMode` (o en `provideMapEditor`).
+
+## Servicios WMTS
+
+**Añadir un servicio:** el botón de la cuadrícula del panel de capas abre «Añadir servicio WMTS». Vale la URL del servicio en KVP (p. ej. `https://www.ign.es/wmts/pnoa-ma`) o la del `WMTSCapabilities.xml` REST. Hay ejemplos del IGN. El editor lee el GetCapabilities (WMTS 1.0.0) y lista las capas, con filtro y formato de imagen.
+
+**Rejilla:** las teselas ya vienen hechas, así que solo se pueden mostrar las capas que el servicio ofrece en la rejilla de Web Mercator (GoogleMapsCompatible o equivalente en EPSG:3857/900913, teselas de 256 o 512 px). Las demás aparecen deshabilitadas, con el motivo. Se usan los niveles de zoom que ofrece el servicio, también si no empiezan en 0.
+
+**Teselas:** se usa la plantilla REST del servicio si la tiene (con el estilo y las dimensiones, como TIME, en su valor por defecto); si no, GetTile en KVP. El proxy CORS funciona igual que en los WMS.
+
+En el panel de capas van en la misma sección que los WMS («Servicios WMS / WMTS»), con las mismas opciones, y se guardan con la sesión. Si se pega la URL de un WMS en el diálogo de WMTS (o al revés), avisa de qué botón usar.
+
+API: `connectWmts(url)` y `addWmtsLayer(...)`; sin mapa, `parseWmtsCapabilities`, `layerMercatorGrid` y `wmtsTemplate`.
+
 
 ## Medir
 

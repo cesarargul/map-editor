@@ -203,6 +203,7 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title="Nueva capa" aria-label="Nueva capa" @click=${() => (this.creating = !this.creating)}>${icons.plus}</button>
           <button class="icon" title="Abrir archivos" aria-label="Abrir archivos" @click=${() => this.renderRoot.querySelector<HTMLInputElement>('input[type=file]')!.click()}>${icons.upload}</button>
           <button class="icon" title="Añadir servicio WMS" aria-label="Añadir servicio WMS" @click=${() => this.fire('me-open-wms')}>${icons.globe}</button>
+          <button class="icon" title="Añadir servicio WMTS" aria-label="Añadir servicio WMTS" @click=${() => this.fire('me-open-wmts')}>${icons.tiles}</button>
           <button class="icon" title="Servicio OGC API Features" aria-label="Servicio OGC API Features" @click=${() => this.fire('me-open-ogc')}>${icons.cloud}</button>
           <button class="icon" title="Base de datos PostGIS" aria-label="Base de datos PostGIS" @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
         </div>
@@ -227,29 +228,32 @@ export class MeLayerPanel extends EditorConsumer {
           </ul>`
         : layers.length
           ? nothing
-          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o usa los botones de arriba: nueva capa, abrir archivos, servicio WMS, OGC API Features o base de datos PostGIS.</p>`}
+          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o usa los botones de arriba: nueva capa, abrir archivos, servicio WMS o WMTS, OGC API Features o base de datos PostGIS.</p>`}
         ${this.renderDefaultZ(layers.find((l) => l.id === active))} ${this.renderRasters(q)}
       </div>
     `;
   }
 
-  /** Servicios WMS: imágenes por debajo de las capas vectoriales (la de arriba de la lista, encima). */
+  /** Servicios WMS y WMTS: imágenes por debajo de las capas vectoriales (la de arriba de la lista, encima). */
   private renderRasters(q: string) {
     const ed = this.editor!;
     const all = ed.getRasterLayers().slice().reverse();
     const rasters = q ? all.filter((r) => fold(r.title).includes(q)) : all;
     if (!rasters.length) return nothing;
-    return html`<h4 class="sub">Servicios WMS</h4>
+    return html`<h4 class="sub">Servicios WMS / WMTS</h4>
       <ul class="rasters">
         ${rasters.map(
-          (r) => html`<li data-raster=${r.id}>
-            <button class="icon" title=${r.visible ? 'Ocultar' : 'Mostrar'} aria-label=${r.visible ? 'Ocultar capa WMS' : 'Mostrar capa WMS'} @click=${() => ed.updateRasterLayer(r.id, { visible: !r.visible })}>
+          (r) => {
+            // «WMS» o «WMTS» en textos y etiquetas
+            const k = r.kind.toUpperCase();
+            return html`<li data-raster=${r.id} data-kind=${r.kind}>
+            <button class="icon" title=${r.visible ? 'Ocultar' : 'Mostrar'} aria-label=${r.visible ? `Ocultar capa ${k}` : `Mostrar capa ${k}`} @click=${() => ed.updateRasterLayer(r.id, { visible: !r.visible })}>
               ${r.visible ? icons.eye : icons.eyeOff}
             </button>
-            <span class="wms-icon" aria-hidden="true">${icons.globe}</span>
+            <span class="wms-icon" aria-hidden="true">${r.kind === 'wmts' ? icons.tiles : icons.globe}</span>
             <div class="name" title=${`${r.title} · ${r.serviceTitle ?? ''}`}>
               ${r.title}
-              <small>WMS · ${r.serviceTitle ?? new URL(r.url).hostname}${r.useProxy ? ' · a través del proxy' : ''}</small>
+              <small>${k} · ${r.serviceTitle ?? new URL(r.kind === 'wms' ? r.url : r.template).hostname}${r.useProxy ? ' · a través del proxy' : ''}</small>
             </div>
             <div class="actions">
               <input
@@ -259,16 +263,17 @@ export class MeLayerPanel extends EditorConsumer {
                 step="0.05"
                 .value=${String(r.opacity)}
                 title=${`Opacidad ${Math.round(r.opacity * 100)} %`}
-                aria-label="Opacidad de la capa WMS"
+                aria-label=${`Opacidad de la capa ${k}`}
                 @input=${(e: Event) => ed.updateRasterLayer(r.id, { opacity: Number((e.target as HTMLInputElement).value) })}
               />
-              <button title="Subir" aria-label="Subir capa WMS" ?disabled=${all.indexOf(r) === 0} @click=${() => ed.moveRasterLayer(r.id, 1)}>${icons.up}</button>
-              <button title="Bajar" aria-label="Bajar capa WMS" ?disabled=${all.indexOf(r) === all.length - 1} @click=${() => ed.moveRasterLayer(r.id, -1)}>${icons.down}</button>
-              ${r.bbox ? html`<button title="Zoom a la capa" aria-label="Zoom a la capa WMS" @click=${() => ed.zoomToRasterLayer(r.id)}>${icons.zoom}</button>` : nothing}
-              <button title="Quitar capa" aria-label="Quitar capa WMS" @click=${() => ed.removeRasterLayer(r.id)}>${icons.close}</button>
+              <button title="Subir" aria-label=${`Subir capa ${k}`} ?disabled=${all.indexOf(r) === 0} @click=${() => ed.moveRasterLayer(r.id, 1)}>${icons.up}</button>
+              <button title="Bajar" aria-label=${`Bajar capa ${k}`} ?disabled=${all.indexOf(r) === all.length - 1} @click=${() => ed.moveRasterLayer(r.id, -1)}>${icons.down}</button>
+              ${r.bbox ? html`<button title="Zoom a la capa" aria-label=${`Zoom a la capa ${k}`} @click=${() => ed.zoomToRasterLayer(r.id)}>${icons.zoom}</button>` : nothing}
+              <button title="Quitar capa" aria-label=${`Quitar capa ${k}`} @click=${() => ed.removeRasterLayer(r.id)}>${icons.close}</button>
             </div>
             ${r.legendUrl && r.visible ? html`<img class="legend" src=${r.legendUrl} alt=${`Leyenda de ${r.title}`} loading="lazy" />` : nothing}
-          </li>`,
+          </li>`;
+          },
         )}
       </ul>`;
   }

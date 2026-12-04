@@ -315,7 +315,8 @@ export class Renderer {
         map.addSource(rasterSourceId(r.id), {
           type: 'raster',
           tiles: [url],
-          tileSize: 256,
+          tileSize: r.kind === 'wmts' ? r.tileSize : 256,
+          ...(r.kind === 'wmts' ? { minzoom: r.minzoom, maxzoom: r.maxzoom } : {}),
           ...(r.bbox ? { bounds: r.bbox } : {}),
           ...(r.serviceTitle ? { attribution: r.serviceTitle } : {}),
         });
