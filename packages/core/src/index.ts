@@ -69,7 +69,7 @@ export {
   type WmtsTileMatrixSet,
   type WmtsMercatorGrid,
 } from './wmts/capabilities.js';
-export { readOgcService, readOgcItems, serviceBaseUrl, type OgcService, type OgcCollection, type ItemsOptions, type JsonFetcher } from './ogc/features.js';
+export { readOgcService, readOgcItems, serviceBaseUrl, SaveError, type OgcService, type OgcCollection, type ItemsOptions, type JsonFetcher, type OgcTransaction, type OgcTransactionResult } from './ogc/features.js';
 export {
   PostgisConnectorClient,
   ConnectorError,

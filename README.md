@@ -28,7 +28,8 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Fase 3 (productividad): medir, copiar/pegar entre capas con emparejamiento de atributos, distancia y rumbo al dibujar, paralela y zona de influencia
 - [x] Fase 4 (1.ª entrega): WMS dinámicos por URL con proxy CORS (Cloudflare Worker incluido)
 - [x] Cliente OGC API Features (colecciones como capas editables)
-- [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features), de momento de solo lectura
+- [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features)
+- [x] Guardar en PostGIS: altas, cambios y bajas en una transacción, con detección de conflictos
 - [x] Fase 4: WMTS por URL
 - [x] Fase 4: GetFeatureInfo (consultar capas WMS y WMTS)
 - [x] Fase 4: catálogo de servicios WMS/WMTS con buscador (capas con GitHub Actions; servicios nuevos con una tarea semanal de Claude)
@@ -183,13 +184,13 @@ Cada colección se carga como una capa normal: se edita, se valida y se descarga
 
 **Al cargar:**
 - **Paginación:** se siguen los enlaces `next` del servicio hasta el máximo. Si se queda corto, avisa de cuántas había.
-- **Datos que se conservan:** la Z; el sistema de referencia de almacenamiento (`storageCrs`), que es el que se propone al descargar; y el identificador de cada entidad, que servirá para guardar los cambios en el servicio más adelante.
+- **Datos que se conservan:** la Z; el sistema de referencia de almacenamiento (`storageCrs`), que es el que se propone al descargar; y el identificador de cada entidad (y su versión, si el servicio la da), para poder guardar los cambios en origen.
 - **Formato:** como la capa no viene de un fichero, al descargar se recomienda GeoPackage.
 - **CORS:** si el servidor lo bloquea, se usa el mismo proxy que para los WMS.
 
 También sirve con GeoServer, QGIS Server, pg_featureserv, ldproxy o pygeoapi.
 
-API: `connectOgcFeatures(url)` y `loadOgcCollection(servicio, colección, { bbox: 'view', max })`; sin mapa, `readOgcService` y `readOgcItems`.
+API: `connectOgcFeatures(url)` y `loadOgcCollection(servicio, colección, { bbox: 'view', max })`; sin mapa, `readOgcService` y `readOgcItems`. Para guardar: `canSaveToSource(capa)` y `saveToSource(capa)` (lanza `SaveError` con las entidades afectadas).
 
 ## Bases de datos PostGIS
 
@@ -201,7 +202,21 @@ El navegador no puede conectarse directamente a PostgreSQL, así que se usa el *
 3. Añade una conexión (servidor, puerto, base de datos) o elige una existente, e inicia sesión con tu usuario de PostgreSQL. La contraseña no se guarda en el navegador.
 4. Se abre la lista de tablas con geometría que puedes leer; las elegidas se cargan como capas editables.
 
-De momento las tablas se cargan, se editan y se descargan; **guardar en la base de datos** llegará más adelante. Las tablas sin clave primaria se marcan porque no se podrán guardar. Las curvas se convierten en líneas, la Z se conserva y se propone su SRID al descargar.
+Las tablas se cargan, se editan, se descargan y se **guardan en la base de datos**. Las curvas se convierten en líneas, la Z se conserva y se propone su SRID al descargar.
+
+### Guardar en la base de datos
+
+En el panel de capas, las tablas que se pueden guardar tienen el botón **Guardar en la base de datos** (el disquete). Se activa cuando hay cambios y dice cuántos. Al pulsarlo pide confirmación con el resumen (nuevas, modificadas, borradas).
+
+- **Todo o nada:** los cambios se guardan en una sola transacción. Si algo falla, no se guarda nada y los cambios siguen en el editor.
+- **Conflictos:** si otra persona ha cambiado o borrado alguna de esas filas desde que cargaste la capa (se comprueba con su versión, `xmin`), no se guarda nada y se seleccionan las entidades en conflicto. Descarga tus cambios si los quieres conservar y vuelve a cargar la capa.
+- **Errores de la base de datos** (campo obligatorio vacío, valor repetido, tipo de geometría distinto, sin permiso…): mensaje claro y se selecciona la entidad que lo ha causado.
+- **Geometría:** se transforma al SRID de la tabla, con o sin Z según la columna, y a multi si la columna es MULTI. Si solo has cambiado atributos, la geometría guardada no se toca (conserva sus curvas y no hay deriva por reproyectar).
+- **Atributos:** se escriben las columnas de la tabla, convertidas a su tipo. Los campos que no existen en la tabla se ignoran. Si la clave primaria la genera la base de datos (serial, identity), la de las entidades nuevas se ignora y se recibe la nueva.
+- **Después de guardar** las entidades quedan como originales, con su id y versión nuevos, y esas ediciones ya no se pueden deshacer.
+- **Sesión caducada o conector reiniciado:** vuelve a conectar (botón PostGIS) y pulsa otra vez *Guardar*. Las capas cargadas usan la nueva conexión y los cambios se conservan, también si recuperas la sesión del editor otro día.
+
+Solo se pueden guardar **tablas con clave primaria de una columna** (las vistas y las tablas sin clave se marcan al elegirlas). Se guarda con **tu usuario** de PostgreSQL: necesitas permisos `INSERT`, `UPDATE` o `DELETE` sobre la tabla.
 
 Desde el móvil no se puede ejecutar el conector, pero sí usar uno de red (modo equipo, con HTTPS).
 

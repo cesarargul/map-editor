@@ -94,6 +94,20 @@ describe('FeatureStore', () => {
     expect(store.getLayer(layer.id)!.fields).toHaveLength(2);
   });
 
+  it('tras guardar en origen: id y versión nuevos, todo original y sin deshacer lo guardado', () => {
+    const store = new FeatureStore();
+    const layer = store.addLayer({ name: 'T', source: src, features: [{ id: 5, version: '100', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { id: 5 } }] });
+    const [f5] = store.getFeatures(layer.id);
+    expect(f5).toMatchObject({ sourceId: 5, sourceVersion: '100' });
+    const nueva = store.transact('alta', (tx) => tx.add(layer.id, { type: 'Point', coordinates: [1, 1] }, { id: 5 }));
+    store.transact('mover', (tx) => tx.setGeometry(layer.id, f5!.id, { type: 'Point', coordinates: [2, 2] }));
+    store.commitChanges(layer.id, { [nueva]: { sourceId: 9, sourceVersion: '201', properties: { id: 9 } }, [f5!.id]: { sourceVersion: '200' } });
+    expect(store.getFeature(layer.id, nueva)).toMatchObject({ status: 'original', sourceId: 9, sourceVersion: '201', properties: { id: 9 } });
+    expect(store.getFeature(layer.id, f5!.id)).toMatchObject({ status: 'original', sourceId: 5, sourceVersion: '200' });
+    expect(store.canUndo()).toBe(false);
+    expect(store.changeSummary(layer.id)).toEqual({ new: 0, modified: 0, deleted: 0 });
+  });
+
   it('inferFields combina enteros y decimales', () => {
     expect(inferFields([{ v: 1 }, { v: 1.5 }, { v: null }])).toEqual([{ name: 'v', type: 'number' }]);
   });

@@ -21,6 +21,7 @@ export const icons = {
   eye: icon(svg`<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>`),
   eyeOff: icon(svg`<path d="M17.9 17.9A10.5 10.5 0 0 1 12 19c-7 0-11-7-11-7a19 19 0 0 1 5-5.9M9.9 5.2A9.5 9.5 0 0 1 12 5c7 0 11 7 11 7a19 19 0 0 1-2.2 3.2M1 1l22 22"/>`),
   download: icon(svg`<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>`),
+  save: icon(svg`<path d="M5 3h11l3 3v15H5zM8 3v5h8V3M8 21v-7h8v7"/>`),
   upload: icon(svg`<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>`),
   zoom: icon(svg`<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/>`),
   lock: icon(svg`<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`),

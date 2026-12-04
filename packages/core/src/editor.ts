@@ -16,7 +16,7 @@ import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
 import { offsetLine } from './edit/offset.js';
 import { destination } from './geom/geodesy.js';
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
-import { readOgcItems, readOgcService, type OgcCollection, type OgcService } from './ogc/features.js';
+import { readOgcItems, readOgcService, SaveError, type OgcCollection, type OgcService, type OgcTransaction, type OgcTransactionResult } from './ogc/features.js';
 import { readGeoJsonObject } from './io/index.js';
 import { proxiedUrl, rasterTileUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
 import { parseWmtsCapabilities, wmtsCapabilitiesUrl, type WmtsCapabilities } from './wmts/capabilities.js';
@@ -36,7 +36,7 @@ import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
-import type { FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
+import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 
@@ -751,15 +751,132 @@ export class MapEditor {
         throw new Error('La dirección no es una URL válida (debe empezar por https://).');
       }
       const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
-      if (canProxy && this.wmsProxyMode === 'always') return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
-      try {
-        return { service: await readOgcService(url, (u) => this.getJson(u, false)), useProxy: false };
-      } catch (err) {
-        if (!(err instanceof TypeError)) throw err;
-        if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
-        return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
-      }
+      const connect = async () => {
+        if (canProxy && this.wmsProxyMode === 'always') return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
+        try {
+          return { service: await readOgcService(url, (u) => this.getJson(u, false)), useProxy: false };
+        } catch (err) {
+          if (!(err instanceof TypeError)) throw err;
+          if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
+          return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
+        }
+      };
+      const r = await connect();
+      this.rebindOgcLayers(r.service);
+      return r;
     });
+  }
+
+  /**
+   * Al volver a conectar con un servicio (p. ej. una nueva sesión del conector PostGIS, cuya URL
+   * cambia), las capas cargadas de él antes pasan a usar la nueva dirección para guardar.
+   */
+  private rebindOgcLayers(service: OgcService): void {
+    const origin = (u: unknown) => {
+      try {
+        return new URL(String(u)).origin;
+      } catch {
+        return null;
+      }
+    };
+    const names: string[] = [];
+    for (const l of this.store.getLayers()) {
+      const o = l.source.formatOptions;
+      if (l.source.format !== 'ogcapi' || !o || o['service'] === service.url || o['serviceTitle'] !== service.title || origin(o['service']) !== origin(service.url)) continue;
+      const c = service.collections.find((x) => x.id === o['collection']);
+      if (!c) continue;
+      this.store.updateLayer(l.id, { source: { ...l.source, formatOptions: { ...o, service: service.url, itemsUrl: c.itemsUrl, transactionUrl: c.transactionUrl ?? null, primaryKey: c.primaryKey ?? null } } });
+      names.push(l.name);
+    }
+    if (names.length) this.message('info', `${names.length === 1 ? `La capa «${names[0]}» usa` : `Las capas ${names.map((n) => `«${n}»`).join(', ')} usan`} la nueva conexión para guardar.`);
+  }
+
+  /** La capa viene de una colección que se puede editar en origen (p. ej. una tabla PostGIS con clave primaria). */
+  canSaveToSource(layerId: string): boolean {
+    const o = this.store.getLayer(layerId)?.source.formatOptions;
+    return typeof o?.['transactionUrl'] === 'string';
+  }
+
+  /**
+   * Guarda en su origen (la tabla PostGIS, a través del conector) las entidades nuevas, modificadas
+   * y borradas de la capa, en una sola transacción. Si otro usuario ha cambiado alguna de esas filas
+   * desde que se cargó, no se guarda nada y se lanza un `SaveError` con las entidades en conflicto.
+   * Al terminar, las entidades quedan como originales (con el id y la versión nuevos) y esas
+   * ediciones ya no se pueden deshacer.
+   */
+  saveToSource(layerId: string): Promise<{ inserted: number; updated: number; deleted: number }> {
+    const layer = this.store.getLayer(layerId);
+    const o = layer?.source.formatOptions;
+    const url = o?.['transactionUrl'];
+    if (!layer || typeof url !== 'string') return Promise.reject(new SaveError('Esta capa no se puede guardar en su origen.'));
+    const pk = typeof o?.['primaryKey'] === 'string' ? o['primaryKey'] : null;
+    return this.withBusy(`Guardando «${layer.name}» en la base de datos…`, async () => {
+      const tx: OgcTransaction = { insert: [], update: [], delete: [] };
+      const ids: Record<keyof OgcTransaction, string[]> = { insert: [], update: [], delete: [] };
+      const version = (f: Readonly<EditorFeature>) => (f.sourceVersion !== undefined ? { version: f.sourceVersion } : {});
+      for (const f of this.store.getFeatures(layerId, { includeDeleted: true })) {
+        if (f.status === 'deleted') {
+          if (f.sourceId === undefined) continue;
+          tx.delete.push({ id: f.sourceId, ...version(f) });
+          ids.delete.push(f.id);
+        } else if (f.status === 'new' || (f.status === 'modified' && f.sourceId === undefined)) {
+          tx.insert.push({ geometry: f.geometry, properties: f.properties });
+          ids.insert.push(f.id);
+        } else if (f.status === 'modified') {
+          tx.update.push({ id: f.sourceId!, ...version(f), geometry: f.geometry, properties: f.properties });
+          ids.update.push(f.id);
+        }
+      }
+      const total = ids.insert.length + ids.update.length + ids.delete.length;
+      if (!total) {
+        // Nada que enviar (p. ej. solo se borraron entidades nuevas): dejar la capa limpia
+        this.store.commitChanges(layerId);
+        this.message('info', `«${layer.name}»: no hay cambios que guardar.`);
+        return { inserted: 0, updated: 0, deleted: 0 };
+      }
+      let res: Response;
+      try {
+        res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tx) });
+      } catch {
+        throw new SaveError('No se puede conectar con el conector PostGIS: comprueba que está en marcha. Los cambios se conservan en el editor.');
+      }
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        const error = typeof body['error'] === 'string' ? body['error'] : `El servidor ha respondido ${res.status}.`;
+        if (res.status === 401) throw new SaveError('La sesión con la base de datos ha caducado o el conector se ha reiniciado. Vuelve a conectar (PostGIS) y pulsa otra vez «Guardar»: los cambios se conservan en el editor.', [], 'expired');
+        if (res.status === 409 && Array.isArray(body['conflicts'])) {
+          const conflicts = body['conflicts'] as Array<{ op: 'update' | 'delete'; index: number; deleted: boolean }>;
+          const fids = conflicts.map((c) => ids[c.op][c.index]).filter((x): x is string => !!x);
+          this.selectFeatures(layerId, fids);
+          const gone = conflicts.filter((c) => c.deleted).length;
+          throw new SaveError(`${error}${gone ? ` (${gone} ya no existe${gone === 1 ? '' : 'n'})` : ''} No se ha guardado nada. Revisa las entidades seleccionadas: descarga tus cambios si los quieres conservar y vuelve a cargar la capa.`, fids, 'conflict');
+        }
+        const op = body['op'] as keyof OgcTransaction | undefined;
+        const fid = op && typeof body['index'] === 'number' ? ids[op]?.[body['index']] : undefined;
+        if (fid) this.selectFeatures(layerId, [fid]);
+        throw new SaveError(`No se ha guardado nada: ${error}${fid ? ' (entidad seleccionada)' : ''}`, fid ? [fid] : [], fid ? 'invalid' : 'other');
+      }
+      const r = body as unknown as OgcTransactionResult;
+      const saved: Parameters<FeatureStore['commitChanges']>[1] = {};
+      r.inserted.forEach((x, i) => {
+        const fid = ids.insert[i];
+        if (fid) saved[fid] = { sourceId: x.id, sourceVersion: x.version, ...(pk ? { properties: { [pk]: x.id } } : {}) };
+      });
+      const byId = new Map(r.updated.map((x) => [String(x.id), x.version]));
+      for (const fid of ids.update) {
+        const v = byId.get(String(this.store.getFeature(layerId, fid)?.sourceId));
+        if (v !== undefined) saved[fid] = { sourceVersion: v };
+      }
+      this.store.commitChanges(layerId, saved);
+      const parts = [r.inserted.length && `${r.inserted.length} nueva${r.inserted.length === 1 ? '' : 's'}`, r.updated.length && `${r.updated.length} modificada${r.updated.length === 1 ? '' : 's'}`, r.deleted && `${r.deleted} borrada${r.deleted === 1 ? '' : 's'}`].filter(Boolean);
+      this.message('info', `«${layer.name}» guardada en la base de datos: ${parts.join(', ')}.`);
+      return { inserted: r.inserted.length, updated: r.updated.length, deleted: r.deleted };
+    });
+  }
+
+  private selectFeatures(layerId: string, featureIds: string[]): void {
+    const refs = featureIds.filter((id) => this.store.getFeature(layerId, id)?.status !== 'deleted').map((featureId) => ({ layerId, featureId }));
+    if (refs.length) this.setSelection(refs);
   }
 
   /**
@@ -777,6 +894,8 @@ export class MapEditor {
         return null;
       }
       const imported = readGeoJsonObject({ type: 'FeatureCollection', features: res.features }, collection.title, undefined, 'EPSG:4326');
+      // Versión de cada fila (conector PostGIS): para detectar cambios ajenos al guardar
+      const versions = new Map(res.features.flatMap((f) => ((f as { version?: unknown }).version !== undefined && f.id !== undefined ? [[String(f.id), String((f as { version?: unknown }).version)]] : [])));
       const info = this.store.addLayer({
         name: collection.title,
         source: {
@@ -784,9 +903,9 @@ export class MapEditor {
           format: 'ogcapi',
           crs: collection.storageCrs ?? 'EPSG:4326',
           crsGuessed: false,
-          formatOptions: { service: service.url, serviceTitle: service.title, collection: collection.id, itemsUrl: collection.itemsUrl, useProxy: !!opts.useProxy },
+          formatOptions: { service: service.url, serviceTitle: service.title, collection: collection.id, itemsUrl: collection.itemsUrl, useProxy: !!opts.useProxy, transactionUrl: collection.transactionUrl ?? null, primaryKey: collection.primaryKey ?? null },
         },
-        features: imported.features,
+        features: imported.features.map((f) => (f.id !== undefined && versions.has(String(f.id)) ? { ...f, version: versions.get(String(f.id))! } : f)),
         ...(imported.fields ? { fields: imported.fields } : {}),
       });
       this.setActiveLayer(info.id);
@@ -1578,7 +1697,7 @@ export class MapEditor {
         editable: l.info.editable,
         geometryKind: l.info.geometryKind,
         defaultZ: l.info.defaultZ,
-        features: l.features.map((f) => ({ geometry: f.geometry, properties: f.properties, status: f.status, internalId: f.id, ...(f.sourceId !== undefined ? { id: f.sourceId } : {}) })),
+        features: l.features.map((f) => ({ geometry: f.geometry, properties: f.properties, status: f.status, internalId: f.id, ...(f.sourceId !== undefined ? { id: f.sourceId } : {}), ...(f.sourceVersion !== undefined ? { version: f.sourceVersion } : {}) })),
       });
       idMap.set(l.info.id, info.id);
     }
