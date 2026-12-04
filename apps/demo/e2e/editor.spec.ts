@@ -1545,8 +1545,7 @@ async function mockOgc(page: Page) {
 }
 
 async function openOgcDialog(page: Page) {
-  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').click();
-  await page.locator('me-layer-panel [role="menu"] button:has-text("Servicio OGC API Features")').click();
+  await page.locator('me-layer-panel button[aria-label="Servicio OGC API Features"]').click();
   return page.locator('me-ogc-dialog');
 }
 
@@ -1632,8 +1631,7 @@ async function mockConnector(page: Page) {
 
 test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión, inicia sesión y carga tablas', async ({ page }) => {
   const state = await mockConnector(page);
-  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').click();
-  await page.locator('me-layer-panel [role="menu"] button:has-text("Base de datos (PostGIS)")').click();
+  await page.locator('me-layer-panel button[aria-label="Base de datos PostGIS"]').click();
   const dlg = page.locator('me-postgis-dialog');
   // Sin conector: descargas para cada sistema (ejecutables de las releases)
   await expect(dlg).toContainText('no se ha encontrado en este equipo');
@@ -1675,8 +1673,18 @@ test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
   expect(stored).not.toContain('buena');
   expect(stored).toContain('tok-123');
-  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').click();
-  await page.locator('me-layer-panel [role="menu"] button:has-text("Base de datos (PostGIS)")').click();
+  await page.locator('me-layer-panel button[aria-label="Base de datos PostGIS"]').click();
   await expect(dlg.locator('ul[aria-label="Conexiones"] li')).toHaveCount(1);
   await expect(dlg.locator('input[aria-label="Código de emparejamiento"]')).toHaveCount(0);
+});
+
+test('panel de capas: un botón para cada forma de añadir capas', async ({ page }) => {
+  await ready(page);
+  const labels = await page.locator('me-layer-panel header .tools button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Servicio OGC API Features', 'Base de datos PostGIS']);
+  // «Abrir archivos» abre directamente el selector de ficheros
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('me-layer-panel button[aria-label="Abrir archivos"]').click()]);
+  expect(chooser.isMultiple()).toBe(true);
+  await page.locator('me-layer-panel button[aria-label="Base de datos PostGIS"]').click();
+  await expect(page.locator('me-postgis-dialog')).toHaveCount(1);
 });

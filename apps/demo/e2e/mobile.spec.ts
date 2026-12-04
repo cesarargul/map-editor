@@ -557,8 +557,7 @@ test('móvil: añadir capas → servicio OGC API Features', async ({ page }) => 
     return r.fulfill(json({ type: 'FeatureCollection', features: [{ type: 'Feature', id: 1, geometry: { type: 'Point', coordinates: [-3.7, 40.4] }, properties: { a: 1 } }], links: [] }));
   });
   await page.locator('map-editor button[aria-label="Paneles"]').tap();
-  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').tap();
-  await page.locator('me-layer-panel [role="menu"] button:has-text("Servicio OGC API Features")').tap();
+  await page.locator('me-layer-panel button[aria-label="Servicio OGC API Features"]').tap();
   const dlg = page.locator('me-ogc-dialog');
   await expect(dlg.locator('.dialog')).toBeInViewport({ ratio: 1 });
   await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(B);
@@ -580,8 +579,7 @@ test('móvil: con muchas colecciones el diálogo cabe en pantalla y la lista hac
     return r.fulfill(json({ type: 'FeatureCollection', features: [], links: [] }));
   });
   await page.locator('map-editor button[aria-label="Paneles"]').tap();
-  await page.locator('me-layer-panel button[aria-label="Añadir capas"]').tap();
-  await page.locator('me-layer-panel [role="menu"] button:has-text("Servicio OGC API Features")').tap();
+  await page.locator('me-layer-panel button[aria-label="Servicio OGC API Features"]').tap();
   const dlg = page.locator('me-ogc-dialog');
   await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(B);
   await dlg.locator('button:has-text("Conectar")').tap();
