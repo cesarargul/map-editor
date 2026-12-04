@@ -31,7 +31,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features), de momento de solo lectura
 - [x] Fase 4: WMTS por URL
 - [x] Fase 4: GetFeatureInfo (consultar capas WMS y WMTS)
-- [x] Fase 4: catálogo de servicios WMS/WMTS recolectado con IA (GitHub Actions) y buscador
+- [x] Fase 4: catálogo de servicios WMS/WMTS con buscador (capas con GitHub Actions; servicios nuevos con una tarea semanal de Claude)
 
 ## Demo en línea
 
@@ -240,9 +240,12 @@ El botón del libro con lupa del panel de capas abre el **catálogo de servicios
 - **Añadir:** el botón de un resultado abre «Añadir servicio WMS/WMTS» ya conectado y con esa capa elegida (con su proxy si hace falta); queda pulsar «Añadir 1 capa». Los servicios aún sin capas recolectadas se abren enteros.
 - Solo aparecen las capas que el mapa puede mostrar (en Web Mercator).
 
-**Cómo se recolecta** (carpeta `catalog/` y workflow `.github/workflows/catalog.yml`): cada lunes, y a mano desde *Actions → Catálogo de servicios*, se pide el GetCapabilities de cada servicio de `catalog/sources.json` y se escribe `apps/demo/public/catalog.json` (un servicio por línea). Si un servicio no responde, se conservan sus capas anteriores y se anota el error. Con el secreto `ANTHROPIC_API_KEY` en el repositorio, Claude (con búsqueda web) propone servicios públicos nuevos; **solo se añaden los que responden a su GetCapabilities** con alguna capa válida. Los cambios llegan como una PR («Catálogo de servicios: actualización automática») con un informe de lo añadido, lo descartado y lo que no responde. Para que el workflow pueda abrirla hay que activar *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*. Las PR abiertas por el workflow no lanzan la CI por sí mismas.
+**Cómo se recolecta** (carpeta `catalog/` y workflow `.github/workflows/catalog.yml`):
 
-En local: `pnpm --filter map-editor-catalog collect` (añade `--discover` para la búsqueda con IA; usa `ANTHROPIC_API_KEY`).
+- **Capas (GitHub Actions, cada lunes y a mano desde *Actions → Catálogo de servicios*):** se pide el GetCapabilities de cada servicio de `catalog/sources.json` y se escribe `apps/demo/public/catalog.json` (un servicio por línea). Si un servicio no responde, se conservan sus capas anteriores y se anota el error. Si cambia algo, llega una PR («Catálogo de servicios: actualización automática») con el informe. Para que el workflow pueda abrirla hay que activar *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*; esas PR no lanzan la CI por sí mismas. No usa ninguna clave ni tiene coste.
+- **Servicios nuevos (tarea programada de Claude Code, cada lunes a las 6:55, hora de Madrid):** Claude busca en la web servicios WMS/WMTS públicos españoles que aún no están en la lista, los añade a `catalog/sources.json` (con `"origin": "ia"`) y abre una PR. En esa PR, el workflow comprueba que cada servicio nuevo responde a su GetCapabilities y tiene capas en Web Mercator: el resumen del job lista cuáles valen, y la comprobación falla si alguno no; hay que quitarlo antes de fusionar. Cuenta como uso de la suscripción de Claude, no de la API.
+
+En local: `pnpm --filter map-editor-catalog collect` (todo el catálogo) o `collect --check` (solo los servicios nuevos de la lista).
 
 El componente usa por defecto el catálogo publicado en este repositorio; otro se indica con el atributo `catalog-url`. API: `searchCatalog(catalogo, texto, { kind })`, `wmsCatalogLayers` y `wmtsCatalogLayers`.
 

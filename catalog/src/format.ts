@@ -1,11 +1,5 @@
 import type { ServiceCatalog } from '../../packages/core/src/catalog.js';
-import type { CatalogSource, HarvestReport } from './harvest.js';
-
-export interface DiscoveryResult {
-  added: CatalogSource[];
-  rejected: Array<{ url: string; error: string }>;
-  error?: string;
-}
+import type { CatalogSource, CheckResult, HarvestReport } from './harvest.js';
 
 /** Un servicio por línea: diferencias legibles en las PR y fichero compacto. */
 export function formatCatalog(catalog: ServiceCatalog): string {
@@ -17,22 +11,9 @@ export function formatSources(sources: CatalogSource[]): string {
 }
 
 /** Resumen para la PR y el resumen del job. */
-export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport, discovery: DiscoveryResult | null): string {
+export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport): string {
   const layers = catalog.services.reduce((n, s) => n + s.layers.length, 0);
   const lines = [`**${catalog.services.length} servicios · ${layers} capas** (${report.ok.length} responden ahora).`, ''];
-  if (discovery) {
-    if (discovery.error) lines.push(`Búsqueda con IA: no ha terminado (${discovery.error}).`, '');
-    if (discovery.added.length) {
-      lines.push('### Servicios nuevos (propuestos por la IA y verificados)', '');
-      for (const s of discovery.added) lines.push(`- ${s.kind.toUpperCase()} · ${s.organism} · ${s.url}`);
-      lines.push('');
-    }
-    if (discovery.rejected.length) {
-      lines.push('<details><summary>Propuestas descartadas</summary>', '');
-      for (const r of discovery.rejected) lines.push(`- ${r.url}: ${r.error}`);
-      lines.push('', '</details>', '');
-    }
-  }
   if (report.failed.length) {
     lines.push('### No responden (se conservan sus datos anteriores, si los había)', '');
     for (const f of report.failed) lines.push(`- ${f.url}: ${f.error}`);
@@ -44,4 +25,16 @@ export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport, d
     lines.push('');
   }
   return lines.join('\n');
+}
+
+/** Informe de la comprobación de servicios nuevos (PR que cambian `sources.json`). */
+export function checkMarkdown(results: CheckResult[]): string {
+  if (!results.length) return 'No hay servicios nuevos que comprobar.\n';
+  const bad = results.filter((r) => r.error);
+  const lines = [bad.length ? `**${bad.length} de ${results.length} servicios nuevos no valen:** quítalos de \`catalog/sources.json\` antes de fusionar.` : `**Los ${results.length} servicios nuevos responden.**`, '', '| | Servicio | Organismo | Resultado |', '|---|---|---|---|'];
+  for (const r of results) {
+    const cell = (s: string) => s.replace(/\|/g, '\\|');
+    lines.push(`| ${r.error ? '❌' : '✅'} | ${r.source.kind.toUpperCase()} ${cell(r.source.url)} | ${cell(r.source.organism)} | ${r.error ? cell(r.error) : `${cell(r.title ?? '')} · ${r.layers} capas`} |`);
+  }
+  return `${lines.join('\n')}\n`;
 }

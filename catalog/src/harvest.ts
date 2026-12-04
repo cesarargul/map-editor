@@ -2,7 +2,7 @@ import { catalogServiceId, wmsCatalogLayers, wmtsCatalogLayers, type CatalogServ
 import { capabilitiesUrl, parseWmsCapabilities } from '../../packages/core/src/wms/capabilities.js';
 import { parseWmtsCapabilities, wmtsCapabilitiesUrl } from '../../packages/core/src/wmts/capabilities.js';
 
-/** Servicio de la lista de fuentes (`sources.json`). */
+/** Servicio de la lista de fuentes (`sources.json`). `origin: 'ia'`: lo propuso la búsqueda semanal con Claude. */
 export interface CatalogSource {
   kind: 'wms' | 'wmts';
   url: string;
@@ -87,4 +87,27 @@ export async function buildCatalog(sources: CatalogSource[], previous: ServiceCa
   await Promise.all(Array.from({ length: Math.min(concurrency, sources.length) }, worker));
   const services = out.filter((s): s is CatalogService => !!s).sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, 'es') || a.id.localeCompare(b.id));
   return { catalog: { version: 1, services }, report };
+}
+
+export interface CheckResult {
+  source: CatalogSource;
+  /** Título y número de capas visibles si responde. */
+  title?: string;
+  layers?: number;
+  error?: string;
+}
+
+/** Comprueba servicios (los nuevos de una PR): responden y tienen alguna capa en Web Mercator. */
+export async function checkSources(sources: CatalogSource[], fetcher: Fetcher): Promise<CheckResult[]> {
+  return Promise.all(
+    sources.map(async (source) => {
+      try {
+        const svc = await harvestService(source, fetcher);
+        if (!svc.layers.length) return { source, title: svc.title, layers: 0, error: 'ninguna capa en Web Mercator (EPSG:3857)' };
+        return { source, title: svc.title, layers: svc.layers.length };
+      } catch (err) {
+        return { source, error: err instanceof Error ? err.message : String(err) };
+      }
+    }),
+  );
 }

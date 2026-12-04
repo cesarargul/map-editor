@@ -2,8 +2,8 @@ import { DOMParser } from '@xmldom/xmldom';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { setXmlParser } from '../../packages/core/src/io/xml.js';
-import { buildCatalog, type CatalogSource, type Fetcher } from '../src/harvest.js';
-import { formatCatalog, formatSources, reportMarkdown } from '../src/format.js';
+import { buildCatalog, checkSources, type CatalogSource, type Fetcher } from '../src/harvest.js';
+import { checkMarkdown, formatCatalog, formatSources, reportMarkdown } from '../src/format.js';
 
 setXmlParser(DOMParser as never);
 const fixture = (n: string) => readFileSync(new URL(`../../packages/core/test/fixtures/${n}`, import.meta.url), 'utf8');
@@ -47,9 +47,24 @@ describe('Recolección del catálogo', () => {
     expect(JSON.parse(text)).toEqual(catalog);
     expect(text.split('\n')).toHaveLength(catalog.services.length + 3);
     expect(JSON.parse(formatSources(sources))).toEqual(sources);
-    const md = reportMarkdown(catalog, report, { added: [sources[1]!], rejected: [{ url: 'https://x.test', error: 'HTTP 404' }] });
+    const md = reportMarkdown(catalog, report);
     expect(md).toContain('2 servicios');
-    expect(md).toContain('Servicios nuevos');
     expect(md).toContain('https://caido.ejemplo.test/wms: HTTP 503');
+  });
+
+  it('comprueba servicios nuevos: responden, sin capas visibles o caídos', async () => {
+    const results = await checkSources([...sources, { kind: 'wms', url: 'https://utm.ejemplo.test/wms', organism: 'D', origin: 'ia' }], async (url) =>
+      url.startsWith('https://utm.ejemplo.test') ? fixture('wms-130.xml').replace(/<CRS>EPSG:3857<\/CRS>/g, '') : fetcher(url),
+    );
+    expect(results.map((r) => [r.source.organism, r.error ?? `${r.layers}`])).toEqual([
+      ['Organismo A', expect.stringMatching(/^\d+$/)],
+      ['Organismo B', '1'],
+      ['Organismo C', 'HTTP 503'],
+      ['D', 'ninguna capa en Web Mercator (EPSG:3857)'],
+    ]);
+    const md = checkMarkdown(results);
+    expect(md).toContain('2 de 4 servicios nuevos no valen');
+    expect(md).toContain('| ❌ | WMS https://caido.ejemplo.test/wms | Organismo C | HTTP 503 |');
+    expect(checkMarkdown([])).toContain('No hay servicios nuevos');
   });
 });
