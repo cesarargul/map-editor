@@ -28,7 +28,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Fase 3 (productividad): medir, copiar/pegar entre capas con emparejamiento de atributos, distancia y rumbo al dibujar, paralela y zona de influencia
 - [x] Fase 4 (1.ª entrega): WMS dinámicos por URL con proxy CORS (Cloudflare Worker incluido)
 - [x] Cliente OGC API Features (colecciones como capas editables)
-- [ ] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features)
+- [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features), de momento de solo lectura
 - [ ] Fase 4: WMTS, catálogo de servicios recolectado con IA y buscador
 
 ## Demo en línea
@@ -170,7 +170,7 @@ Cada operación es una sola entrada del historial: se deshace de una vez. API: `
 
 ## Servicios OGC API Features
 
-El botón de añadir capas del panel de capas (el de la flecha) ofrece **Seleccionar archivos**, **Servicio OGC API Features…** o **Base de datos (PostGIS)…**.
+La cabecera del panel de capas tiene un botón para cada forma de añadir capas: **nueva capa** (+), **abrir archivos** (flecha), **servicio WMS** (globo), **servicio OGC API Features** (nube) y **base de datos PostGIS** (cilindro).
 
 **Cómo se usa:**
 - Escribe la URL del servicio (o elige un ejemplo) y pulsa *Conectar*. Vale la página de inicio, la de colecciones o la de una colección.
@@ -193,7 +193,7 @@ API: `connectOgcFeatures(url)` y `loadOgcCollection(servicio, colección, { bbox
 
 El navegador no puede conectarse directamente a PostgreSQL, así que se usa el **conector PostGIS** (`map-editor-pg`): un pequeño programa que ofrece las tablas como OGC API Features. Detalles en [connector/README.md](connector/README.md).
 
-**Cómo se usa:** *Añadir capas → Base de datos (PostGIS)…*
+**Cómo se usa:** botón **Base de datos PostGIS** (el cilindro) del panel de capas
 1. El editor busca el conector en este equipo (`http://127.0.0.1:47800`). Si no lo encuentra, ofrece la descarga para tu sistema (Windows, macOS o Linux), o la dirección de un conector de red.
 2. La primera vez, escribe el **código de emparejamiento** que muestra la ventana del conector.
 3. Añade una conexión (servidor, puerto, base de datos) o elige una existente, e inicia sesión con tu usuario de PostgreSQL. La contraseña no se guarda en el navegador.
