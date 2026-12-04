@@ -32,8 +32,6 @@ jobs:
           v="${GITHUB_REF_NAME#conector-v}"
           grep -q "\"version\": \"$v\"" connector/package.json
           grep -q "VERSION = '$v'" connector/src/version.ts
-          # El editor enlaza las descargas de esta versión
-          grep -q "CONNECTOR_VERSION = '$v'" packages/core/src/postgis/connector.ts
       - name: Compilar ejecutables
         working-directory: connector
         run: |
@@ -55,7 +53,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: Conector PostGIS ${{ github.ref_name }}
-          prerelease: false
           make_latest: true
           files: connector/dist-bin/*
           body: |

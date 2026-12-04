@@ -13,7 +13,7 @@ describe('conector PostGIS (cliente)', () => {
   it('enlaza los ejecutables de la última release', () => {
     const d = connectorDownloads();
     expect(d.map((x) => x.file)).toEqual(['map-editor-pg-windows-x64.exe', 'map-editor-pg-macos-arm64', 'map-editor-pg-macos-x64', 'map-editor-pg-linux-x64', 'map-editor-pg-linux-arm64']);
-    expect(d[0]!.url).toBe('https://github.com/cesarargul/map-editor/releases/download/conector-v0.1.0/map-editor-pg-windows-x64.exe');
+    expect(d[0]!.url).toBe('https://github.com/cesarargul/map-editor/releases/latest/download/map-editor-pg-windows-x64.exe');
   });
 
   it('compara versiones', () => {
