@@ -34,6 +34,8 @@ export interface EditorFeature {
   status: FeatureStatus;
   /** Identificador en el fichero de origen (fid de GeoPackage, id de GeoJSON…), si existía. */
   sourceId?: string | number;
+  /** Versión de la entidad en el servidor (p. ej. xmin de PostGIS), para detectar cambios ajenos al guardar. */
+  sourceVersion?: string;
 }
 
 /** Metadatos del fichero de origen, necesarios para devolver la capa en el mismo formato y CRS. */

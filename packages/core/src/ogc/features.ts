@@ -22,6 +22,13 @@ export interface OgcCollection {
   storageCrs: string | null;
   /** URL de las entidades (`…/collections/{id}/items`). */
   itemsUrl: string;
+  /**
+   * URL para guardar cambios (enlace `x-transaction` del conector PostGIS), si la colección se puede
+   * editar en origen; `null` si no.
+   */
+  transactionUrl?: string | null;
+  /** Columna de clave primaria (`x-primaryKey`), si el servicio la indica. */
+  primaryKey?: string | null;
 }
 
 export interface OgcService {
@@ -57,9 +64,10 @@ export async function readOgcService(url: string, getJson: JsonFetcher): Promise
   const res = (await getJson(collectionsUrl)) as { collections?: unknown[] };
   if (!Array.isArray(res?.collections)) throw new Error('El servicio no devuelve una lista de colecciones.');
   const collections = res.collections.flatMap((c) => {
-    const col = c as { id?: string; title?: string; description?: string; itemType?: string; extent?: { spatial?: { bbox?: number[][] } }; storageCrs?: string; links?: unknown };
+    const col = c as { id?: string; title?: string; description?: string; itemType?: string; extent?: { spatial?: { bbox?: number[][] } }; storageCrs?: string; links?: unknown; 'x-primaryKey'?: unknown };
     if (!col?.id || (col.itemType && col.itemType !== 'feature')) return [];
     const items = asLinks(col.links).find((l) => l.rel === 'items' && (!l.type || /geo\+json|json/i.test(l.type)));
+    const tx = asLinks(col.links).find((l) => l.rel === 'x-transaction');
     const bb = col.extent?.spatial?.bbox?.[0];
     const crs = col.storageCrs ? normalizeCrsCode(col.storageCrs) : null;
     return [
@@ -70,6 +78,8 @@ export async function readOgcService(url: string, getJson: JsonFetcher): Promise
         bbox: bb && bb.length >= 4 ? (bb.length === 6 ? [bb[0]!, bb[1]!, bb[3]!, bb[4]!] : [bb[0]!, bb[1]!, bb[2]!, bb[3]!]) as [number, number, number, number] : null,
         storageCrs: crs && crs.startsWith('EPSG:') && isCrsKnown(crs) ? crs : null,
         itemsUrl: items ? resolve(items.href, collectionsUrl) : `${collectionsUrl.replace(/\?.*$/, '').replace(/\/$/, '')}/${encodeURIComponent(col.id)}/items`,
+        transactionUrl: tx ? resolve(tx.href, collectionsUrl) : null,
+        primaryKey: typeof col['x-primaryKey'] === 'string' ? col['x-primaryKey'] : null,
       } satisfies OgcCollection,
     ];
   });
@@ -110,4 +120,31 @@ export async function readOgcItems(collection: Pick<OgcCollection, 'itemsUrl'>, 
   }
   const truncated = features.length >= max && (next !== null || (matched !== null && matched > features.length));
   return { features, matched, truncated };
+}
+
+/** Cambios de una capa para guardar en su origen (formato del enlace `x-transaction`). */
+export interface OgcTransaction {
+  insert: Array<{ geometry: unknown; properties: Record<string, unknown> }>;
+  update: Array<{ id: string | number; version?: string; geometry: unknown; properties: Record<string, unknown> }>;
+  delete: Array<{ id: string | number; version?: string }>;
+}
+
+/** Respuesta del guardado: id y versión de las filas nuevas y de las modificadas. */
+export interface OgcTransactionResult {
+  inserted: Array<{ id: string | number; version: string }>;
+  updated: Array<{ id: string | number; version: string }>;
+  deleted: number;
+}
+
+/** Error al guardar en el origen, con las entidades afectadas (ids internos del editor). */
+export class SaveError extends Error {
+  constructor(
+    message: string,
+    /** Entidades que han provocado el error (las que tienen conflicto o la que no se ha podido guardar). */
+    readonly featureIds: string[] = [],
+    /** `conflict`: otro usuario las ha cambiado; `expired`: hay que volver a conectar. */
+    readonly kind: 'conflict' | 'expired' | 'invalid' | 'other' = 'other',
+  ) {
+    super(message);
+  }
 }

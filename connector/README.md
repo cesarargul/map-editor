@@ -2,9 +2,25 @@
 
 Programa pequeño que ofrece las tablas de PostgreSQL/PostGIS a [Map Editor](../README.md) como un servicio **OGC API Features**. Hace falta porque el navegador no puede hablar directamente con PostgreSQL.
 
-- Solo lectura por ahora: guardar los cambios llegará más adelante.
-- Cada persona entra con **su usuario de PostgreSQL** y ve las tablas con geometría que puede leer (`geometry_columns` + permisos `SELECT`). Las conexiones a la base de datos son de solo lectura (`default_transaction_read_only`) y con límite de tiempo por consulta.
-- Entidades en WGS84 con su Z, atributos e identificador (clave primaria). Las curvas se convierten en líneas. Se indica el SRID de la tabla (`storageCrs`) y si se podrá guardar: hace falta una clave primaria de una columna, y las vistas no se podrán guardar.
+- Cada persona entra con **su usuario de PostgreSQL** y ve las tablas con geometría que puede leer (`geometry_columns` + permisos `SELECT`). Las lecturas van en transacciones de solo lectura (`default_transaction_read_only`) y con límite de tiempo por consulta.
+- Entidades en WGS84 con su Z, atributos, identificador (clave primaria) y versión (`xmin`). Las curvas se convierten en líneas. Se indica el SRID de la tabla (`storageCrs`) y si se puede guardar: hace falta una clave primaria de una columna, y las vistas no se pueden guardar.
+- **Guardar:** el editor envía los cambios de una tabla a `POST /ogc/{sesión}/collections/{id}/transaction` (enlace `x-transaction` de la colección). Se aplican en una sola transacción, con los permisos del usuario, y solo esa transacción puede escribir.
+
+### Formato del guardado
+
+```json
+{
+  "insert": [{ "geometry": { "type": "LineString", "coordinates": [[-3.7, 40.4, 650], [-3.69, 40.4, 651]] }, "properties": { "codigo": "T-9" } }],
+  "update": [{ "id": 12, "version": "73591", "geometry": { … }, "properties": { "codigo": "T-12b" } }],
+  "delete": [{ "id": 15, "version": "73588" }]
+}
+```
+
+- Geometrías GeoJSON en WGS84: se transforman al SRID de la columna, con Z/M según la columna y `ST_Multi` si es MULTI. En una modificación, si la geometría es la que se leyó, se conserva la guardada.
+- Atributos por nombre de columna, convertidos a su tipo con `jsonb_populate_record`; los que no son columnas se ignoran. En las altas, la clave primaria se ignora si tiene valor por defecto (serial, identity).
+- Respuesta `200`: `{ "inserted": [{ "id", "version" }], "updated": [{ "id", "version" }], "deleted": n }`.
+- `409` si alguna fila ha cambiado o ya no existe desde que se leyó (versión distinta): `{ "error", "conflicts": [{ "op", "index", "id", "deleted" }] }`. No se guarda nada.
+- `400`/`403`/`409` con `{ "error", "op", "index" }` si la base de datos rechaza una entidad (obligatorio vacío, valor repetido, tipo de geometría, permisos…). No se guarda nada.
 
 ## Uso personal (en tu equipo)
 

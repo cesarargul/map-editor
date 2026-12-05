@@ -35,7 +35,7 @@ describe('OGC API Features', () => {
         collections: [
           { id: 'vias', title: 'Vías', extent: { spatial: { bbox: [[-4, 40, -3, 41]] } }, storageCrs: 'http://www.opengis.net/def/crs/EPSG/0/25830', links: [{ rel: 'items', type: 'application/geo+json', href: `${BASE}/collections/vias/items` }] },
           { id: 'raster', itemType: 'coverage' },
-          { id: 'pozos' },
+          { id: 'pozos', 'x-primaryKey': 'gid', links: [{ rel: 'x-transaction', type: 'application/json', href: `${BASE}/collections/pozos/transaction` }] },
         ],
       },
     });
@@ -44,6 +44,9 @@ describe('OGC API Features', () => {
     expect(s.collections.map((c) => c.id)).toEqual(['vias', 'pozos']);
     expect(s.collections[0]).toMatchObject({ title: 'Vías', bbox: [-4, 40, -3, 41], storageCrs: 'EPSG:25830', itemsUrl: `${BASE}/collections/vias/items` });
     expect(s.collections[1]).toMatchObject({ title: 'pozos', storageCrs: null, itemsUrl: `${BASE}/collections/pozos/items` });
+    // Colecciones que se pueden guardar en origen (conector PostGIS)
+    expect(s.collections[0]).toMatchObject({ transactionUrl: null, primaryKey: null });
+    expect(s.collections[1]).toMatchObject({ transactionUrl: `${BASE}/collections/pozos/transaction`, primaryKey: 'gid' });
   });
 
   it('pagina siguiendo «next» hasta el máximo y avisa si se queda corto', async () => {

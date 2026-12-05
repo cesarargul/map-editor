@@ -96,6 +96,10 @@ export class MeLayerPanel extends EditorConsumer {
       .actions button {
         padding: 6px;
       }
+      .actions button.save:not(:disabled) {
+        color: var(--me-primary);
+        border-color: var(--me-primary);
+      }
       .actions svg {
         width: 18px;
         height: 18px;
@@ -335,6 +339,7 @@ export class MeLayerPanel extends EditorConsumer {
     const ed = this.editor!;
     const count = ed.store.featureCount(l.id);
     const ch = ed.store.changeSummary(l.id);
+    const pending = ch.new + ch.modified + ch.deleted;
     const crs = l.source.crs + (l.source.crsGuessed ? ' (supuesto)' : '');
     return html`<li class=${active ? 'active' : ''}>
       <button class="icon" title=${l.visible ? 'Ocultar' : 'Mostrar'} aria-label=${l.visible ? 'Ocultar capa' : 'Mostrar capa'} @click=${() => ed.setLayerVisible(l.id, !l.visible)}>
@@ -371,6 +376,17 @@ export class MeLayerPanel extends EditorConsumer {
         <button title=${l.editable ? 'Bloquear edición' : 'Permitir edición'} aria-label="Bloquear edición" @click=${() => ed.updateLayer(l.id, { editable: !l.editable })}>
           ${l.editable ? icons.unlock : icons.lock}
         </button>
+        ${ed.canSaveToSource(l.id)
+          ? html`<button
+              class="save"
+              title=${pending ? `Guardar ${pending} cambio${pending === 1 ? '' : 's'} en la base de datos` : 'Sin cambios que guardar en la base de datos'}
+              aria-label="Guardar en la base de datos"
+              ?disabled=${!pending}
+              @click=${() => this.saveToSource(l)}
+            >
+              ${icons.save}
+            </button>`
+          : nothing}
         <button title="Descargar" aria-label="Descargar capa" @click=${() => this.fire('me-open-export', { layerId: l.id })}>${icons.download}</button>
         <button title="Quitar capa" aria-label="Quitar capa" @click=${() => this.removeLayer(l)}>${icons.close}</button>
       </div>
@@ -402,10 +418,22 @@ export class MeLayerPanel extends EditorConsumer {
     ed.reorderLayers(order);
   }
 
+  private async saveToSource(l: LayerInfo) {
+    const ed = this.editor!;
+    const ch = ed.store.changeSummary(l.id);
+    const parts = [ch.new && `${ch.new} nueva${ch.new === 1 ? '' : 's'}`, ch.modified && `${ch.modified} modificada${ch.modified === 1 ? '' : 's'}`, ch.deleted && `${ch.deleted} borrada${ch.deleted === 1 ? '' : 's'}`].filter(Boolean);
+    if (!confirm(`¿Guardar en la base de datos los cambios de «${l.name}» (${parts.join(', ')})?\n\nDespués no se podrán deshacer desde el editor.`)) return;
+    try {
+      await ed.saveToSource(l.id);
+    } catch (err) {
+      ed.message('error', err instanceof Error ? err.message : String(err));
+    }
+  }
+
   private removeLayer(l: LayerInfo) {
     const ch = this.editor!.store.changeSummary(l.id);
     const pending = ch.new + ch.modified + ch.deleted;
-    if (pending && !confirm(`La capa "${l.name}" tiene ${pending} cambios sin descargar. ¿Quitarla igualmente?`)) return;
+    if (pending && !confirm(`La capa "${l.name}" tiene ${pending} cambios sin ${this.editor!.canSaveToSource(l.id) ? 'guardar' : 'descargar'}. ¿Quitarla igualmente?`)) return;
     this.editor!.removeLayer(l.id);
   }
 }

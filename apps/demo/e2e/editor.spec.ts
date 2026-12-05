@@ -1678,6 +1678,110 @@ test('PostGIS: sin conector ofrece la descarga; luego empareja, añade conexión
   await expect(dlg.locator('input[aria-label="Código de emparejamiento"]')).toHaveCount(0);
 });
 
+/** Conector con una tabla editable («tuberias», clave «id», versión xmin) y una vista. Registra los guardados. */
+async function mockEditableOgc(page: Page) {
+  const B = 'http://127.0.0.1:47800/ogc/s1';
+  const state = { saves: [] as Array<Record<string, any>>, reply: null as null | { status: number; body: unknown }, nextId: 10, version: 500 };
+  const tuberia = (id: number, x: number) => ({ type: 'Feature', id, version: String(100 + id), geometry: { type: 'LineString', coordinates: [[-3.7 + x, 40.4], [-3.699 + x, 40.4]] }, properties: { id, codigo: `T-${id}` } });
+  const json = (status: number, body: unknown, type = 'application/json') => ({ status, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': type }, body: JSON.stringify(body) });
+  await page.context().route('http://127.0.0.1:47800/**', (r) => {
+    const u = new URL(r.request().url());
+    if (u.pathname === '/ogc/s1') return r.fulfill(json(200, { title: 'Red (PostGIS)', links: [{ rel: 'data', type: 'application/json', href: `${B}/collections` }] }));
+    if (u.pathname === '/ogc/s1/collections')
+      return r.fulfill(json(200, { collections: [
+        { id: 'red.tuberias', title: 'red.tuberias', 'x-primaryKey': 'id', 'x-editable': true, links: [{ rel: 'items', type: 'application/geo+json', href: `${B}/collections/red.tuberias/items` }, { rel: 'x-transaction', type: 'application/json', href: `${B}/collections/red.tuberias/transaction` }] },
+        { id: 'red.grandes', title: 'red.grandes', 'x-primaryKey': 'id', 'x-editable': false, links: [{ rel: 'items', type: 'application/geo+json', href: `${B}/collections/red.grandes/items` }] },
+      ] }));
+    if (/\/items$/.test(u.pathname)) return r.fulfill(json(200, { type: 'FeatureCollection', numberMatched: 3, features: [tuberia(1, 0), tuberia(2, 0.002), tuberia(3, 0.004)], links: [] }, 'application/geo+json'));
+    if (u.pathname === '/ogc/s1/collections/red.tuberias/transaction' && r.request().method() === 'POST') {
+      const body = JSON.parse(r.request().postData()!);
+      state.saves.push(body);
+      if (state.reply) return r.fulfill(json(state.reply.status, state.reply.body));
+      return r.fulfill(json(200, {
+        inserted: body.insert.map(() => ({ id: state.nextId++, version: String(state.version++) })),
+        updated: body.update.map((f: { id: number }) => ({ id: f.id, version: String(state.version++) })),
+        deleted: body.delete.length,
+      }));
+    }
+    return r.fulfill(json(404, { error: 'no' }));
+  });
+  return { B, state };
+}
+
+test('PostGIS: guardar en la base de datos altas, cambios y bajas; conflictos y errores sin perder nada', async ({ page }) => {
+  const { B, state } = await mockEditableOgc(page);
+  const dlg = await openOgcDialog(page);
+  await dlg.locator('input[aria-label="URL del servicio OGC API Features"]').fill(B);
+  await dlg.locator('button:has-text("Conectar")').click();
+  await dlg.locator('input[data-collection="red.tuberias"]').check();
+  await dlg.locator('input[data-collection="red.grandes"]').check();
+  await dlg.locator('button:has-text("Cargar 2 colecciones")').click();
+  await expect(dlg).toHaveCount(0);
+  const item = page.locator('me-layer-panel li').filter({ hasText: 'red.tuberias' });
+  const save = item.locator('button[aria-label="Guardar en la base de datos"]');
+  // Solo las tablas editables tienen el botón, desactivado mientras no haya cambios
+  await expect(save).toBeDisabled();
+  await expect(page.locator('me-layer-panel li').filter({ hasText: 'red.grandes' }).locator('button[aria-label="Guardar en la base de datos"]')).toHaveCount(0);
+
+  // Editar: mover la 1, cambiar un atributo de la 2, borrar la 3 y añadir una copia de la 1 (con su id)
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'red.tuberias')!;
+    const [f1, f2, f3] = window.editor.store.getFeatures(l.id);
+    window.editor.store.transact('editar', (tx) => {
+      tx.setGeometry(l.id, f1!.id, { type: 'LineString', coordinates: [[-3.7, 40.401], [-3.699, 40.401]] });
+      tx.setProperties(l.id, f2!.id, { codigo: 'T-2b' });
+      tx.delete(l.id, f3!.id);
+      tx.add(l.id, { type: 'LineString', coordinates: [[-3.7, 40.402], [-3.699, 40.402]] }, { id: 1, codigo: 'T-nueva' });
+    });
+  });
+  await expect(save).toBeEnabled();
+  await expect(save).toHaveAttribute('title', 'Guardar 4 cambios en la base de datos');
+
+  // Conflicto: no se guarda nada, se selecciona la entidad y los cambios siguen pendientes
+  state.reply = { status: 409, body: { error: 'Una entidad ha cambiado en la base de datos desde que cargaste la capa.', conflicts: [{ op: 'update', index: 1, id: 2, deleted: false }] } };
+  let asked = '';
+  page.once('dialog', (d) => ((asked = d.message()), void d.accept()));
+  await save.click();
+  await expect(page.locator('map-editor .toast', { hasText: 'Una entidad ha cambiado' })).toBeVisible();
+  expect(asked).toContain('1 nueva, 2 modificadas, 1 borrada');
+  expect(state.saves[0]).toMatchObject({
+    insert: [{ properties: { id: 1, codigo: 'T-nueva' } }],
+    update: [{ id: 1, version: '101' }, { id: 2, version: '102', properties: { id: 2, codigo: 'T-2b' } }],
+    delete: [{ id: 3, version: '103' }],
+  });
+  const sel = await page.evaluate(() => window.editor.getSelection().map((r) => window.editor.store.getFeature(r.layerId, r.featureId)!.sourceId));
+  expect(sel).toEqual([2]);
+  await expect(save).toBeEnabled();
+
+  // Sesión caducada: aviso para volver a conectar
+  state.reply = { status: 401, body: { error: 'La sesión no existe o ha caducado: vuelve a conectar.' } };
+  page.once('dialog', (d) => void d.accept());
+  await save.click();
+  await expect(page.locator('map-editor .toast', { hasText: 'Vuelve a conectar' })).toBeVisible();
+
+  // Ahora sí: id y versiones nuevos, todo guardado y sin deshacer
+  state.reply = null;
+  page.once('dialog', (d) => void d.accept());
+  await save.click();
+  await expect(page.locator('map-editor .toast', { hasText: 'guardada en la base de datos: 1 nueva, 2 modificadas, 1 borrada' })).toBeVisible();
+  await expect(save).toBeDisabled();
+  const after = await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'red.tuberias')!;
+    return { fs: window.editor.store.getFeatures(l.id, { includeDeleted: true }).map((f) => [f.status, f.sourceId, f.sourceVersion, f.properties['id']]), undo: window.editor.store.canUndo() };
+  });
+  expect(after).toEqual({ fs: [['original', 1, '501', 1], ['original', 2, '502', 2], ['original', 10, '500', 10]], undo: false });
+  // Al guardar otra vez se envía la versión nueva
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'red.tuberias')!;
+    const f = window.editor.store.getFeatures(l.id).find((x) => x.sourceId === 10)!;
+    window.editor.store.transact('editar', (tx) => tx.setProperties(l.id, f.id, { codigo: 'T-10' }));
+  });
+  page.once('dialog', (d) => void d.accept());
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(state.saves.at(-1)).toMatchObject({ insert: [], update: [{ id: 10, version: '500' }], delete: [] });
+});
+
 test('panel de capas: un botón para cada forma de añadir capas', async ({ page }) => {
   await ready(page);
   const labels = await page.locator('me-layer-panel header .tools button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));

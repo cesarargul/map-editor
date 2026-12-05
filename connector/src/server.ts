@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type pg from 'pg';
 import { newPairingCode, newToken, type ConnectionDef, type ConnectorOptions, type LocalStore } from './config.js';
-import { countItems, dbErrorMessage, estimatedExtent, listTables, openPool, postgisVersion, readItems, type GeoTable } from './db.js';
+import { ConflictError, countItems, dbErrorMessage, estimatedExtent, isEditable, listTables, openPool, postgisVersion, readItems, writeTransaction, WriteError, type GeoTable, type WriteFeature } from './db.js';
 import { VERSION } from './version.js';
 
 interface Session {
@@ -25,12 +25,15 @@ class HttpError extends Error {
 const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
 const TABLES_CACHE_MS = 60 * 1000;
 const MAX_LIMIT = 10_000;
+/** Tamaño máximo de una petición de guardado (geometrías incluidas). */
+const MAX_WRITE_BYTES = 50 * 1024 * 1024;
 const CRS84 = 'http://www.opengis.net/def/crs/OGC/1.3/CRS84';
 const epsgUri = (srid: number) => `http://www.opengis.net/def/crs/EPSG/0/${srid}`;
 
 /**
  * Conector PostGIS: API de administración (estado, emparejamiento, conexiones, sesiones) y las tablas
- * de cada sesión como OGC API Features en `/ogc/{sesión}/…`. Solo lectura.
+ * de cada sesión como OGC API Features en `/ogc/{sesión}/…`. Se lee en transacciones de solo lectura;
+ * los cambios se guardan con `POST …/collections/{id}/transaction`, con los permisos del usuario.
  */
 export class Connector {
   readonly connections = new Map<string, ConnectionDef>();
@@ -107,12 +110,12 @@ export class Connector {
     res.end(body === null ? undefined : JSON.stringify(body));
   }
 
-  private async body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  private async body(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const c of req) {
       size += (c as Buffer).length;
-      if (size > 64 * 1024) throw new HttpError(413, 'Petición demasiado grande.');
+      if (size > limit) throw new HttpError(413, 'Petición demasiado grande.');
       chunks.push(c as Buffer);
     }
     try {
@@ -247,7 +250,7 @@ export class Connector {
 
   private async collectionJson(s: Session, t: GeoTable, base: string) {
     const extent = await estimatedExtent(s.pool, t);
-    const editable = !!t.primaryKey && (t.kind === 'r' || t.kind === 'p');
+    const editable = isEditable(t);
     const title = t.schema === 'public' ? t.table : `${t.schema}.${t.table}`;
     return {
       id: t.id,
@@ -257,7 +260,11 @@ export class Connector {
       crs: [CRS84, ...(t.srid > 0 && t.srid !== 4326 ? [epsgUri(t.srid)] : [])],
       ...(t.srid > 0 ? { storageCrs: t.srid === 4326 ? CRS84 : epsgUri(t.srid) } : {}),
       ...(extent ? { extent: { spatial: { bbox: [extent], crs: CRS84 } } } : {}),
-      links: [{ rel: 'items', type: 'application/geo+json', title: 'Entidades', href: `${base}/collections/${encodeURIComponent(t.id)}/items` }],
+      links: [
+        { rel: 'items', type: 'application/geo+json', title: 'Entidades', href: `${base}/collections/${encodeURIComponent(t.id)}/items` },
+        // Guardar cambios (altas, modificaciones y bajas en una transacción): extensión de este conector
+        ...(editable ? [{ rel: 'x-transaction', type: 'application/json', title: 'Guardar cambios', href: `${base}/collections/${encodeURIComponent(t.id)}/transaction` }] : []),
+      ],
       'x-geometryType': t.type,
       'x-srid': t.srid,
       'x-hasZ': t.hasZ,
@@ -267,7 +274,8 @@ export class Connector {
   }
 
   private async ogcRoute(req: IncomingMessage, res: ServerResponse, url: URL, token: string, rest: string[]): Promise<void> {
-    if (req.method !== 'GET') throw new HttpError(405, 'Método no permitido.');
+    const writing = rest.length === 3 && rest[0] === 'collections' && rest[2] === 'transaction';
+    if (req.method !== (writing ? 'POST' : 'GET')) throw new HttpError(405, 'Método no permitido.');
     const s = this.sessions.get(token);
     if (!s) throw new HttpError(401, 'La sesión no existe o ha caducado: vuelve a conectar.');
     s.lastUsed = Date.now();
@@ -278,7 +286,7 @@ export class Connector {
     if (!rest.length) {
       json({
         title: `${s.connection.name} (PostGIS)`,
-        description: `${s.connection.database} en ${s.connection.host}:${s.connection.port} · usuario ${s.user} · solo lectura`,
+        description: `${s.connection.database} en ${s.connection.host}:${s.connection.port} · usuario ${s.user} · los cambios se guardan con sus permisos`,
         links: [
           { rel: 'self', type: 'application/json', href: base },
           { rel: 'conformance', type: 'application/json', href: `${base}/conformance` },
@@ -299,6 +307,7 @@ export class Connector {
     }
     const t = tables.find((x) => x.id === rest[1]);
     if (!t) throw new HttpError(404, 'La colección no existe o no tienes permiso para leerla.');
+    if (writing) return this.transaction(req, res, s, t);
     if (rest.length === 2) {
       json(await this.collectionJson(s, t, base));
       return;
@@ -339,5 +348,38 @@ export class Connector {
       },
       'application/geo+json',
     );
+  }
+
+  /**
+   * Guarda los cambios de una colección: `{ insert: [], update: [], delete: [] }` con entidades GeoJSON en
+   * WGS84 (`id` y `version` en modificaciones y bajas). Todo o nada; responde con los id y versiones nuevos.
+   */
+  private async transaction(req: IncomingMessage, res: ServerResponse, s: Session, t: GeoTable): Promise<void> {
+    if (!isEditable(t)) throw new HttpError(403, t.primaryKey ? 'Es una vista: no se puede guardar en ella.' : 'La tabla no tiene clave primaria: no se puede guardar en ella.');
+    const b = await this.body(req, MAX_WRITE_BYTES);
+    const list = (k: string): WriteFeature[] => {
+      const v = b[k] ?? [];
+      if (!Array.isArray(v) || v.some((f) => !f || typeof f !== 'object')) throw new HttpError(400, `«${k}» debe ser una lista de entidades.`);
+      return v as WriteFeature[];
+    };
+    const tx = { insert: list('insert'), update: list('update'), delete: list('delete') };
+    if ([...tx.update, ...tx.delete].some((f) => f.id === undefined || f.id === null)) throw new HttpError(400, 'Las modificaciones y bajas necesitan el id de la entidad.');
+    try {
+      const r = await writeTransaction(s.pool, t, tx);
+      s.tables = undefined; // la extensión estimada puede haber cambiado
+      this.send(req, res, 200, r);
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        this.send(req, res, 409, { error: err.message, conflicts: err.conflicts });
+        return;
+      }
+      if (err instanceof WriteError) {
+        const { status } = dbErrorMessage(err.cause, true);
+        this.send(req, res, status === 500 ? 400 : status, { error: err.message, op: err.op, index: err.index });
+        return;
+      }
+      const e = dbErrorMessage(err, true);
+      this.send(req, res, e.status, { error: e.message });
+    }
   }
 }

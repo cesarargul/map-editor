@@ -45,7 +45,7 @@ describe.skipIf(!DB)('conector PostGIS (con base de datos)', () => {
     await admin.query(`
       CREATE EXTENSION IF NOT EXISTS postgis;
       DROP SCHEMA IF EXISTS mepg_red CASCADE;
-      DROP TABLE IF EXISTS public.mepg_parcelas, public.mepg_arcos CASCADE;
+      DROP TABLE IF EXISTS public.mepg_parcelas, public.mepg_arcos, public.mepg_zonas CASCADE;
       DROP ROLE IF EXISTS mepg_lector;
       CREATE SCHEMA mepg_red;
       CREATE TABLE mepg_red.tuberias (id serial PRIMARY KEY, codigo text, diametro integer, instalada date, geom geometry(LineStringZ, 25830));
@@ -58,6 +58,7 @@ describe.skipIf(!DB)('conector PostGIS (con base de datos)', () => {
       INSERT INTO public.mepg_parcelas VALUES ('9872023VH5797S', 6400.5, '{"uso":"residencial"}', ST_Multi(ST_Transform(ST_GeomFromText('POLYGON((440010 4474010, 440090 4474010, 440090 4474090, 440010 4474090, 440010 4474010))', 25830), 4326)));
       CREATE TABLE public.mepg_arcos (id integer PRIMARY KEY, geom geometry(CircularString, 25830));
       INSERT INTO public.mepg_arcos VALUES (1, ST_GeomFromText('CIRCULARSTRING(440000 4474000, 440050 4474050, 440100 4474000)', 25830));
+      CREATE TABLE public.mepg_zonas (gid integer PRIMARY KEY, nombre text NOT NULL, geom geometry(MultiPolygon, 4326));
       CREATE VIEW mepg_red.grandes AS SELECT * FROM mepg_red.tuberias WHERE diametro > 200;
       CREATE ROLE mepg_lector LOGIN PASSWORD 'lector';
       GRANT USAGE ON SCHEMA mepg_red TO mepg_lector;
@@ -74,7 +75,7 @@ describe.skipIf(!DB)('conector PostGIS (con base de datos)', () => {
   afterAll(async () => {
     await connector?.close();
     server?.close();
-    await admin?.query('DROP SCHEMA IF EXISTS mepg_red CASCADE; DROP TABLE IF EXISTS public.mepg_parcelas, public.mepg_arcos; DROP ROLE IF EXISTS mepg_lector;');
+    await admin?.query('DROP SCHEMA IF EXISTS mepg_red CASCADE; DROP TABLE IF EXISTS public.mepg_parcelas, public.mepg_arcos, public.mepg_zonas; DROP ROLE IF EXISTS mepg_lector;');
     await admin?.end();
   });
 
@@ -153,6 +154,79 @@ describe.skipIf(!DB)('conector PostGIS (con base de datos)', () => {
     expect(parcela['id']).toBeUndefined();
   });
 
+  it('guardar: altas, modificaciones y bajas en una transacción, en el SRID y con la Z de la tabla', async () => {
+    const path = new URL(ogc).pathname;
+    const col = (await req(`${path}/collections/mepg_red.tuberias`)).body!;
+    const txUrl = new URL(col['links'].find((l: { rel: string }) => l.rel === 'x-transaction').href).pathname;
+    const before = (await req(`${path}/collections/mepg_red.tuberias/items`)).body!['features'] as Array<Record<string, any>>;
+    const [f1, , f3] = before;
+    const line = [[-3.71, 40.41, 655], [-3.709, 40.411, 656]];
+    const r = await req(txUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        // La clave la genera la base de datos: se ignora la copiada; texto a entero y a fecha
+        insert: [{ geometry: { type: 'LineString', coordinates: [[-3.7, 40.4], [-3.701, 40.401]] }, properties: { id: 1, codigo: 'T-004', diametro: '200', instalada: '2024-01-02', desconocida: 'x' } }],
+        update: [{ id: f1!['id'], version: f1!['version'], geometry: { type: 'LineString', coordinates: line }, properties: { ...f1!['properties'], codigo: 'T-001b' } }],
+        delete: [{ id: f3!['id'], version: f3!['version'] }],
+      }),
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ inserted: [{ id: 4 }], updated: [{ id: 1 }], deleted: 1 });
+    expect(r.body!['updated'][0]['version']).not.toBe(f1!['version']);
+    const rows = (await admin.query(`SELECT id, codigo, diametro, instalada::text, ST_SRID(geom) srid, ST_Z(ST_StartPoint(geom)) z FROM mepg_red.tuberias ORDER BY id`)).rows;
+    expect(rows).toEqual([
+      { id: 1, codigo: 'T-001b', diametro: 300, instalada: '2010-05-01', srid: 25830, z: 655 },
+      { id: 2, codigo: 'T-002', diametro: 160, instalada: null, srid: 25830, z: 650 },
+      { id: 4, codigo: 'T-004', diametro: 200, instalada: '2024-01-02', srid: 25830, z: 0 },
+    ]);
+    // La geometría vuelve igual (ida y vuelta por EPSG:25830)
+    const back = (await req(`${path}/collections/mepg_red.tuberias/items`)).body!['features'][0];
+    expect(back['geometry']['coordinates'][1][0]).toBeCloseTo(-3.709, 7);
+    expect(back['version']).toBe(r.body!['updated'][0]['version']);
+
+    // Versión antigua: conflicto y no se guarda nada (tampoco el alta)
+    const stale = await req(txUrl, { method: 'POST', body: JSON.stringify({ insert: [{ geometry: null, properties: { codigo: 'T-005' } }], update: [{ id: 1, version: f1!['version'], properties: { codigo: 'otra' } }], delete: [{ id: 3, version: f3!['version'] }] }) });
+    expect(stale.status).toBe(409);
+    expect(stale.body!['conflicts']).toEqual([
+      { op: 'delete', index: 0, id: 3, deleted: true },
+      { op: 'update', index: 0, id: 1, deleted: false },
+    ]);
+    expect((await admin.query(`SELECT count(*)::int n FROM mepg_red.tuberias WHERE codigo IN ('T-005', 'otra')`)).rows[0].n).toBe(0);
+
+    // Geometría de otro tipo: error con la entidad que lo causa
+    const bad = await req(txUrl, { method: 'POST', body: JSON.stringify({ insert: [{ geometry: { type: 'LineString', coordinates: [[-3.7, 40.4], [-3.7, 40.5]] }, properties: {} }, { geometry: { type: 'Point', coordinates: [-3.7, 40.4] }, properties: {} }] }) });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ op: 'insert', index: 1 });
+    expect(bad.body!['error']).toContain('no es del tipo de la columna');
+    expect((await admin.query('SELECT count(*)::int n FROM mepg_red.tuberias')).rows[0].n).toBe(3);
+  });
+
+  it('guardar: polígono a multipolígono, clave sin valor por defecto, obligatorios y tablas no editables', async () => {
+    const path = new URL(ogc).pathname;
+    const zonas = `${path}/collections/public.mepg_zonas/transaction`;
+    const poly = { type: 'Polygon', coordinates: [[[-3.7, 40.4], [-3.69, 40.4], [-3.69, 40.41], [-3.7, 40.4]]] };
+    const ok = await req(zonas, { method: 'POST', body: JSON.stringify({ insert: [{ geometry: poly, properties: { gid: 7, nombre: 'Centro' } }] }) });
+    expect(ok.status).toBe(200);
+    expect(ok.body!['inserted'][0]['id']).toBe(7);
+    expect((await admin.query('SELECT GeometryType(geom) t FROM public.mepg_zonas')).rows[0].t).toBe('MULTIPOLYGON');
+    const sinNombre = await req(zonas, { method: 'POST', body: JSON.stringify({ insert: [{ geometry: poly, properties: { gid: 8 } }] }) });
+    expect(sinNombre.status).toBe(400);
+    expect(sinNombre.body!['error']).toBe('El campo «nombre» es obligatorio.');
+    const repetida = await req(zonas, { method: 'POST', body: JSON.stringify({ insert: [{ geometry: poly, properties: { gid: 7, nombre: 'Otra' } }] }) });
+    expect(repetida.status).toBe(409);
+    expect((await req(`${path}/collections/public.mepg_parcelas/transaction`, { method: 'POST', body: '{}' })).status).toBe(403);
+    expect((await req(`${path}/collections/mepg_red.grandes/transaction`, { method: 'POST', body: '{}' })).status).toBe(403);
+    expect((await req(`${path}/collections/public.mepg_zonas/items`, { method: 'POST', body: '{}' })).status).toBe(405);
+    // Solo atributos: la geometría que se leyó se conserva tal cual (sin deriva y con sus curvas)
+    const before = (await admin.query('SELECT ST_AsText(geom) g FROM mepg_red.tuberias WHERE id = 2')).rows[0].g;
+    const t2 = (await req(`${path}/collections/mepg_red.tuberias/items`)).body!['features'].find((f: { id: number }) => f.id === 2);
+    expect((await req(`${path}/collections/mepg_red.tuberias/transaction`, { method: 'POST', body: JSON.stringify({ update: [{ ...t2, properties: { ...t2.properties, codigo: 'T-002b' } }] }) })).status).toBe(200);
+    expect((await admin.query('SELECT codigo, ST_AsText(geom) g FROM mepg_red.tuberias WHERE id = 2')).rows[0]).toEqual({ codigo: 'T-002b', g: before });
+    const arc = (await req(`${path}/collections/public.mepg_arcos/items`)).body!['features'][0];
+    expect((await req(`${path}/collections/public.mepg_arcos/transaction`, { method: 'POST', body: JSON.stringify({ update: [arc] }) })).status).toBe(200);
+    expect((await admin.query('SELECT GeometryType(geom) t FROM public.mepg_arcos')).rows[0].t).toBe('CIRCULARSTRING');
+  });
+
   it('solo lectura y permisos de cada usuario', async () => {
     const c = (await req('/conexiones', { token })).body!['conexiones'][0];
     const s = await req(`/conexiones/${c.id}/sesion`, { method: 'POST', token, body: JSON.stringify({ usuario: 'mepg_lector', contrasena: 'lector' }) });
@@ -162,5 +236,9 @@ describe.skipIf(!DB)('conector PostGIS (con base de datos)', () => {
     expect(cols.map((x) => x.id)).toEqual(['mepg_red.tuberias']); // solo lo que puede leer
     expect((await req(`${path}/collections/public.mepg_parcelas/items`)).status).toBe(404);
     expect((await req('/ogc/sesion-falsa/collections')).status).toBe(401);
+    // Sin permiso de modificación: mensaje claro y nada guardado
+    const w = await req(`${path}/collections/mepg_red.tuberias/transaction`, { method: 'POST', body: JSON.stringify({ delete: [{ id: 1 }] }) });
+    expect(w.status).toBe(403);
+    expect(w.body!['error']).toBe('No tienes permiso para modificar esa tabla.');
   });
 });

@@ -54,7 +54,7 @@ export interface NewLayerInput {
   id?: string;
   name: string;
   source: LayerSource;
-  features?: Array<{ geometry: Geometry | null; properties?: Record<string, unknown> | null; id?: string | number; status?: EditorFeature['status']; internalId?: string }>;
+  features?: Array<{ geometry: Geometry | null; properties?: Record<string, unknown> | null; id?: string | number; version?: string; status?: EditorFeature['status']; internalId?: string }>;
   fields?: FieldDef[];
   style?: Partial<LayerStyle>;
   visible?: boolean;
@@ -175,6 +175,7 @@ export class FeatureStore {
         properties: { ...(f.properties ?? {}) },
         status: f.status ?? 'original',
         ...(f.id !== undefined ? { sourceId: f.id } : {}),
+        ...(f.version !== undefined ? { sourceVersion: f.version } : {}),
       });
     }
     const info: LayerInfo = {
@@ -274,17 +275,30 @@ export class FeatureStore {
     return s;
   }
 
-  /** Marca todas las entidades como originales (p. ej. tras guardar en el servidor). */
-  commitChanges(layerId: string): void {
+  /**
+   * Marca todas las entidades como originales (p. ej. tras guardar en el servidor), con el id, la
+   * versión y los atributos que haya devuelto el servidor. Lo guardado ya no se puede deshacer: se
+   * quitan del historial las ediciones de esta capa.
+   */
+  commitChanges(layerId: string, saved: Record<string, { sourceId?: string | number; sourceVersion?: string; properties?: Record<string, unknown> }> = {}): void {
     const layer = this._layer(layerId);
     const ids: string[] = [];
     for (const [id, f] of layer.features) {
+      const s = saved[id];
       if (f.status === 'deleted') layer.features.delete(id);
-      else if (f.status !== 'original') f.status = 'original';
-      else continue;
+      else if (f.status !== 'original' || s) {
+        f.status = 'original';
+        if (s?.sourceId !== undefined) f.sourceId = s.sourceId;
+        if (s?.sourceVersion !== undefined) f.sourceVersion = s.sourceVersion;
+        if (s?.properties) f.properties = { ...f.properties, ...s.properties };
+      } else continue;
       ids.push(id);
     }
+    const keep = (e: HistoryEntry) => !e.features.some((c) => c.layerId === layerId) && !e.fields.some((c) => c.layerId === layerId);
+    this.undoStack = this.undoStack.filter(keep);
+    this.redoStack = this.redoStack.filter(keep);
     this.events.emit('features-changed', { layerId, featureIds: ids, reason: 'load' });
+    this.emitHistory();
   }
 
   // --- Transacciones e historial ---------------------------------------------------------
