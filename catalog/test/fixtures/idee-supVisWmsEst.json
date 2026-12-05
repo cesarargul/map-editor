@@ -1,0 +1,43 @@
+{
+ "datos": {
+  "est": [
+   {
+    "name": "IDEE",
+    "tot": 14,
+    "id": "OGE-8",
+    "cont": 0,
+    "idOrg": 177,
+    "listorg": [
+     {
+      "listserv": [
+       {
+        "capa": "https://wms-potencial-solar.idee.es/potencial-solar?request=GetCapabilities&service=WMS",
+        "name": "Potencial solar",
+        "url": "https://wms-potencial-solar.idee.es/potencial-solar",
+        "clase": "contenidoClaro"
+       },
+       {
+        "capa": "https://wms-spainbybike.idee.es/spainbybike?request=GetCapabilities&service=WMS",
+        "name": "Spain by Bike",
+        "url": "https://wms-spainbybike.idee.es/spainbybike",
+        "clase": "g-bg-orange-opacity-0_1"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "Ministerio de Agricultura, Pesca y Alimentación (MAPA)",
+    "tot": 35,
+    "id": "OGE-1",
+    "cont": 1,
+    "idOrg": 179,
+    "listorg": [
+     {
+      "listserv": []
+     }
+    ]
+   }
+  ]
+ }
+}

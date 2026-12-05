@@ -1,0 +1,42 @@
+{
+ "datos": {
+  "loc": [
+   {
+    "name": "Andalucía",
+    "tot": 35,
+    "id": "CAU-1",
+    "cont": 0,
+    "idOrg": 1,
+    "listorg": [
+     {
+      "name": "Almería",
+      "tot": 1,
+      "id": "PRV-4",
+      "idOrg": 114,
+      "listserv": [
+       {
+        "capa": "http://gis.aytoroquetas.org/ServidorWMSRoquetas/ogcwebservice?request=GetCapabilities&service=WMS",
+        "name": "Municipio - Roquetas de Mar | Cartografía básica (Ayuntamiento de Roquetas de Mar)",
+        "id": "SRV-1229",
+        "url": "http://gis.aytoroquetas.org/ServidorWMSRoquetas/ogcwebservice",
+        "clase": "contenidoClaro"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "Aragón",
+    "tot": 2,
+    "id": "CAU-2",
+    "cont": 1,
+    "idOrg": 2,
+    "listorg": [
+     {
+      "listserv": []
+     }
+    ]
+   }
+  ]
+ }
+}

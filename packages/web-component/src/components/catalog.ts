@@ -180,7 +180,7 @@ export class MeCatalogDialog extends EditorConsumer {
         <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
       </header>
       <div class="search">
-        <input type="search" placeholder="Buscar capas: ortofoto, catastro, ríos, geología…" aria-label="Buscar en el catálogo" .value=${this.query} @input=${(e: Event) => (this.query = (e.target as HTMLInputElement).value)} />
+        <input type="search" placeholder="Buscar capas: ortofoto, catastro, ríos, geología…" aria-label="Buscar en el catálogo" .value=${this.query} @input=${this.onInput} />
         <div class="kinds" role="group" aria-label="Tipo de servicio">
           ${([null, 'wms', 'wmts'] as const).map((k) => html`<button class="outline" aria-pressed=${this.kind === k} @click=${() => (this.kind = k)}>${k ? k.toUpperCase() : 'Todos'}</button>`)}
         </div>
@@ -217,6 +217,20 @@ export class MeCatalogDialog extends EditorConsumer {
       <span><span class="kind">${kind}</span>${l.title}<small>${s.title} · ${s.organism}${l.queryable ? ' · consultable' : ''}</small></span>
       <button class="primary" aria-label=${`Añadir la capa ${l.title} (${s.title})`} @click=${() => this.open({ kind: s.kind, url: s.url, layer: l.name })}>${icons.plus} Añadir</button>
     </li>`;
+  }
+
+  private inputTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Con miles de servicios se busca al dejar de escribir, no en cada tecla. */
+  private onInput = (e: Event) => {
+    const v = (e.target as HTMLInputElement).value;
+    clearTimeout(this.inputTimer);
+    this.inputTimer = setTimeout(() => (this.query = v), 150);
+  };
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    clearTimeout(this.inputTimer);
   }
 
   private open(detail: OpenServiceDetail) {

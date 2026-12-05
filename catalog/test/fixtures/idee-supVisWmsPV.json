@@ -1,0 +1,48 @@
+{
+ "datos": {
+  "pve": [
+   {
+    "name": "FRANCIA",
+    "tot": 37,
+    "id": "PAI-2",
+    "cont": 0,
+    "idOrg": 230,
+    "listserv": [
+     {
+      "capa": "https://data.geopf.fr/wms-v/ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities",
+      "name": "Biotopos de especies protegidas",
+      "url": "https://data.geopf.fr/wms-v/ows",
+      "clase": "contenidoClaro"
+     },
+     {
+      "capa": "https://data.geopf.fr/wms-v/ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities",
+      "name": "Bosques públicos",
+      "url": "https://data.geopf.fr/wms-v/ows",
+      "clase": "g-bg-orange-opacity-0_1"
+     }
+    ]
+   },
+   {
+    "name": "PORTUGAL",
+    "tot": 26,
+    "id": "PAI-3",
+    "cont": 1,
+    "idOrg": 231,
+    "listserv": [
+     {
+      "capa": "https://geoservices.madeira.gov.pt/geoserver/AU_UnidadesAdministrativas_BARAM2020/wms?VERSION=1.3.0&REQUEST=GetCapabilities&SERVICE=WMS",
+      "name": "Base Administrativa da Região Autónoma da Madeira ",
+      "url": "https://geoservices.madeira.gov.pt/geoserver/AU_UnidadesAdministrativas_BARAM2020/wms",
+      "clase": "contenidoClaro"
+     },
+     {
+      "capa": "https://sig.lneg.pt/server/services/RecursosHidro/MapServer/WMSServer?request=GetCapabilities&service=WMS",
+      "name": "Base de Dados de Recursos Hidrogeológicos Portugueses",
+      "url": "https://sig.lneg.pt/server/services/RecursosHidro/MapServer/WMSServer",
+      "clase": "g-bg-orange-opacity-0_1"
+     }
+    ]
+   }
+  ]
+ }
+}
