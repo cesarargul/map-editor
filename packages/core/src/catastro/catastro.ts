@@ -129,6 +129,17 @@ function serviceError(doc: Document): string | null {
   return errs.length ? errs.join(' ') : null;
 }
 
+/**
+ * Mensaje de una respuesta de error del Catastro (`<error type="…">Peticion denegada. Ha superado el
+ * limite de peticiones por hora.</error>`, con HTTP 403), para mostrarlo en lugar del código HTTP.
+ */
+export function catastroErrorText(body: string): string | null {
+  const m = /<error\b[^>]*>([^<]{1,400})<\/error>/i.exec(body);
+  const msg = m?.[1]?.replace(/\s+/g, ' ').trim();
+  if (!msg) return null;
+  return /l[ií]mite de peticiones/i.test(msg) ? `El Catastro ha limitado las consultas desde esta conexión (demasiadas peticiones en una hora). Prueba más tarde.` : msg;
+}
+
 /** Referencia catastral de un elemento con `<pc1>`/`<pc2>` (y `<car>`, `<cc1>`, `<cc2>` si es de inmueble). */
 function rcOf(el: Element | null): string {
   if (!el) return '';

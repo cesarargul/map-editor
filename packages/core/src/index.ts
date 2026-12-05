@@ -85,6 +85,7 @@ export {
   type ConnectorOs,
 } from './postgis/connector.js';
 export {
+  catastroErrorText,
   isCatastroUrl,
   normalizeRc,
   parcelRc,

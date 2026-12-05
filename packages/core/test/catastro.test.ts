@@ -2,6 +2,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { describe, expect, it } from 'vitest';
 import {
   buildingWfsUrl,
+  catastroErrorText,
   facadePhotoUrl,
   isCatastroUrl,
   parcelWfsUrl,
@@ -148,5 +149,11 @@ describe('Catastro', () => {
     expect((f.geometry.coordinates as number[][][])[0]![0]).toEqual([-3.7038, 40.4168]);
     expect(parseParcel('<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0"/>')).toBeNull();
     expect(parseBuildings(BUILDING)).toEqual([{ use: 'Residencial', condition: 'En uso', year: 1965, floorsAbove: 6, floorsBelow: null, dwellings: 10, units: 12, area: 1450 }]);
+  });
+
+  it('respuesta de error del Catastro (límite de peticiones por hora)', () => {
+    expect(catastroErrorText('<error type="X 6 - 1.2.3.4 "> Peticion denegada. Ha superado el limite de peticiones por hora.</error>')).toMatch(/limitado las consultas/);
+    expect(catastroErrorText('<error type="X">Servicio en mantenimiento</error>')).toBe('Servicio en mantenimiento');
+    expect(catastroErrorText('<html>Forbidden</html>')).toBeNull();
   });
 });

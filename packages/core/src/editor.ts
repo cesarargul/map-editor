@@ -31,7 +31,7 @@ import { DrawTool } from './tools/draw.js';
 import { MeasureTool } from './tools/measure.js';
 import { InfoTool } from './tools/info.js';
 import { parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
-import { buildingWfsUrl, facadePhotoUrl, isCatastroUrl, parcelRc, parcelWfsUrl, parseBuildings, parseParcel, parsePropertyData, parseRcAtPoint, propertyDataUrl, rcAtPointUrl, rcNearPointUrl, sedeFichaUrl, sedeMapUrl, type CatastroInfo } from './catastro/catastro.js';
+import { buildingWfsUrl, catastroErrorText, facadePhotoUrl, isCatastroUrl, parcelRc, parcelWfsUrl, parseBuildings, parseParcel, parsePropertyData, parseRcAtPoint, propertyDataUrl, rcAtPointUrl, rcNearPointUrl, sedeFichaUrl, sedeMapUrl, type CatastroInfo } from './catastro/catastro.js';
 import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
@@ -695,7 +695,10 @@ export class MapEditor {
     const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
     const get = async (via: boolean) => {
       const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
-      if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      if (!res.ok) {
+        const msg = catastroErrorText(await res.text().catch(() => ''));
+        throw new Error(msg ?? `El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      }
       return res.text();
     };
     if (canProxy && this.wmsProxyMode === 'always') return get(true);
