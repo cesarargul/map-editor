@@ -176,12 +176,13 @@ export class MeGeometryMenu extends EditorConsumer {
         )}
         ${this.distanceItem('offset', 'offset', 'Desplazar en paralelo…', ed.getOffsetAvailability(), 'Crea (o mueve) una paralela de las líneas seleccionadas a la distancia que indiques.')}
         ${this.distanceItem('buffer', 'buffer', 'Zona de influencia (buffer)…', ed.getBufferAvailability(), 'Crea polígonos a una distancia de la selección (en polígonos, una distancia negativa los encoge).')}
+        ${this.distanceItem('centerline', 'centerline', 'Ejes de polígonos…', ed.getCenterlineAvailability(), 'Crea la línea central de los polígonos alargados seleccionados (calles, ríos, canales…).')}
       </ul>
     </div>`;
   }
 
   /** Opción que pide una distancia en un diálogo (paralela, zona de influencia). */
-  private distanceItem(kind: 'offset' | 'buffer', icon: keyof typeof icons, label: string, reason: string | null, help: string) {
+  private distanceItem(kind: 'offset' | 'buffer' | 'centerline', icon: keyof typeof icons, label: string, reason: string | null, help: string) {
     return html`<li>
       <button
         class="item"

@@ -1398,6 +1398,58 @@ test('Desplazar en paralelo y Zona de influencia desde el menú, con deshacer', 
   await expect.poll(() => featureCount(page, 'parcelas')).toBe(3);
 });
 
+test('Ejes de polígonos desde el menú: una calle en T da tres tramos, o solo el eje principal, en una capa nueva', async ({ page }) => {
+  // Calle en T (ancho 10 m) en metros alrededor de Madrid, y una línea para el aviso
+  const ids = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const t = [[0, 0], [200, 0], [200, 10], [105, 10], [105, 100], [95, 100], [95, 10], [0, 10], [0, 0]].map(([x, y]) => ll(x!, y!));
+    const calles = window.editor.createLayer('Calles', 'Polygon', { fields: [{ name: 'nombre', type: 'string' }] });
+    const lineas = window.editor.createLayer('Bordillos', 'LineString');
+    const [ref] = window.editor.applyEdit({ label: 'prueba', add: [{ layerId: calles.id, geometry: { type: 'Polygon', coordinates: [t] }, properties: { nombre: 'Calle Mayor' } }] });
+    const [line] = window.editor.applyEdit({ label: 'prueba', add: [{ layerId: lineas.id, geometry: { type: 'LineString', coordinates: [ll(0, -5), ll(200, -5)] }, properties: {} }] });
+    window.editor.fitBounds(window.mapEditorCore.bbox({ type: 'Polygon', coordinates: [t] }), 40);
+    return { ref: ref!, line: line! };
+  });
+  const openMenu = () => page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  const item = page.locator('me-geometry-menu button[data-action="centerline"]');
+
+  // Con una línea seleccionada no se puede
+  await page.evaluate((r) => window.editor.setSelection([r]), ids.line);
+  await openMenu();
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText('Solo se pueden sacar ejes de polígonos');
+  await page.keyboard.press('Escape');
+
+  await page.evaluate((r) => window.editor.setSelection([r]), ids.ref);
+  await openMenu();
+  await item.click();
+  const dlg = page.locator('me-centerline-dialog');
+  await expect(dlg).toContainText('1 polígono');
+  await dlg.locator('button.primary').click();
+  await expect(dlg).toHaveCount(0);
+  const axes = () =>
+    page.evaluate(() => {
+      const l = window.editor.getLayers().find((x) => x.name === 'Ejes · Calles');
+      if (!l) return null;
+      const f = window.editor.store.getFeatures(l.id).filter((x) => x.status !== 'deleted');
+      return { kind: l.geometryKind, n: f.length, nombre: f[0]?.properties['nombre'], type: f[0]?.geometry?.type, parts: f[0]?.geometry?.type === 'MultiLineString' ? f[0].geometry.coordinates.length : 1 };
+    });
+  expect(await axes()).toEqual({ kind: 'LineString', n: 1, nombre: 'Calle Mayor', type: 'MultiLineString', parts: 3 });
+
+  // Deshacer quita el eje; con «solo el eje principal», una sola línea
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect.poll(async () => (await axes())?.n).toBe(0);
+  await page.evaluate((r) => window.editor.setSelection([r]), ids.ref);
+  await openMenu();
+  await item.click();
+  await dlg.locator('#target').selectOption({ label: 'Ejes · Calles' });
+  await dlg.locator('#main').check();
+  await dlg.locator('button.primary').click();
+  await expect.poll(axes).toEqual({ kind: 'LineString', n: 1, nombre: 'Calle Mayor', type: 'LineString', parts: 1 });
+});
+
 // --- Servicios WMS -----------------------------------------------------------------------------
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');

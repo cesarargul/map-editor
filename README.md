@@ -311,7 +311,7 @@ Mientras se dibuja una línea o un polígono, o se continúa una línea, la barr
 
 Se confirma con Intro o con *+*. En el PC basta con empezar a teclear un número con el foco en el mapa. API: `editor.addVertexByDistance(distancia, rumbo?)`.
 
-## Desplazar en paralelo y zona de influencia
+## Desplazar en paralelo, zona de influencia y ejes
 
 En «Sobre la selección» del menú «Geometría»:
 - **Desplazar en paralelo…** (líneas): crea una paralela a la distancia indicada. Si es positiva queda a la izquierda según el sentido de la línea; si es negativa, a la derecha. En los vértices los tramos se prolongan hasta cortarse, con chaflán en ángulos muy agudos. Por defecto crea copias con los mismos atributos; desmarcando la opción, mueve las originales. Conserva la Z.
@@ -320,7 +320,14 @@ En «Sobre la selección» del menú «Geometría»:
   - Se pueden fundir en un solo polígono, que queda sin atributos.
   - Se puede elegir el número de segmentos de las curvas.
 
-API: `offsetSelection({ distance, keepOriginal })`, `bufferSelection({ distance, segments, dissolve, targetLayerId })`, y las funciones puras `offsetLine` y `bufferGeometry`.
+- **Ejes de polígonos…:** crea la línea central de los polígonos alargados seleccionados (calles, ríos, canales…). Es el esqueleto del polígono, calculado con el diagrama de Voronoi de su borde:
+  - **Ramas cortas.** Se quitan las ramas sueltas de menos de la longitud indicada. En automático es 1,5 veces el ancho medio del polígono: así desaparecen las que van hacia las esquinas y se mantienen los cruces con otras calles. Un cruce en T da tres tramos.
+  - **Solo el eje principal.** Deja únicamente el eje más largo de cada polígono, sin ramificaciones.
+  - **Prolongar hasta el borde.** Está activado por defecto: los extremos sueltos llegan hasta el borde del polígono.
+  - **Dónde se guarda.** En una capa nueva de líneas con los campos de origen, o en una capa de líneas que ya exista (los atributos pasan por nombre). Cada polígono da una entidad, que es una multilínea si tiene varios tramos.
+  - **Límites.** Un polígono con huecos (una rotonda, por ejemplo) da un eje cerrado alrededor del hueco. En formas que no son alargadas, como un cuadrado o un círculo, el resultado tiene poco sentido. Los ejes no llevan Z.
+
+API: `offsetSelection({ distance, keepOriginal })`, `bufferSelection({ distance, segments, dissolve, targetLayerId })`, `centerlineSelection({ minBranch, mainOnly, extend, targetLayerId })`, y las funciones puras `offsetLine`, `bufferGeometry` y `centerline`.
 
 ## Copiar y pegar entre capas
 
