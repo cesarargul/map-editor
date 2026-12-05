@@ -1409,7 +1409,7 @@ test('Ejes de polígonos desde el menú: una calle en T da tres tramos, o solo e
     const lineas = window.editor.createLayer('Bordillos', 'LineString');
     const [ref] = window.editor.applyEdit({ label: 'prueba', add: [{ layerId: calles.id, geometry: { type: 'Polygon', coordinates: [t] }, properties: { nombre: 'Calle Mayor' } }] });
     const [line] = window.editor.applyEdit({ label: 'prueba', add: [{ layerId: lineas.id, geometry: { type: 'LineString', coordinates: [ll(0, -5), ll(200, -5)] }, properties: {} }] });
-    window.editor.fitBounds(window.mapEditorCore.bbox({ type: 'Polygon', coordinates: [t] }), 40);
+    window.editor.map.fitBounds(window.mapEditorCore.bbox({ type: 'Polygon', coordinates: [t] }) as [number, number, number, number], { padding: 40, animate: false });
     return { ref: ref!, line: line! };
   });
   const openMenu = () => page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
