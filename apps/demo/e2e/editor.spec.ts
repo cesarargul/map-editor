@@ -2053,3 +2053,83 @@ test('Catálogo: si no se puede descargar, lo dice', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.locator('me-catalog-dialog')).toHaveCount(0);
 });
+
+test('Información sobre el Catastro: referencia, inmuebles, edificio, foto, enlaces a la Sede y cargar la parcela', async ({ page }) => {
+  const asked: string[] = [];
+  const xml = (body: string) => ({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/xml; charset=utf-8' }, body });
+  const ns = 'xmlns="http://www.catastro.meh.es/"';
+  const rcXml = (car: string, c1: string, c2: string) => `<rc><pc1>9872023</pc1><pc2>VH5797S</pc2><car>${car}</car><cc1>${c1}</cc1><cc2>${c2}</cc2></rc>`;
+  await page.context().route('https://ovc.catastro.meh.es/**', (r) => {
+    const u = new URL(r.request().url());
+    asked.push(u.toString());
+    const p = u.pathname;
+    if (p.endsWith('Consulta_RCCOOR'))
+      return r.fulfill(xml(`<consulta_coordenadas ${ns}><coordenadas><coord><pc><pc1>9872023</pc1><pc2>VH5797S</pc2></pc><ldt>CL MAYOR 1 MADRID (MADRID)</ldt></coord></coordenadas></consulta_coordenadas>`));
+    if (p.endsWith('Consulta_DNPRC')) {
+      const rc = u.searchParams.get('RC')!;
+      if (rc.length === 14)
+        return r.fulfill(
+          xml(`<consulta_dnp ${ns}><lrcdnp>
+            <rcdnp>${rcXml('0001', 'W', 'X')}<dt><locs><lous><lourb><loint><es>1</es><pt>01</pt><pu>A</pu></loint></lourb></lous></locs></dt></rcdnp>
+            <rcdnp>${rcXml('0002', 'E', 'M')}<dt><locs><lous><lourb><loint><es>1</es><pt>01</pt><pu>B</pu></loint></lourb></lous></locs></dt></rcdnp>
+          </lrcdnp></consulta_dnp>`),
+        );
+      return r.fulfill(
+        xml(`<consulta_dnp ${ns}><bico><bi><idbi><cn>UR</cn>${rcXml('0002', 'E', 'M')}</idbi><ldt>CL MAYOR 1 Es:1 Pl:01 Pt:B MADRID (MADRID)</ldt><debi><luso>Residencial</luso><sfc>95</sfc><cpt>4,250000</cpt><ant>1965</ant></debi></bi>
+          <lcons><cons><lcd>VIVIENDA</lcd><dfcons><stl>80</stl></dfcons></cons><cons><lcd>ELEMENTOS COMUNES</lcd><dfcons><stl>15</stl></dfcons></cons></lcons></bico></consulta_dnp>`),
+      );
+    }
+    if (p.endsWith('wfsBU.aspx'))
+      return r.fulfill(
+        xml(`<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:bu="http://inspire.jrc.ec.europa.eu/schemas/bu-ext2d/2.0"><wfs:member><bu:Building>
+          <bu:conditionOfConstruction>functional</bu:conditionOfConstruction><bu:currentUse>1_residential</bu:currentUse><bu:numberOfDwellings>10</bu:numberOfDwellings><bu:numberOfFloorsAboveGround>6</bu:numberOfFloorsAboveGround>
+        </bu:Building></wfs:member></wfs:FeatureCollection>`),
+      );
+    if (p.endsWith('wfsCP.aspx'))
+      return r.fulfill(
+        xml(`<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:cp="http://inspire.ec.europa.eu/schemas/cp/4.0"><wfs:member><cp:CadastralParcel>
+          <cp:areaValue uom="m2">640</cp:areaValue><cp:geometry><gml:MultiSurface><gml:surfaceMember><gml:Surface><gml:patches><gml:PolygonPatch><gml:exterior><gml:LinearRing>
+          <gml:posList>40.4168 -3.7038 40.4168 -3.7030 40.4174 -3.7030 40.4174 -3.7038 40.4168 -3.7038</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch></gml:patches></gml:Surface></gml:surfaceMember></gml:MultiSurface></cp:geometry>
+          <cp:label>23</cp:label><cp:nationalCadastralReference>9872023VH5797S</cp:nationalCadastralReference></cp:CadastralParcel></wfs:member></wfs:FeatureCollection>`),
+      );
+    if (/GetFeatureInfo/i.test(u.search)) return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html' }, body: '<html><body>9872023VH5797S</body></html>' });
+    // GetMap y foto de fachada
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'image/png' }, body: PNG });
+  });
+  await page.evaluate(() => {
+    window.editor.map.jumpTo({ center: [-3.7034, 40.4171], zoom: 17 });
+    window.editor.addWmsLayer({ title: 'Catastro', url: 'https://ovc.catastro.meh.es/Cartografia/WMS/ServidorWMS.aspx', version: '1.1.1', layers: ['Catastro'], styles: [''], format: 'image/png', transparent: true, crs: 'EPSG:3857', useProxy: false } as never);
+  });
+
+  await identifyAtCenter(page);
+  const sec = page.locator('me-feature-info section[data-catastro]');
+  await expect(sec).toContainText('9872023VH5797S');
+  // Enlaces a la Sede en una pestaña nueva
+  const ficha = sec.locator('a', { hasText: 'Ficha en la Sede' });
+  await expect(ficha).toHaveAttribute('href', 'https://www1.sedecatastro.gob.es/CYCBienInmueble/OVCListaBienes.aspx?rc1=9872023&rc2=VH5797S');
+  await expect(ficha).toHaveAttribute('target', '_blank');
+  await expect(sec.locator('a', { hasText: 'mapa de la Sede' })).toHaveAttribute('href', /refcat=9872023VH5797S/);
+  // División horizontal: lista de inmuebles; el edificio, del WFS INSPIRE
+  await expect(sec).toContainText('2 inmuebles en la parcela');
+  await expect(sec.locator('details', { hasText: 'Edificio' })).toContainText('Viviendas');
+  await expect(sec.locator('details', { hasText: 'Edificio' })).toContainText('10');
+  await expect(sec.locator('img')).toHaveAttribute('src', /RecuperarFotoFachadaGet\?ReferenciaCatastral=9872023VH5797S/);
+
+  // Elegir un inmueble consulta sus datos sin perder la lista
+  await sec.locator('select[aria-label="Inmueble"]').selectOption('9872023VH5797S0002EM');
+  await expect(sec).toContainText('Residencial');
+  await expect(sec).toContainText('Urbano');
+  await expect(sec).toContainText('1965');
+  await expect(sec.locator('summary', { hasText: 'Construcciones (2)' })).toBeVisible();
+  await expect(sec.locator('select[aria-label="Inmueble"] option')).toHaveCount(3);
+  expect(asked.some((u) => u.includes('RC=9872023VH5797S0002EM'))).toBe(true);
+
+  // Cargar la parcela como capa: polígono con su referencia y superficie, seleccionado
+  await sec.locator('button', { hasText: 'Cargar la parcela como capa' }).click();
+  await expect.poll(() => page.evaluate(() => window.editor.getLayers().find((l) => l.name === 'Parcelas del Catastro')?.id ?? null)).not.toBeNull();
+  const f = await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'Parcelas del Catastro')!;
+    return window.editor.store.getFeatures(l.id).map((x) => ({ type: x.geometry?.type, props: x.properties }));
+  });
+  expect(f).toEqual([{ type: 'Polygon', props: { refcat: '9872023VH5797S', superficie: 640, etiqueta: '23' } }]);
+});
