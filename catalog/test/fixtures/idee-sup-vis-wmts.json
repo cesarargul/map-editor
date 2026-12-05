@@ -1,0 +1,156 @@
+{
+ "datos": {
+  "aut": [
+   {
+    "name": "Aragón",
+    "tot": 2,
+    "id": "CAU-2",
+    "cont": 0,
+    "idOrg": 2,
+    "listorg": [
+     {
+      "name": "Gobierno de Aragón",
+      "tot": 2,
+      "id": "OGA-6",
+      "idOrg": 25,
+      "listsuborg": [
+       {
+        "name": "Instituto Geográfico de Aragón",
+        "tot": 2,
+        "id": "SBA-90",
+        "idOrg": 102,
+        "listserv": [
+         {
+          "capa": "https://idearagon.aragon.es/geoserver/gwc/service/wmts?request=GetCapabilities&service=WMTS",
+          "name": "Cartografía del SIOSE",
+          "id": "SRV-3721",
+          "url": "https://idearagon.aragon.es/geoserver/gwc/service/wmts",
+          "clase": "contenidoClaro"
+         },
+         {
+          "capa": "https://idearagon.aragon.es/AragonFotoWMTS?request=GetCapabilities&service=WMTS",
+          "name": "WMTS Aragon Foto",
+          "id": "SRV-4629",
+          "url": "https://idearagon.aragon.es/AragonFotoWMTS",
+          "clase": "g-bg-orange-opacity-0_1"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "Canarias",
+    "tot": 1,
+    "id": "CAU-3",
+    "cont": 1,
+    "idOrg": 3,
+    "listorg": [
+     {
+      "name": "Fundación Observatorio Ambiental Granadilla",
+      "tot": 1,
+      "id": "OGA-3",
+      "idOrg": 22,
+      "listsuborg": [
+       {
+        "listserv": [
+         {
+          "capa": "http://ags.redmic.es:6080/arcgis/rest/services/Batimetrias/Batimetrias/MapServer/WMTS/1.0.0/WMTSCapabilities.xml?request=GetCapabilities&service=WMTS",
+          "name": "Batimetrías ",
+          "id": "SRV-3642",
+          "url": "http://ags.redmic.es:6080/arcgis/rest/services/Batimetrias/Batimetrias/MapServer/WMTS/1.0.0/WMTSCapabilities.xml",
+          "clase": "contenidoClaro"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "loc": [
+   {
+    "name": "Aragón",
+    "tot": 1,
+    "id": "CAU-2",
+    "cont": 0,
+    "idOrg": 2,
+    "listorg": [
+     {
+      "listserv": []
+     }
+    ]
+   },
+   {
+    "name": "Comunidad Foral de Navarra",
+    "tot": 1,
+    "id": "CAU-11",
+    "cont": 1,
+    "idOrg": 11,
+    "listorg": [
+     {
+      "listserv": []
+     }
+    ]
+   }
+  ],
+  "est": [
+   {
+    "name": "IDEE",
+    "tot": 8,
+    "id": "OGE-8",
+    "cont": 0,
+    "idOrg": 177,
+    "listorg": [
+     {
+      "listserv": [
+       {
+        "capa": "https://wmts-mde-dana.idee.es/dana?request=GetCapabilities&service=WMTS",
+        "name": "Modelos Digitales de Elevaciones de la DANA",
+        "url": "https://wmts-mde-dana.idee.es/dana",
+        "clase": "contenidoClaro"
+       },
+       {
+        "capa": "https://wmts-snczi.idee.es/wmts/riesgos-naturales/inundaciones?request=GetCapabilities&service=WMTS",
+        "name": "Peligrosidad por Inundación",
+        "url": "https://wmts-snczi.idee.es/wmts/riesgos-naturales/inundaciones",
+        "clase": "g-bg-orange-opacity-0_1"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "Ministerio de Transportes y Movilidad Sostenible",
+    "tot": 4,
+    "id": "OGE-3",
+    "cont": 1,
+    "idOrg": 180,
+    "listorg": [
+     {
+      "listserv": []
+     }
+    ]
+   }
+  ],
+  "pve": [
+   {
+    "name": "PRINCIPADO DE ANDORRA",
+    "tot": 1,
+    "id": "PAI-4",
+    "cont": 0,
+    "idOrg": 232,
+    "listserv": [
+     {
+      "capa": "https://www.ideandorra.ad/Serveis/gwc/service/wmts?request=GetCapabilities&service=WMTS",
+      "name": "Cartografia base y ortofoto 2012 (Govern d'Andorra)",
+      "id": "SRV-3146",
+      "url": "https://www.ideandorra.ad/Serveis/gwc/service/wmts",
+      "clase": "contenidoClaro"
+     }
+    ]
+   }
+  ]
+ }
+}

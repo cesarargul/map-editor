@@ -25,8 +25,8 @@ export interface CatalogService {
   /** Palabras clave para el buscador (temas, ámbito…). */
   keywords?: string[];
   layers: CatalogLayer[];
-  /** Cómo entró en el catálogo: a mano (`manual`) o propuesto por la IA y verificado (`ia`). */
-  origin?: 'manual' | 'ia';
+  /** Cómo entró en el catálogo: a mano (`manual`), propuesto por la IA y verificado (`ia`) o del directorio de la IDEE (`idee`). */
+  origin?: 'manual' | 'ia' | 'idee';
   /** Si la última recolección falló, el motivo (se conservan las capas de la anterior). */
   error?: string;
 }
@@ -66,7 +66,7 @@ export function wmsCatalogLayers(caps: WmsCapabilities): CatalogLayer[] {
     out.push({
       name: layer.name,
       title: layer.title,
-      ...(layer.abstract ? { abstract: clip(layer.abstract) } : {}),
+      ...(layer.abstract && layer.abstract.trim() !== layer.title.trim() ? { abstract: clip(layer.abstract) } : {}),
       ...(layer.queryable && caps.featureInfoUrl ? { queryable: true } : {}),
     });
   }
@@ -80,13 +80,13 @@ export function wmtsCatalogLayers(caps: WmtsCapabilities): CatalogLayer[] {
     .map((l) => ({
       name: l.identifier,
       title: l.title,
-      ...(l.abstract ? { abstract: clip(l.abstract) } : {}),
+      ...(l.abstract && l.abstract.trim() !== l.title.trim() ? { abstract: clip(l.abstract) } : {}),
       ...(l.infoFormats.length || l.infoResourceUrls.length ? { queryable: true } : {}),
     }));
 }
 
-/** Los resúmenes largos se recortan: el catálogo se descarga entero en el navegador. */
-const clip = (s: string, n = 280) => {
+/** Los resúmenes largos se recortan: el catálogo (miles de servicios) se descarga entero en el navegador. */
+const clip = (s: string, n = 160) => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
 };
@@ -99,6 +99,29 @@ export function foldText(s: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9ñ]+/g, ' ')
     .trim();
+}
+
+interface IndexedService {
+  text: string;
+  layers: Array<{ title: string; titleWords: string[]; own: string }>;
+}
+
+/** Textos normalizados de cada servicio, calculados una vez (con miles de servicios, buscar en cada tecla debe ser rápido). */
+const index = new WeakMap<CatalogService, IndexedService>();
+
+function indexed(service: CatalogService): IndexedService {
+  let i = index.get(service);
+  if (!i) {
+    i = {
+      text: foldText(`${service.title} ${service.organism} ${service.abstract ?? ''} ${(service.keywords ?? []).join(' ')}`),
+      layers: service.layers.map((l) => {
+        const title = foldText(l.title);
+        return { title, titleWords: title.split(' '), own: foldText(`${l.title} ${l.name} ${l.abstract ?? ''}`) };
+      }),
+    };
+    index.set(service, i);
+  }
+  return i;
 }
 
 /**
@@ -115,19 +138,19 @@ export function searchCatalog(catalog: ServiceCatalog, query: string, opts: { ki
   }
   const hits: CatalogHit[] = [];
   for (const service of services) {
-    const serviceText = foldText(`${service.title} ${service.organism} ${service.abstract ?? ''} ${(service.keywords ?? []).join(' ')}`);
+    const ix = indexed(service);
+    const serviceText = ix.text;
     // Servicio aún sin capas recolectadas: se busca por sus datos
     if (!service.layers.length) {
       if (words.every((w) => serviceText.includes(w))) hits.push({ service, layer: null, score: words.length });
       continue;
     }
-    for (const layer of service.layers) {
-      const title = foldText(layer.title);
-      const own = foldText(`${layer.title} ${layer.name} ${layer.abstract ?? ''}`);
+    for (const [li, layer] of service.layers.entries()) {
+      const { title, titleWords, own } = ix.layers[li]!;
       let score = 0;
       let ok = true;
       for (const w of words) {
-        if (title.split(' ').includes(w)) score += title.startsWith(w) ? 7 : 6;
+        if (titleWords.includes(w)) score += title.startsWith(w) ? 7 : 6;
         else if (title.includes(w)) score += 4;
         else if (own.includes(w)) score += 2;
         else if (serviceText.includes(w)) score += 1;

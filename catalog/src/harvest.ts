@@ -2,7 +2,10 @@ import { catalogServiceId, wmsCatalogLayers, wmtsCatalogLayers, type CatalogServ
 import { capabilitiesUrl, parseWmsCapabilities } from '../../packages/core/src/wms/capabilities.js';
 import { parseWmtsCapabilities, wmtsCapabilitiesUrl } from '../../packages/core/src/wmts/capabilities.js';
 
-/** Servicio de la lista de fuentes (`sources.json`). `origin: 'ia'`: lo propuso la búsqueda semanal con Claude. */
+/**
+ * Servicio de la lista de fuentes. `origin`: `manual` (en `sources.json`), `ia` (lo propuso la búsqueda
+ * semanal con Claude) o `idee` (del directorio de servicios de la IDEE).
+ */
 export interface CatalogSource {
   kind: 'wms' | 'wmts';
   url: string;
@@ -10,12 +13,15 @@ export interface CatalogSource {
   /** Título propio (si no, el del GetCapabilities). */
   title?: string;
   keywords?: string[];
-  origin?: 'manual' | 'ia';
+  origin?: 'manual' | 'ia' | 'idee';
 }
 
 export type Fetcher = (url: string) => Promise<string>;
 
-/** Descarga texto con un tiempo máximo y un reintento. */
+/**
+ * Descarga texto con un tiempo máximo. Reintenta una vez los fallos de red, pero no los que agotan
+ * el tiempo (con miles de servicios, esperar dos veces a los que no responden alarga mucho la recolección).
+ */
 export function httpFetcher(timeoutMs = 30000): Fetcher {
   return async (url) => {
     let last: unknown;
@@ -26,10 +32,58 @@ export function httpFetcher(timeoutMs = 30000): Fetcher {
         return await res.text();
       } catch (err) {
         last = err;
+        if (err instanceof Error && (err.name === 'TimeoutError' || /^HTTP 4/.test(err.message))) break;
       }
     }
+    if (last instanceof Error && last.name === 'TimeoutError') throw new Error(`sin respuesta en ${Math.round(timeoutMs / 1000)} s`);
     throw last instanceof Error ? last : new Error(String(last));
   };
+}
+
+const host = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+/**
+ * Ejecuta `fn` sobre cada elemento con `concurrency` tareas a la vez, pero como mucho `perHost` contra
+ * el mismo servidor (algunos organismos tienen cientos de servicios en un mismo servidor).
+ */
+export async function forEachLimited<T>(items: T[], key: (item: T) => string, fn: (item: T, index: number) => Promise<void>, concurrency: number, perHost: number): Promise<void> {
+  const queues = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    const k = key(it);
+    const q = queues.get(k);
+    if (q) q.push(i);
+    else queues.set(k, [i]);
+  });
+  const active = new Map<string, number>();
+  let running = 0;
+  return new Promise((resolve, reject) => {
+    const pump = () => {
+      if (!running && [...queues.values()].every((q) => !q.length)) return resolve();
+      for (const [k, q] of queues) {
+        while (running < concurrency && q.length && (active.get(k) ?? 0) < perHost) {
+          const i = q.shift()!;
+          running++;
+          active.set(k, (active.get(k) ?? 0) + 1);
+          fn(items[i]!, i).then(
+            () => {
+              running--;
+              active.set(k, active.get(k)! - 1);
+              pump();
+            },
+            reject,
+          );
+        }
+        if (running >= concurrency) break;
+      }
+    };
+    pump();
+  });
 }
 
 /** Lee el GetCapabilities de un servicio y lo convierte en entrada del catálogo. */
@@ -59,32 +113,36 @@ export interface HarvestReport {
  * Recolecta todos los servicios. Si uno falla, se conserva su entrada anterior (con el error),
  * para que un corte pasajero no lo saque del catálogo.
  */
-export async function buildCatalog(sources: CatalogSource[], previous: ServiceCatalog | null, fetcher: Fetcher, concurrency = 4): Promise<{ catalog: ServiceCatalog; report: HarvestReport }> {
+export async function buildCatalog(sources: CatalogSource[], previous: ServiceCatalog | null, fetcher: Fetcher, opts: { concurrency?: number; perHost?: number; onProgress?: (done: number, total: number) => void } = {}): Promise<{ catalog: ServiceCatalog; report: HarvestReport }> {
   const report: HarvestReport = { ok: [], failed: [], empty: [] };
   const prev = new Map((previous?.services ?? []).map((s) => [s.id, s]));
   const out: Array<CatalogService | null> = new Array(sources.length).fill(null);
-  let next = 0;
-  const worker = async () => {
-    while (next < sources.length) {
-      const i = next++;
-      const src = sources[i]!;
+  let done = 0;
+  await forEachLimited(
+    sources,
+    (s) => host(s.url),
+    async (src, i) => {
       try {
         const svc = await harvestService(src, fetcher);
         if (!svc.layers.length) {
           report.empty.push(src.url);
-          continue;
+          return;
         }
         out[i] = svc;
         report.ok.push(src.url);
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         report.failed.push({ url: src.url, error });
+        // Solo si tenía capas: un servicio que nunca ha respondido no se queda en el catálogo
         const old = prev.get(catalogServiceId(src.url));
-        if (old) out[i] = { ...old, organism: src.organism, error };
+        if (old?.layers.length) out[i] = { ...old, organism: src.organism, error };
+      } finally {
+        opts.onProgress?.(++done, sources.length);
       }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, sources.length) }, worker));
+    },
+    opts.concurrency ?? 24,
+    opts.perHost ?? 3,
+  );
   const services = out.filter((s): s is CatalogService => !!s).sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, 'es') || a.id.localeCompare(b.id));
   return { catalog: { version: 1, services }, report };
 }

@@ -1,7 +1,8 @@
 name: Catálogo de servicios
 
-# - Cada lunes (y a mano): pide el GetCapabilities de los servicios de catalog/sources.json y,
-#   si cambia el catálogo, abre o actualiza una PR con apps/demo/public/catalog.json.
+# - Cada lunes (y a mano): pide el GetCapabilities de los servicios de catalog/sources.json y de
+#   todos los WMS/WMTS del directorio de la IDEE y, si cambia el catálogo, abre o actualiza una PR
+#   con apps/demo/public/catalog.json.
 # - En las PR que cambian catalog/sources.json (p. ej. la búsqueda semanal de servicios nuevos
 #   con Claude): comprueba que los servicios nuevos responden; falla si alguno no vale.
 on:
@@ -44,6 +45,8 @@ jobs:
   collect:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # Unos 3.000 servicios (los de sources.json y todo el directorio de la IDEE)
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
