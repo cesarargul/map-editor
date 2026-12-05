@@ -31,6 +31,7 @@ import { DrawTool } from './tools/draw.js';
 import { MeasureTool } from './tools/measure.js';
 import { InfoTool } from './tools/info.js';
 import { parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
+import { buildingWfsUrl, facadePhotoUrl, isCatastroUrl, parcelRc, parcelWfsUrl, parseBuildings, parseParcel, parsePropertyData, parseRcAtPoint, propertyDataUrl, rcAtPointUrl, rcNearPointUrl, sedeFichaUrl, sedeMapUrl, type CatastroInfo } from './catastro/catastro.js';
 import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
@@ -126,7 +127,7 @@ export interface EditorEvents extends Record<string, unknown> {
    * Consulta de información (GetFeatureInfo) en un punto: primero con `loading` y sin resultados,
    * luego con los resultados de cada capa. `lngLat` es `null` cuando se cierra la consulta.
    */
-  'feature-info': { lngLat: Position | null; loading: boolean; results: FeatureInfoResult[] };
+  'feature-info': { lngLat: Position | null; loading: boolean; results: FeatureInfoResult[]; catastro?: CatastroInfo | null };
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -671,20 +672,129 @@ export class MapEditor {
     const seq = ++this.infoSeq;
     const layers = this.getQueryableRasterLayers();
     const point: Position = [lngLat[0]!, lngLat[1]!];
-    this.events.emit('feature-info', { lngLat: point, loading: layers.length > 0, results: [] });
-    if (!layers.length) return [];
+    // Con una capa del Catastro visible, además se consultan sus servicios de datos
+    const catastro = this.getRasterLayers().some((r) => r.visible && isCatastroUrl(r.kind === 'wms' ? r.url : r.template));
+    this.infoState = { lngLat: point, results: [], catastro: null };
+    this.events.emit('feature-info', { lngLat: point, loading: layers.length > 0 || catastro, results: [], catastro: null });
+    if (!layers.length && !catastro) return [];
     const zoom = this.map.getZoom();
-    const results = await Promise.all(layers.map((r) => this.queryRaster(r, point, zoom)));
+    const [results, info] = await Promise.all([Promise.all(layers.map((r) => this.queryRaster(r, point, zoom))), catastro ? this.catastroAt(point) : Promise.resolve(null)]);
     // Una consulta más reciente sustituye a esta
-    if (seq === this.infoSeq) this.events.emit('feature-info', { lngLat: point, loading: false, results });
+    if (seq === this.infoSeq) {
+      this.infoState = { lngLat: point, results, catastro: info };
+      this.events.emit('feature-info', { lngLat: point, loading: false, results, catastro: info });
+    }
     return results;
+  }
+
+  /** Última consulta (para actualizarla al elegir otra parcela o inmueble del Catastro). */
+  private infoState: { lngLat: Position; results: FeatureInfoResult[]; catastro: CatastroInfo | null } | null = null;
+
+  /** Texto de un servicio sin CORS: directo y, si el navegador lo bloquea, a través del proxy. */
+  private async fetchText(url: string): Promise<string> {
+    const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
+    const get = async (via: boolean) => {
+      const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
+      if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      return res.text();
+    };
+    if (canProxy && this.wmsProxyMode === 'always') return get(true);
+    try {
+      return await get(false);
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      if (!canProxy) throw new Error('El servicio no permite el acceso desde el navegador (CORS): configura un proxy.');
+      return get(true);
+    }
+  }
+
+  /**
+   * Catastro en un punto: la parcela (o las cercanas, si el punto cae en una calle), los datos de su
+   * inmueble o la lista de inmuebles, sus edificios, la foto de fachada y los enlaces a la Sede.
+   */
+  async catastroAt(lngLat: Position): Promise<CatastroInfo> {
+    const errors: string[] = [];
+    let candidates: CatastroInfo['candidates'] = [];
+    try {
+      let r = parseRcAtPoint(await this.fetchText(rcAtPointUrl(lngLat)));
+      if (!r.candidates.length) r = parseRcAtPoint(await this.fetchText(rcNearPointUrl(lngLat)));
+      candidates = r.candidates;
+      if (!candidates.length) errors.push(r.error ?? 'No hay ninguna parcela catastral en este punto.');
+    } catch (err) {
+      errors.push(`Referencia catastral: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const info: CatastroInfo = { candidates, rc: null, errors };
+    return candidates[0] ? this.catastroDetails(info, candidates[0].rc) : info;
+  }
+
+  /** Completa la información del Catastro con la parcela o el inmueble `rc` (14 o 20 caracteres). */
+  private async catastroDetails(base: CatastroInfo, rc: string): Promise<CatastroInfo> {
+    const parcel = parcelRc(rc);
+    const errors = base.errors.filter((e) => e.startsWith('Referencia catastral'));
+    const info: CatastroInfo = { candidates: base.candidates, rc: parcel, errors, links: { ficha: sedeFichaUrl(parcel), map: sedeMapUrl(parcel), photo: facadePhotoUrl(parcel) } };
+    // Al elegir un inmueble de la lista, se conserva la lista
+    if (rc.length > 14 && base.list) info.list = base.list;
+    const [data, buildings] = await Promise.allSettled([this.fetchText(propertyDataUrl(rc)), rc.length > 14 && base.buildings ? Promise.resolve(null) : this.fetchText(buildingWfsUrl(parcel))]);
+    if (data.status === 'fulfilled') {
+      const d = parsePropertyData(data.value);
+      if (d.property) info.property = d.property;
+      if (d.list) info.list = d.list;
+      if (d.error) errors.push(`Datos del inmueble: ${d.error}`);
+    } else errors.push(`Datos del inmueble: ${data.reason instanceof Error ? data.reason.message : String(data.reason)}`);
+    if (buildings.status === 'fulfilled') info.buildings = buildings.value === null ? base.buildings : parseBuildings(buildings.value);
+    else errors.push(`Edificios: ${buildings.reason instanceof Error ? buildings.reason.message : String(buildings.reason)}`);
+    return info;
+  }
+
+  /**
+   * Elige otra parcela (de las cercanas) o un inmueble de la lista en el panel del Catastro: vuelve a
+   * consultar sus datos y emite `feature-info` con la consulta actualizada.
+   */
+  async selectCatastro(rc: string): Promise<CatastroInfo | null> {
+    const state = this.infoState;
+    if (!state?.catastro || !rc) return null;
+    const seq = this.infoSeq;
+    this.events.emit('feature-info', { lngLat: state.lngLat, loading: true, results: state.results, catastro: state.catastro });
+    const info = await this.catastroDetails(state.catastro, rc);
+    if (seq !== this.infoSeq) return info;
+    this.infoState = { ...state, catastro: info };
+    this.events.emit('feature-info', { lngLat: state.lngLat, loading: false, results: state.results, catastro: info });
+    return info;
+  }
+
+  /**
+   * Descarga la geometría de la parcela catastral (WFS INSPIRE) y la añade a la capa «Parcelas del
+   * Catastro» (que se crea si no existe), con su referencia y superficie. Devuelve la entidad añadida.
+   */
+  loadCatastroParcel(rc: string): Promise<FeatureRef | null> {
+    return this.withBusy('Descargando la parcela del Catastro…', async () => {
+      const f = parseParcel(await this.fetchText(parcelWfsUrl(rc)));
+      if (!f) {
+        this.message('warning', `El Catastro no ha devuelto la geometría de la parcela ${parcelRc(rc)}.`);
+        return null;
+      }
+      const name = 'Parcelas del Catastro';
+      let layer = this.store.getLayers().find((l) => l.name === name && l.geometryKind === 'Polygon');
+      layer ??= this.createLayer(name, 'Polygon', { fields: [{ name: 'refcat', type: 'string' }, { name: 'superficie', type: 'number' }, { name: 'etiqueta', type: 'string' }], style: { color: '#c2410c' } });
+      const existing = this.store.getFeatures(layer.id).find((x) => x.properties['refcat'] === f.properties!['refcat']);
+      const ref: FeatureRef = existing
+        ? { layerId: layer.id, featureId: existing.id }
+        : { layerId: layer.id, featureId: this.store.transact('Cargar parcela del Catastro', (tx) => tx.add(layer.id, f.geometry, f.properties ?? {})) };
+      this.setActiveLayer(layer.id);
+      this.setSelection([ref]);
+      const b = f.geometry ? bbox(f.geometry) : null;
+      if (b) this.fitBounds(b, 40);
+      this.message('info', existing ? `La parcela ${parcelRc(rc)} ya estaba en «${name}».` : `Parcela ${parcelRc(rc)} añadida a «${name}».`);
+      return ref;
+    });
   }
 
   /** Cierra la consulta de información (quita la marca del mapa). */
   clearFeatureInfo(): void {
     this.infoSeq++;
+    this.infoState = null;
     (this.tools.info as InfoTool).clear();
-    this.events.emit('feature-info', { lngLat: null, loading: false, results: [] });
+    this.events.emit('feature-info', { lngLat: null, loading: false, results: [], catastro: null });
   }
 
   private async queryRaster(r: RasterLayerInfo, lngLat: Position, zoom: number): Promise<FeatureInfoResult> {

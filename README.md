@@ -31,7 +31,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Capas de PostgreSQL/PostGIS (conector local o de red con OGC API Features)
 - [x] Guardar en PostGIS: altas, cambios y bajas en una transacción, con detección de conflictos
 - [x] Fase 4: WMTS por URL
-- [x] Fase 4: GetFeatureInfo (consultar capas WMS y WMTS)
+- [x] Fase 4: GetFeatureInfo (consultar capas WMS y WMTS), con los datos del Catastro
 - [x] Fase 4: catálogo de servicios WMS/WMTS con buscador (capas con GitHub Actions; servicios nuevos con una tarea semanal de Claude)
 
 ## Demo en línea
@@ -277,6 +277,21 @@ Los resultados salen en un panel (abajo a la izquierda; en el móvil, a todo el 
 Una consulta nueva sustituye a la anterior; el panel se cierra con la X o al cambiar de herramienta (Esc vuelve a Seleccionar). Se pide el formato más útil que ofrezca el servicio (GeoJSON > JSON > HTML > texto > GML). En los WMS se consulta una ventana de 101 × 101 px a la escala del mapa (la tolerancia del servidor equivale a la de la pantalla); en los WMTS, el píxel de la tesela que se está viendo. Si el servicio no permite CORS, se usa el proxy como en las imágenes.
 
 API: `identify([lng, lat])` (devuelve los resultados y emite `feature-info`), `clearFeatureInfo()` y `getQueryableRasterLayers()`; sin mapa, `wmsFeatureInfoUrl`, `wmtsFeatureInfoUrl` y `parseFeatureInfo`.
+
+### Catastro
+
+Si hay visible una capa del Catastro (WMS o WMTS de `ovc.catastro.meh.es`, `ovc.catastro.hacienda.gob.es` o `sedecatastro.gob.es`), la consulta añade una sección **Catastro** arriba del panel, con los servicios públicos de datos no protegidos de la Dirección General del Catastro (los titulares y el valor catastral están protegidos y no se muestran):
+
+- **referencia catastral** y dirección de la parcela del punto (OVCCoordenadas). Si el punto no cae en ninguna parcela (una calle, un camino), las más cercanas con su distancia, para elegir;
+- **datos del inmueble** (OVCCallejero, Consulta_DNPRC): clase (urbano, rústico o de características especiales), uso principal, superficie construida, año de construcción, coeficiente de participación, construcciones (vivienda, elementos comunes… con su superficie) y, en rústica, los cultivos de cada subparcela. Si hay división horizontal, una lista de inmuebles para elegir;
+- **edificio** (WFS INSPIRE de edificios): uso, estado, año, plantas sobre y bajo rasante, viviendas, inmuebles y superficie construida;
+- **foto de fachada**, si el Catastro la tiene;
+- **«Ficha en la Sede»** y **«Ver en el mapa de la Sede»**, que abren la Sede Electrónica del Catastro en una pestaña nueva;
+- **«Cargar la parcela como capa»**: descarga el polígono de la parcela (WFS INSPIRE de parcelas) a la capa «Parcelas del Catastro» (se crea si no existe), con la referencia, la superficie y la etiqueta, y lo selecciona.
+
+Cada consulta falla por separado: si una no responde, su error sale en la sección y el resto se muestra. Los servicios del Catastro no permiten CORS, así que se usa el proxy (`wms-proxy`) como con las imágenes.
+
+API: `catastroAt([lng, lat])`, `selectCatastro(rc)`, `loadCatastroParcel(rc)` y el campo `catastro` del evento `feature-info`; sin mapa, `rcAtPointUrl`, `propertyDataUrl`, `parcelWfsUrl`, `buildingWfsUrl`, `sedeFichaUrl`… y sus lectores (`parseRcAtPoint`, `parsePropertyData`, `parseBuildings`, `parseParcel`).
 
 
 ## Medir
