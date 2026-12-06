@@ -613,6 +613,7 @@ export class MeCenterlineDialog extends EditorConsumer {
         <label for="branch">Quitar ramas de menos de (m)</label>
         <input id="branch" type="text" inputmode="decimal" autocomplete="off" placeholder="Automático" />
         <span></span><p class="hint muted">Las ramas sueltas más cortas se quitan. En automático, 1,5 veces el ancho medio del polígono: quita las que van hacia las esquinas y deja los cruces con otras calles.</p>
+        ${n > 1 ? html`<label class="check"><input id="merge" type="checkbox" checked /> Unir los polígonos que se tocan (ejes conectados en cruces y T)</label>` : nothing}
         <label class="check"><input id="main" type="checkbox" /> Solo el eje principal (el más largo, sin ramificaciones)</label>
         <label class="check"><input id="extend" type="checkbox" checked /> Prolongar los extremos hasta el borde</label>
         <button type="submit" hidden></button>
@@ -642,6 +643,7 @@ export class MeCenterlineDialog extends EditorConsumer {
       minBranch,
       mainOnly: q<HTMLInputElement>('#main').checked,
       extend: q<HTMLInputElement>('#extend').checked,
+      merge: this.renderRoot.querySelector<HTMLInputElement>('#merge')?.checked ?? false,
       targetLayerId: q<HTMLSelectElement>('#target').value || null,
     });
     if (done.length) this.close();

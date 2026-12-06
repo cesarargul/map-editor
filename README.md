@@ -322,12 +322,13 @@ En «Sobre la selección» del menú «Geometría»:
 
 - **Ejes de polígonos…:** crea la línea central de los polígonos alargados seleccionados (calles, ríos, canales…). Es el esqueleto del polígono, calculado con el diagrama de Voronoi de su borde:
   - **Ramas cortas.** Se quitan las ramas sueltas de menos de la longitud indicada. En automático es 1,5 veces el ancho medio del polígono: así desaparecen las que van hacia las esquinas y se mantienen los cruces con otras calles. Un cruce en T da tres tramos.
+  - **Unir los polígonos que se tocan.** Aparece al seleccionar varios y está activada por defecto: los polígonos que comparten borde o se solapan se unen antes de calcular, así que dos calles que forman una T o un cruce dan un eje conectado en la intersección. Cada grupo da una entidad con los atributos del primer polígono seleccionado. Desactivada, cada polígono da su propio eje, que acaba en su borde. Si entre dos polígonos queda una rendija, aunque sea mínima, no se unen.
   - **Solo el eje principal.** Deja únicamente el eje más largo de cada polígono, sin ramificaciones.
   - **Prolongar hasta el borde.** Está activado por defecto: los extremos sueltos llegan hasta el borde del polígono.
-  - **Dónde se guarda.** En una capa nueva de líneas con los campos de origen, o en una capa de líneas que ya exista (los atributos pasan por nombre). Cada polígono da una entidad, que es una multilínea si tiene varios tramos.
+  - **Dónde se guarda.** En una capa nueva de líneas con los campos de origen, o en una capa de líneas que ya exista (los atributos pasan por nombre). Cada polígono (o grupo unido) da una entidad, que es una multilínea si tiene varios tramos.
   - **Límites.** Un polígono con huecos (una rotonda, por ejemplo) da un eje cerrado alrededor del hueco. En formas que no son alargadas, como un cuadrado o un círculo, el resultado tiene poco sentido. Los ejes no llevan Z.
 
-API: `offsetSelection({ distance, keepOriginal })`, `bufferSelection({ distance, segments, dissolve, targetLayerId })`, `centerlineSelection({ minBranch, mainOnly, extend, targetLayerId })`, y las funciones puras `offsetLine`, `bufferGeometry` y `centerline`.
+API: `offsetSelection({ distance, keepOriginal })`, `bufferSelection({ distance, segments, dissolve, targetLayerId })`, `centerlineSelection({ minBranch, mainOnly, extend, merge, targetLayerId })`, y las funciones puras `offsetLine`, `bufferGeometry` y `centerline`.
 
 ## Copiar y pegar entre capas
 

@@ -14,6 +14,7 @@ import { isEmptyOps, type EditOps } from './edit/ops.js';
 import { acceptsGeometry, foldName, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
 import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
 import { centerline } from './edit/centerline.js';
+import { mergePolygons } from './edit/merge.js';
 import { offsetLine } from './edit/offset.js';
 import { destination } from './geom/geodesy.js';
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
@@ -1168,7 +1169,7 @@ export class MapEditor {
    * 1,5 veces el ancho medio); `mainOnly` deja solo el eje más largo; `extend` (por defecto, sí)
    * prolonga los extremos hasta el borde. Devuelve las entidades creadas, en una sola operación.
    */
-  centerlineSelection(opts: { minBranch?: number | null; mainOnly?: boolean; extend?: boolean; targetLayerId?: string | null } = {}): FeatureRef[] {
+  centerlineSelection(opts: { minBranch?: number | null; mainOnly?: boolean; extend?: boolean; merge?: boolean; targetLayerId?: string | null } = {}): FeatureRef[] {
     const reason = this.getCenterlineAvailability() ?? (opts.minBranch != null && !(opts.minBranch >= 0) ? 'La longitud mínima de las ramas debe ser un número positivo.' : null);
     if (reason) {
       this.message('warning', reason);
@@ -1181,10 +1182,27 @@ export class MapEditor {
       this.message('warning', `La capa «${target.name}» no admite líneas o está bloqueada.`);
       return [];
     }
+    // Con «merge», los polígonos que se tocan se unen antes (un eje conectado en cruces y T);
+    // cada grupo hereda los atributos del primer polígono seleccionado que contiene.
+    let units = feats.map(({ f }) => ({ geometry: f.geometry as Polygon | MultiPolygon, properties: f.properties }));
+    if (opts.merge && feats.length > 1) {
+      const merged = mergePolygons(units.map((u) => u.geometry));
+      const parts = merged?.type === 'Polygon' ? [merged.coordinates] : merged?.type === 'MultiPolygon' ? merged.coordinates : [];
+      if (parts.length) {
+        const sources = units;
+        const within = (a: number[] | null, b: number[] | null) => !!a && !!b && a[0]! >= b[0]! - 1e-9 && a[1]! >= b[1]! - 1e-9 && a[2]! <= b[2]! + 1e-9 && a[3]! <= b[3]! + 1e-9;
+        units = parts.map((rings) => {
+          const geometry: Polygon = { type: 'Polygon', coordinates: rings };
+          const box = bbox(geometry);
+          const src = sources.find((u) => within(bbox(u.geometry), box)) ?? sources[0]!;
+          return { geometry, properties: src.properties };
+        });
+      }
+    }
     const results: Array<{ geometry: Geometry; properties: Record<string, unknown> }> = [];
-    for (const { f } of feats) {
-      const g = centerline(f.geometry as Polygon | MultiPolygon, { minBranch: opts.minBranch ?? null, mainOnly: !!opts.mainOnly, extend: opts.extend !== false });
-      if (g) results.push({ geometry: g, properties: { ...f.properties } });
+    for (const u of units) {
+      const g = centerline(u.geometry, { minBranch: opts.minBranch ?? null, mainOnly: !!opts.mainOnly, extend: opts.extend !== false });
+      if (g) results.push({ geometry: g, properties: { ...u.properties } });
     }
     if (!results.length) {
       this.message('warning', 'No ha salido ningún eje: los polígonos son demasiado pequeños o no tienen forma alargada.');
@@ -1194,7 +1212,7 @@ export class MapEditor {
     const t = target;
     const byName = new Map(t.fields.map((f) => [foldName(f.name), f.name]));
     const props = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).flatMap(([k, v]) => (byName.has(foldName(k)) ? [[byName.get(foldName(k))!, v]] : [])));
-    const skipped = feats.length - results.length;
+    const skipped = units.length - results.length;
     const refs = this.applyEdit({
       label: results.length === 1 ? 'Eje de polígono' : `Ejes de polígonos (${results.length})`,
       add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
