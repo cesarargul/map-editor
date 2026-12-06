@@ -98,6 +98,7 @@ export interface EditorEvents extends Record<string, unknown> {
   'history-changed': StoreEvents['history-changed'];
   'basemap-changed': { id: string };
   'snap-config-changed': { config: SnapConfig };
+  'selection-mode-changed': { additive: boolean };
   'pointer-move': { lngLat: Position | null; snap: SnapResult | null };
   message: { level: MessageLevel; text: string };
   'session-recoverable': SessionSummary;
@@ -1809,6 +1810,19 @@ export class MapEditor {
     this.setSnapConfig({ enabled });
   }
 
+  private additiveSelection = false;
+
+  /** Modo «Añadir a la selección»: cada toque añade o quita entidades, como con Mayús (pensado para móvil). */
+  isAdditiveSelection(): boolean {
+    return this.additiveSelection;
+  }
+
+  setAdditiveSelection(on: boolean): void {
+    if (this.additiveSelection === on) return;
+    this.additiveSelection = on;
+    this.events.emit('selection-mode-changed', { additive: on });
+  }
+
   getBasemap(): string {
     return this.basemapId;
   }
@@ -2054,6 +2068,7 @@ export class MapEditor {
         coord: snap ? snap.coord : lngLat,
         snap,
         shiftKey: !!oe.shiftKey,
+        addKey: !!oe.shiftKey || this.additiveSelection,
         altKey: !!oe.altKey,
         ctrlKey: !!(oe.ctrlKey || oe.metaKey),
         preventDefault: () => e.preventDefault(),
@@ -2103,7 +2118,7 @@ export class MapEditor {
     const winUp = () => {
       if (this.pointerDown) {
         this.pointerDown = false;
-        this.tool.onPointerUp?.({ point: { x: 0, y: 0 }, lngLat: [0, 0], coord: [0, 0], snap: null, shiftKey: false, altKey: false, ctrlKey: false, preventDefault: () => {} });
+        this.tool.onPointerUp?.({ point: { x: 0, y: 0 }, lngLat: [0, 0], coord: [0, 0], snap: null, shiftKey: false, addKey: false, altKey: false, ctrlKey: false, preventDefault: () => {} });
       }
     };
     window.addEventListener('mouseup', winUp);

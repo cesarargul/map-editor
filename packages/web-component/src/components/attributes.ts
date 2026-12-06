@@ -359,7 +359,10 @@ export class MeAttributeTable extends EditorConsumer {
       @click=${(e: MouseEvent) => {
         if (f.status === 'deleted') return;
         const sel = ed.getSelection();
-        ed.setSelection(e.shiftKey || e.ctrlKey || e.metaKey ? [...sel, ref] : [ref]);
+        if (e.shiftKey || e.ctrlKey || e.metaKey || ed.isAdditiveSelection()) {
+          const has = sel.some((r) => r.layerId === ref.layerId && r.featureId === ref.featureId);
+          ed.setSelection(has ? sel.filter((r) => r.layerId !== ref.layerId || r.featureId !== ref.featureId) : [...sel, ref]);
+        } else ed.setSelection([ref]);
       }}
       @dblclick=${() => this.zoomTo(f)}
     >

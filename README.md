@@ -18,7 +18,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Arrastrar y soltar ficheros y carpetas: GeoJSON, Shapefile (sueltos o en ZIP), KML/KMZ, GPX, GeoPackage, FlatGeobuf; DXF, GML, CSV y otros con GDAL-WASM bajo demanda
 - [x] Conserva el CRS original (p. ej. ETRS89 / UTM 30N) y la coordenada Z en la ida y vuelta; deduce UTM si el fichero no declara CRS
 - [x] Seguimiento de cambios por entidad (nueva / modificada / borrada) y exportación completa o solo de cambios
-- [x] Herramientas esenciales: seleccionar (clic, Mayús, rectángulo), dibujar punto/línea/polígono, editar vértices (mover, insertar, borrar), mover entidades, borrar, deshacer/rehacer, atributos (formulario, tabla y campos)
+- [x] Herramientas esenciales: seleccionar (clic, Mayús, rectángulo y botón «Añadir a la selección» para móvil), dibujar punto/línea/polígono, editar vértices (mover, insertar, borrar), mover entidades, borrar, deshacer/rehacer, atributos (formulario, tabla y campos)
 - [x] Snapping a vértice, extremo, arista, punto medio e intersección, con matriz configurable entre capas y tipos por capa
 - [x] Snapping 3D: hereda la Z del vértice o la interpola en la arista; marca los cruces en planta que no coinciden en cota
 - [x] Autoguardado en IndexedDB con recuperación de la sesión: capas, cambios, historial de deshacer y vista del mapa (ubicación, zoom y orientación; las sesiones antiguas sin vista encuadran las capas)
@@ -425,6 +425,8 @@ La configuración es JSON serializable. Desde la interfaz se edita con el botón
 | Esc | Cancelar dibujo o arrastre · quitar selección |
 | Mayús+clic · Mayús+arrastrar | Añadir a la selección · Selección por rectángulo |
 | Alt+clic en vértice | Borrar vértice |
+
+En el móvil, donde no hay Mayús, el botón **Añadir a la selección** de la barra hace lo mismo mientras está activo: cada toque añade o quita una entidad de la selección (también en la tabla de atributos) y arrastrar dibuja el rectángulo de selección en lugar de mover el mapa (para desplazarte, desactívalo). Desde código: `editor.setAdditiveSelection(true)` / `editor.isAdditiveSelection()` (evento `selection-mode-changed`).
 
 ## Formatos
 

@@ -40,7 +40,7 @@ export class MoveTool implements Tool {
     e.preventDefault();
     let sel = this.ctx.getSelection();
     if (!sel.some((r) => sameRef(r, hit))) {
-      sel = e.shiftKey ? [...sel, hit] : [hit];
+      sel = e.addKey ? [...sel, hit] : [hit];
       this.ctx.setSelection(sel);
     }
     const refs = sel.filter((r) => this.ctx.isEditable(r.layerId));

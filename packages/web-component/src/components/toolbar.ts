@@ -6,7 +6,7 @@ import { controls, theme } from '../styles.js';
 import { GEOMETRY_TOOLS } from './geometry-menu.js';
 
 const TOOLS: Array<{ id: ToolId; label: string; key: string; icon: keyof typeof icons; help: string }> = [
-  { id: 'select', label: 'Seleccionar y editar vértices', key: 'V', icon: 'select', help: 'Clic: seleccionar · Mayús+clic: añadir · Mayús+arrastrar: rectángulo · Arrastrar vértice: mover · Alt+clic en vértice: borrar · Arrastrar punto medio: insertar vértice' },
+  { id: 'select', label: 'Seleccionar y editar vértices', key: 'V', icon: 'select', help: 'Clic: seleccionar · Mayús+clic o botón «Añadir a la selección»: añadir/quitar · Mayús+arrastrar (o arrastrar con ese botón activo): rectángulo · Arrastrar vértice: mover · Alt+clic en vértice: borrar · Arrastrar punto medio: insertar vértice' },
   { id: 'draw-point', label: 'Dibujar punto', key: 'P', icon: 'point', help: 'Clic para añadir un punto' },
   { id: 'draw-line', label: 'Dibujar línea', key: 'L', icon: 'line', help: 'Clic: añadir vértice · Doble clic o Intro: terminar · Retroceso: quitar último · Esc: cancelar' },
   { id: 'draw-polygon', label: 'Dibujar polígono', key: 'G', icon: 'polygon', help: 'Clic: añadir vértice · Clic en el primero, doble clic o Intro: cerrar · Esc: cancelar' },
@@ -96,7 +96,7 @@ export class MeToolbar extends EditorConsumer {
     super();
     this.issuesOpen = false;
     this.geometryOpen = false;
-    this.watch = ['validation-changed', 'tool-changed', 'history-changed', 'selection-changed', 'snap-config-changed', 'active-layer-changed', 'layers-changed', 'available-tools-changed'];
+    this.watch = ['validation-changed', 'tool-changed', 'history-changed', 'selection-changed', 'snap-config-changed', 'selection-mode-changed', 'active-layer-changed', 'layers-changed', 'available-tools-changed'];
   }
 
   override render() {
@@ -105,6 +105,7 @@ export class MeToolbar extends EditorConsumer {
     const tool = ed.getTool();
     const snap = ed.getSnapConfig().enabled;
     const sel = ed.getSelection().length;
+    const additive = ed.isAdditiveSelection();
     return html`<div class="bar panel" role="toolbar" aria-label="Herramientas de edición">
       ${TOOLS.filter((t) => ed.isToolAvailable(t.id)).map(
         (t) => html`<button class="icon" title="${t.label} (${t.key})" aria-label=${t.label} aria-pressed=${tool === t.id} @click=${() => ed.setTool(t.id)}>
@@ -123,6 +124,15 @@ export class MeToolbar extends EditorConsumer {
         ${icons.geometry}
       </button>
       <div class="sep"></div>
+      <button
+        class="icon"
+        title="Añadir a la selección ${additive ? 'activado' : 'desactivado'}: cada toque añade o quita entidades y arrastrar dibuja un rectángulo (como Mayús)"
+        aria-label="Añadir a la selección"
+        aria-pressed=${additive}
+        @click=${() => ed.setAdditiveSelection(!additive)}
+      >
+        ${icons.selectAdd}
+      </button>
       <button class="icon" title="Borrar selección (Supr)" aria-label="Borrar selección" ?disabled=${!sel} @click=${() => ed.deleteSelected()}>${icons.trash}</button>
       <button class="icon" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" ?disabled=${!ed.canUndo()} @click=${() => ed.undo()}>${icons.undo}</button>
       <button class="icon" title="Rehacer (Ctrl+Y)" aria-label="Rehacer" ?disabled=${!ed.canRedo()} @click=${() => ed.redo()}>${icons.redo}</button>

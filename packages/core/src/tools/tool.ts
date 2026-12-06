@@ -16,6 +16,8 @@ export interface ToolPointerEvent {
   coord: Position;
   snap: SnapResult | null;
   shiftKey: boolean;
+  /** Añadir a la selección: Mayús o el modo «Añadir a la selección» del editor. */
+  addKey: boolean;
   altKey: boolean;
   ctrlKey: boolean;
   /** Llamar para que el mapa no haga pan/zoom con este gesto. */

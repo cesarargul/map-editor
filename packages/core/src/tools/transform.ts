@@ -151,7 +151,7 @@ export class TransformTool implements Tool {
     const hit = this.ctx.hitTest(e.point, 4).find((r) => this.ctx.isEditable(r.layerId));
     // Tocar una entidad no seleccionada la selecciona (Mayús la añade)
     if (hit && !this.refs.some((r) => sameRef(r, hit))) {
-      this.ctx.setSelection(e.shiftKey ? [...this.ctx.getSelection(), hit] : [hit]);
+      this.ctx.setSelection(e.addKey ? [...this.ctx.getSelection(), hit] : [hit]);
       this.syncSelection();
       this.changed();
       return;
