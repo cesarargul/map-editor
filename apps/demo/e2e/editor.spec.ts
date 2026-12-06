@@ -2230,3 +2230,44 @@ test('botón «Añadir a la selección»: toques que añaden y quitan, y rectán
   await page.mouse.click(a!.x, a!.y);
   await expect.poll(count).toBe(1);
 });
+
+test('Ejes de dos polígonos que forman una T: unidos sale un eje conectado; sin unir, uno por polígono', async ({ page }) => {
+  const refs = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const ring = (pts: number[][]) => [pts.map(([x, y]) => ll(x!, y!))];
+    const calles = window.editor.createLayer('Calles', 'Polygon', { fields: [{ name: 'nombre', type: 'string' }] });
+    const out = window.editor.applyEdit({
+      label: 'prueba',
+      add: [
+        { layerId: calles.id, geometry: { type: 'Polygon', coordinates: ring([[0, 0], [200, 0], [200, 10], [0, 10], [0, 0]]) }, properties: { nombre: 'Calle Mayor' } },
+        { layerId: calles.id, geometry: { type: 'Polygon', coordinates: ring([[95, 10], [105, 10], [105, 100], [95, 100], [95, 10]]) }, properties: { nombre: 'Calle Nueva' } },
+      ],
+    });
+    window.editor.map.fitBounds([ll(-10, -10), ll(210, 110)].flat() as [number, number, number, number], { padding: 40, animate: false });
+    return out;
+  });
+  const run = async (merge: boolean) => {
+    await page.evaluate((r) => window.editor.setSelection(r), refs);
+    await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+    await page.locator('me-geometry-menu button[data-action="centerline"]').click();
+    const dlg = page.locator('me-centerline-dialog');
+    await expect(dlg).toContainText('2 polígonos');
+    const merge_ = dlg.locator('#merge');
+    await expect(merge_).toBeChecked();
+    if (!merge) await merge_.uncheck();
+    await dlg.locator('button.primary').click();
+    await expect(dlg).toHaveCount(0);
+    return page.evaluate(() => {
+      const l = window.editor.getLayers().filter((x) => x.name === 'Ejes · Calles').at(-1)!;
+      const f = window.editor.store.getFeatures(l.id).filter((x) => x.status !== 'deleted');
+      return f.map((x) => ({ nombre: x.properties['nombre'], parts: x.geometry?.type === 'MultiLineString' ? x.geometry.coordinates.length : 1 }));
+    });
+  };
+  // Unidos: un único eje con tres tramos que se encuentran en el cruce
+  expect(await run(true)).toEqual([{ nombre: 'Calle Mayor', parts: 3 }]);
+  await page.evaluate(() => window.editor.undo());
+  // Sin unir: un eje recto por calle
+  expect(await run(false)).toEqual([{ nombre: 'Calle Mayor', parts: 1 }, { nombre: 'Calle Nueva', parts: 1 }]);
+});
