@@ -2185,3 +2185,48 @@ test('Información sobre el Catastro: referencia, inmuebles, edificio, foto, enl
   });
   expect(f).toEqual([{ type: 'Polygon', props: { refcat: '9872023VH5797S', superficie: 640, etiqueta: '23' } }]);
 });
+
+test('botón «Añadir a la selección»: toques que añaden y quitan, y rectángulo sin Mayús', async ({ page }) => {
+  // Dos cuadrados de 50 m separados 50 m, cerca de Madrid
+  const centers = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const sq = (x0: number) => [[x0, 0], [x0 + 50, 0], [x0 + 50, 50], [x0, 50], [x0, 0]].map(([x, y]) => ll(x!, y!));
+    const layer = window.editor.createLayer('Parcelas', 'Polygon');
+    window.editor.applyEdit({ label: 'prueba', add: [0, 100].map((x0) => ({ layerId: layer.id, geometry: { type: 'Polygon' as const, coordinates: [sq(x0)] }, properties: {} })) });
+    window.editor.setSelection([]);
+    window.editor.map.fitBounds([ll(-20, -20), ll(170, 70)].flat() as [number, number, number, number], { padding: 40, animate: false });
+    return [ll(25, 25), ll(125, 25), ll(-15, -15), ll(165, 65)];
+  });
+  await page.evaluate(() => new Promise((r) => window.editor.map.once('idle', r)));
+  const [a, b, c1, c2] = await Promise.all(centers.map((c) => toScreen(page, c as LngLat)));
+  const count = () => page.evaluate(() => window.editor.getSelection().length);
+  const btn = page.locator('me-toolbar button[aria-label="Añadir a la selección"]');
+
+  await page.mouse.click(a!.x, a!.y);
+  await page.mouse.click(b!.x, b!.y);
+  expect(await count()).toBe(1);
+
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.click(a!.x, a!.y);
+  await expect.poll(count).toBe(2);
+  // Tocar otra vez una seleccionada la quita
+  await page.mouse.click(b!.x, b!.y);
+  await expect.poll(count).toBe(1);
+
+  // Arrastrar dibuja un rectángulo que añade todo lo que toca
+  await page.mouse.move(c1!.x, c1!.y);
+  await page.mouse.down();
+  await page.mouse.move((c1!.x + c2!.x) / 2, (c1!.y + c2!.y) / 2, { steps: 4 });
+  await page.mouse.move(c2!.x, c2!.y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(count).toBe(2);
+
+  // Desactivado, tocar vuelve a sustituir la selección
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  await page.mouse.click(a!.x, a!.y);
+  await expect.poll(count).toBe(1);
+});

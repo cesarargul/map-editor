@@ -5,6 +5,7 @@ const icon = (body: TemplateResult) =>
 
 export const icons = {
   select: icon(svg`<path d="M5 3l14 8-6 2-3 6z"/>`),
+  selectAdd: icon(svg`<path d="M4 3l11 6-5 2-2 5z"/><path d="M18 14v8M14 18h8"/>`),
   point: icon(svg`<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.5-7-11a7 7 0 0 1 14 0c0 4.5-7 11-7 11z"/>`),
   line: icon(svg`<circle cx="5" cy="19" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="19" cy="15" r="2"/><path d="M6.5 17.5l4-8M13.5 9.5l4 4"/>`),
   polygon: icon(svg`<path d="M12 3l8 6-3 11H7L4 9z"/>`),

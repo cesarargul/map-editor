@@ -52,7 +52,7 @@ export class SelectTool implements Tool {
 
   onPointerDown(e: ToolPointerEvent): void {
     this.suppressClick = false;
-    if (e.shiftKey) {
+    if (e.addKey) {
       e.preventDefault();
       this.state = { kind: 'box', start: e.point, end: e.point };
       return;
@@ -119,8 +119,9 @@ export class SelectTool implements Tool {
       }
       this.ctx.refresh(s.ref.layerId);
     } else if (s.kind === 'box') {
-      this.suppressClick = true;
+      // Sin arrastre es un toque: lo resuelve onClick (añadir o quitar la entidad)
       if (Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) > 3) {
+        this.suppressClick = true;
         const hits = this.ctx.hitTestBox(s.start, s.end);
         const current = this.ctx.getSelection();
         const merged = [...current];
@@ -174,10 +175,10 @@ export class SelectTool implements Tool {
     const hit = this.ctx.hitTest(e.point, 4)[0];
     const current = this.ctx.getSelection();
     if (!hit) {
-      if (!e.shiftKey) this.ctx.setSelection([]);
+      if (!e.addKey) this.ctx.setSelection([]);
       return;
     }
-    if (e.shiftKey) {
+    if (e.addKey) {
       const exists = current.some((r) => sameRef(r, hit));
       this.ctx.setSelection(exists ? current.filter((r) => !sameRef(r, hit)) : [...current, hit]);
     } else {
