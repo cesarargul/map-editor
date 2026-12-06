@@ -570,3 +570,80 @@ export class MeDistanceDialog extends EditorConsumer {
     if (done.length) this.close();
   }
 }
+
+/** «Ejes de polígonos»: capa de destino y opciones (ramas cortas, solo el eje principal, prolongar). */
+export class MeCenterlineDialog extends EditorConsumer {
+  static override styles = [
+    theme,
+    controls,
+    dialogStyles,
+    css`
+      .grid input[type='text'],
+      .grid select {
+        width: 100%;
+      }
+      label.check {
+        grid-column: 2;
+      }
+    `,
+  ];
+
+  override render() {
+    const ed = this.editor;
+    if (!ed) return nothing;
+    const n = ed.getSelection().length;
+    const lineLayers = ed.getLayers().filter((l) => l.editable && l.visible && (l.geometryKind === 'LineString' || l.geometryKind === 'Mixed'));
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Ejes de polígonos" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+      <header>
+        <h2>Ejes de polígonos · ${n === 1 ? '1 polígono' : `${n} polígonos`}</h2>
+        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+      </header>
+      <form
+        class="grid"
+        @submit=${(e: Event) => {
+          e.preventDefault();
+          this.apply();
+        }}
+      >
+        <label for="target">Guardar en</label>
+        <select id="target">
+          <option value="">Capa nueva</option>
+          ${lineLayers.map((l) => html`<option value=${l.id}>${l.name}</option>`)}
+        </select>
+        <label for="branch">Quitar ramas de menos de (m)</label>
+        <input id="branch" type="text" inputmode="decimal" autocomplete="off" placeholder="Automático" />
+        <span></span><p class="hint muted">Las ramas sueltas más cortas se quitan. En automático, 1,5 veces el ancho medio del polígono: quita las que van hacia las esquinas y deja los cruces con otras calles.</p>
+        <label class="check"><input id="main" type="checkbox" /> Solo el eje principal (el más largo, sin ramificaciones)</label>
+        <label class="check"><input id="extend" type="checkbox" checked /> Prolongar los extremos hasta el borde</label>
+        <button type="submit" hidden></button>
+      </form>
+      <footer>
+        <button class="outline" @click=${this.close}>Cancelar</button>
+        <button class="primary" @click=${() => this.apply()}>Crear ejes</button>
+      </footer>
+    </div>`;
+  }
+
+  protected override firstUpdated(): void {
+    this.renderRoot.querySelector<HTMLSelectElement>('#target')?.focus();
+  }
+
+  private close = () => this.fire('me-close-dialog');
+
+  private apply(): void {
+    const q = <T extends HTMLElement>(s: string) => this.renderRoot.querySelector<T>(s)!;
+    const raw = q<HTMLInputElement>('#branch').value.trim().replace(',', '.');
+    const minBranch = raw ? Number.parseFloat(raw) : null;
+    if (minBranch !== null && !(minBranch >= 0)) {
+      this.editor!.message('warning', 'Indica la longitud mínima de las ramas en metros, o déjala vacía.');
+      return;
+    }
+    const done = this.editor!.centerlineSelection({
+      minBranch,
+      mainOnly: q<HTMLInputElement>('#main').checked,
+      extend: q<HTMLInputElement>('#extend').checked,
+      targetLayerId: q<HTMLSelectElement>('#target').value || null,
+    });
+    if (done.length) this.close();
+  }
+}

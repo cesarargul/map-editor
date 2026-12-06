@@ -1,4 +1,4 @@
-import type { Feature, Geometry, Position } from 'geojson';
+import type { Feature, Geometry, MultiPolygon, Polygon, Position } from 'geojson';
 import * as maplibregl from 'maplibre-gl';
 import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEvent, type StyleSpecification } from 'maplibre-gl';
 import { transformPosition } from './crs/crs.js';
@@ -13,6 +13,7 @@ import { COMMANDS, type CommandContext, type CommandId, type CommandState } from
 import { isEmptyOps, type EditOps } from './edit/ops.js';
 import { acceptsGeometry, foldName, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
 import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
+import { centerline } from './edit/centerline.js';
 import { offsetLine } from './edit/offset.js';
 import { destination } from './geom/geodesy.js';
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
@@ -1149,6 +1150,56 @@ export class MapEditor {
       label: results.length === 1 ? 'Zona de influencia' : `Zona de influencia (${results.length})`,
       add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
     });
+  }
+
+  /** Por qué no se pueden generar los ejes de la selección (o `null` si se puede). */
+  getCenterlineAvailability(): string | null {
+    if (!this.selection.length) return 'Selecciona los polígonos de los que sacar el eje.';
+    const geoms = this.selection.map((r) => this.store.getFeature(r.layerId, r.featureId)?.geometry);
+    if (geoms.some((g) => !g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon'))) return 'Solo se pueden sacar ejes de polígonos.';
+    return null;
+  }
+
+  /**
+   * Ejes (líneas centrales) de los polígonos seleccionados, para polígonos alargados (calles, ríos…).
+   * Se guardan en `targetLayerId` (una capa de líneas editable) o, sin indicarla, en una capa nueva
+   * con los campos de origen. `minBranch` (metros) quita las ramas sueltas más cortas (por defecto,
+   * 1,5 veces el ancho medio); `mainOnly` deja solo el eje más largo; `extend` (por defecto, sí)
+   * prolonga los extremos hasta el borde. Devuelve las entidades creadas, en una sola operación.
+   */
+  centerlineSelection(opts: { minBranch?: number | null; mainOnly?: boolean; extend?: boolean; targetLayerId?: string | null } = {}): FeatureRef[] {
+    const reason = this.getCenterlineAvailability() ?? (opts.minBranch != null && !(opts.minBranch >= 0) ? 'La longitud mínima de las ramas debe ser un número positivo.' : null);
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    const feats = this.selection.map((r) => ({ ref: r, f: this.store.getFeature(r.layerId, r.featureId)! }));
+    const sourceLayer = this.store.getLayer(feats[0]!.ref.layerId)!;
+    let target = opts.targetLayerId ? this.store.getLayer(opts.targetLayerId) : null;
+    if (target && (!target.editable || !target.visible || (target.geometryKind !== 'LineString' && target.geometryKind !== 'Mixed'))) {
+      this.message('warning', `La capa «${target.name}» no admite líneas o está bloqueada.`);
+      return [];
+    }
+    const results: Array<{ geometry: Geometry; properties: Record<string, unknown> }> = [];
+    for (const { f } of feats) {
+      const g = centerline(f.geometry as Polygon | MultiPolygon, { minBranch: opts.minBranch ?? null, mainOnly: !!opts.mainOnly, extend: opts.extend !== false });
+      if (g) results.push({ geometry: g, properties: { ...f.properties } });
+    }
+    if (!results.length) {
+      this.message('warning', 'No ha salido ningún eje: los polígonos son demasiado pequeños o no tienen forma alargada.');
+      return [];
+    }
+    if (!target) target = this.createLayer(`Ejes · ${sourceLayer.name}`, 'LineString', { fields: sourceLayer.fields.map((f) => ({ ...f })) });
+    const t = target;
+    const byName = new Map(t.fields.map((f) => [foldName(f.name), f.name]));
+    const props = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).flatMap(([k, v]) => (byName.has(foldName(k)) ? [[byName.get(foldName(k))!, v]] : [])));
+    const skipped = feats.length - results.length;
+    const refs = this.applyEdit({
+      label: results.length === 1 ? 'Eje de polígono' : `Ejes de polígonos (${results.length})`,
+      add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
+    });
+    if (skipped) this.message('warning', skipped === 1 ? 'De un polígono no ha salido eje (es demasiado pequeño).' : `De ${skipped} polígonos no ha salido eje (son demasiado pequeños).`);
+    return refs;
   }
 
   // --- Copiar y pegar -------------------------------------------------------------------------

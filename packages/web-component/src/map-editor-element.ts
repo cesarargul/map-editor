@@ -94,7 +94,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -711,7 +711,7 @@ export class MapEditorElement extends LitElement {
                     class="geo-menu panel"
                     .editor=${ed}
                     @me-close-geometry-menu=${() => (this.geometryOpen = false)}
-                    @me-open-distance-dialog=${(e: CustomEvent<{ kind: 'offset' | 'buffer' }>) => (this.dialog = { kind: e.detail.kind })}
+                    @me-open-distance-dialog=${(e: CustomEvent<{ kind: 'offset' | 'buffer' | 'centerline' }>) => (this.dialog = { kind: e.detail.kind })}
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
@@ -741,6 +741,7 @@ export class MapEditorElement extends LitElement {
         ${ed && (this.dialog?.kind === 'offset' || this.dialog?.kind === 'buffer')
           ? html`<me-distance-dialog .editor=${ed} .kind=${this.dialog.kind} @me-close-dialog=${() => (this.dialog = null)}></me-distance-dialog>`
           : nothing}
+        ${ed && this.dialog?.kind === 'centerline' ? html`<me-centerline-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-centerline-dialog>` : nothing}
         ${ed && this.dialog?.kind === 'ogc' ? html`<me-ogc-dialog .editor=${ed} .initialUrl=${this.dialog.url ?? ''} @me-close-dialog=${() => (this.dialog = null)}></me-ogc-dialog>` : nothing}
         ${ed && this.dialog?.kind === 'postgis'
           ? html`<me-postgis-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)} @me-open-ogc=${(e: CustomEvent<{ url: string }>) => (this.dialog = { kind: 'ogc', url: e.detail.url })}></me-postgis-dialog>`
