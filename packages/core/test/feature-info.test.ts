@@ -1,7 +1,7 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { readFileSync } from 'node:fs';
 import { setXmlParser } from '../src/io/index.js';
-import { chooseInfoFormat, parseFeatureInfo, toMercator, wmsFeatureInfoUrl, wmtsFeatureInfoUrl } from '../src/wms/feature-info.js';
+import { alternativeInfoFormats, chooseInfoFormat, isInfoFormatError, orderInfoFormats, parseFeatureInfo, toMercator, wmsFeatureInfoUrl, wmtsFeatureInfoUrl } from '../src/wms/feature-info.js';
 import type { WmsRasterInfo, WmtsRasterInfo } from '../src/wms/source.js';
 import { layerMercatorGrid, parseWmtsCapabilities, wmtsInfoTemplate } from '../src/wmts/capabilities.js';
 
@@ -14,6 +14,19 @@ describe('GetFeatureInfo', () => {
     expect(chooseInfoFormat(['text/html', 'application/vnd.ogc.gml', 'application/json'])).toBe('application/json');
     expect(chooseInfoFormat(['application/vnd.ogc.gml', 'text/plain', 'text/html'])).toBe('text/html');
     expect(chooseInfoFormat([])).toBeNull();
+  });
+
+  it('detecta que el servicio rechaza el formato y propone los demás', () => {
+    // ArcGIS
+    expect(isInfoFormatError(`<?xml version="1.0" encoding="UTF-8"?><ServiceExceptionReport version="1.3.0"><ServiceException code="InvalidFormat">Parameter 'InfoFormat' contains unacceptable value.</ServiceException></ServiceExceptionReport>`)).toBe(true);
+    // GeoServer
+    expect(isInfoFormatError(`<ServiceExceptionReport><ServiceException code="InvalidFormat" locator="info_format">Format application/foo not supported</ServiceException></ServiceExceptionReport>`)).toBe(true);
+    // Otros errores o datos con la palabra «format»
+    expect(isInfoFormatError(`<ServiceExceptionReport><ServiceException code="LayerNotDefined">Capa desconocida</ServiceException></ServiceExceptionReport>`)).toBe(false);
+    expect(isInfoFormatError(`{"type":"FeatureCollection","features":[{"properties":{"info_format":"x"}}]}`)).toBe(false);
+    expect(orderInfoFormats(['text/xml', 'text/html', ' application/geo+json ', 'text/html'])).toEqual(['application/geo+json', 'text/html', 'text/xml']);
+    expect(alternativeInfoFormats('application/geo+json', ['text/xml', 'application/geo+json', 'text/html']).slice(0, 3)).toEqual(['text/html', 'text/xml', 'application/json']);
+    expect(alternativeInfoFormats('application/json', undefined)).toContain('text/html');
   });
 
   it('WMS: ventana de 101 px centrada en el punto, con la resolución del zoom', () => {

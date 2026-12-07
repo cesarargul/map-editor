@@ -54,7 +54,7 @@ export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
 export { centerline, type CenterlineOptions } from './edit/centerline.js';
 export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
 export { catalogServiceId, foldText, searchCatalog, wmsCatalogLayers, wmtsCatalogLayers, type CatalogHit, type CatalogLayer, type CatalogService, type ServiceCatalog } from './catalog.js';
-export { chooseInfoFormat, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
+export { alternativeInfoFormats, chooseInfoFormat, isInfoFormatError, orderInfoFormats, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
 export { wmsTileUrl, wmtsTileUrl, rasterTileUrl, proxiedUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
 export {
   parseWmtsCapabilities,

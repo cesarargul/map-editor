@@ -32,7 +32,7 @@ import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
 import { MeasureTool } from './tools/measure.js';
 import { InfoTool } from './tools/info.js';
-import { parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
+import { alternativeInfoFormats, isInfoFormatError, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
 import { buildingWfsUrl, catastroErrorText, facadePhotoUrl, isCatastroUrl, parcelRc, parcelWfsUrl, parseBuildings, parseParcel, parsePropertyData, parseRcAtPoint, propertyDataUrl, rcAtPointUrl, rcNearPointUrl, sedeFichaUrl, sedeMapUrl, type CatastroInfo } from './catastro/catastro.js';
 import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
@@ -804,13 +804,39 @@ export class MapEditor {
   }
 
   private async queryRaster(r: RasterLayerInfo, lngLat: Position, zoom: number): Promise<FeatureInfoResult> {
+    const first = await this.queryRasterOnce(r, lngLat, zoom);
+    if (r.kind !== 'wms' || !first.rejectedFormat) return first.result;
+    // El servicio no acepta el formato elegido (aunque lo anuncie): se prueban los demás y se
+    // recuerda el primero que funcione
+    for (const f of alternativeInfoFormats(r.infoFormat, r.infoFormats)) {
+      const next = await this.queryRasterOnce({ ...r, infoFormat: f }, lngLat, zoom);
+      if (next.rejectedFormat) continue;
+      if (!next.result.error) {
+        const live = this.rasters.find((x) => x.id === r.id);
+        if (live) {
+          live.infoFormat = f;
+          this.rastersChanged();
+        }
+      }
+      return next.result;
+    }
+    return { ...first.result, error: 'El servicio no acepta ninguno de los formatos de consulta probados (INFO_FORMAT).' };
+  }
+
+  /** Una consulta; `rejectedFormat` si el servicio ha rechazado el formato pedido. */
+  private async queryRasterOnce(r: RasterLayerInfo, lngLat: Position, zoom: number): Promise<{ result: FeatureInfoResult; rejectedFormat?: boolean }> {
     const base = { layerId: r.id, title: r.title, kind: r.kind } as const;
     const url = r.kind === 'wms' ? wmsFeatureInfoUrl(r, lngLat, zoom) : wmtsFeatureInfoUrl(r, lngLat, zoom);
-    if (!url) return { ...base, empty: true, error: 'La capa no se puede consultar.' };
+    if (!url) return { result: { ...base, empty: true, error: 'La capa no se puede consultar.' } };
     const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
     const get = async (via: boolean) => {
       const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
-      if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      if (!res.ok) {
+        // Algunos servicios rechazan el formato con un 400 y la excepción en el cuerpo
+        const text = await res.text().catch(() => '');
+        if (isInfoFormatError(text)) return { body: text, type: 'text/xml' };
+        throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      }
       return { body: await res.text(), type: res.headers.get('content-type') ?? r.infoFormat ?? '' };
     };
     try {
@@ -825,10 +851,11 @@ export class MapEditor {
           out = await get(true);
         }
       }
-      return { ...base, ...parseFeatureInfo(out.body, out.type) };
+      const result: FeatureInfoResult = { ...base, ...parseFeatureInfo(out.body, out.type) };
+      return isInfoFormatError(out.body) ? { result, rejectedFormat: true } : { result };
     } catch (err) {
       const msg = err instanceof TypeError ? 'No se ha podido consultar el servicio (¿permite el acceso desde el navegador?).' : err instanceof Error ? err.message : String(err);
-      return { ...base, empty: true, error: msg };
+      return { result: { ...base, empty: true, error: msg } };
     }
   }
 

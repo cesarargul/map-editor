@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { chooseInfoFormat, flattenWmsLayers, webMercatorCode, type WmsCapabilities, type WmsLayer } from '@map-editor/core';
+import { chooseInfoFormat, flattenWmsLayers, orderInfoFormats, webMercatorCode, type WmsCapabilities, type WmsLayer } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -317,7 +317,7 @@ export class MeWmsDialog extends EditorConsumer {
         serviceTitle: c.title,
         ...(layer.bbox ? { bbox: layer.bbox } : {}),
         ...(legend ? { legendUrl: legend } : {}),
-        ...(infoFormat ? { infoUrl: c.featureInfoUrl!, infoFormat } : {}),
+        ...(infoFormat ? { infoUrl: c.featureInfoUrl!, infoFormat, infoFormats: orderInfoFormats(c.featureInfoFormats) } : {}),
       });
     }
     this.close();

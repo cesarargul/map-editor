@@ -23,13 +23,39 @@ export interface FeatureInfoResult {
 /** Formatos de respuesta, de más a menos útil: con datos estructurados primero. */
 const PREFERRED = [/geo\+?json/i, /^application\/json/i, /json/i, /text\/html/i, /text\/plain/i, /gml|xml/i];
 
+/** Formatos de GetFeatureInfo que ofrece el servicio, de más a menos útil (sin repetir). */
+export function orderInfoFormats(formats: string[]): string[] {
+  const clean = [...new Set(formats.map((f) => f.trim()).filter(Boolean))];
+  const rank = (f: string) => {
+    const i = PREFERRED.findIndex((re) => re.test(f));
+    return i < 0 ? PREFERRED.length : i;
+  };
+  return clean.map((f, i) => ({ f, i })).sort((a, b) => rank(a.f) - rank(b.f) || a.i - b.i).map((x) => x.f);
+}
+
 /** Formato de GetFeatureInfo que se pedirá de los que ofrece el servicio, o `null`. */
 export function chooseInfoFormat(formats: string[]): string | null {
-  for (const re of PREFERRED) {
-    const f = formats.find((x) => re.test(x));
-    if (f) return f;
-  }
-  return formats[0] ?? null;
+  return orderInfoFormats(formats)[0] ?? null;
+}
+
+/** Formatos habituales que se prueban si el servicio rechaza los que anuncia. */
+const FALLBACK_FORMATS = ['text/html', 'application/json', 'text/plain', 'application/vnd.ogc.gml', 'text/xml'];
+
+/**
+ * El servicio ha rechazado el formato pedido (INFO_FORMAT): ArcGIS responde «Parameter
+ * 'InfoFormat' contains unacceptable value», GeoServer y MapServer con InvalidFormat.
+ */
+export function isInfoFormatError(body: string): boolean {
+  const head = body.slice(0, 2000);
+  return /exception/i.test(head) && /info_?format|InvalidFormat|unsupported.{0,40}format|format.{0,40}(not supported|unacceptable|invalid)/i.test(head);
+}
+
+/**
+ * Otros formatos que probar después de `current`: primero los que anuncia el servicio y después los
+ * habituales (hay servicios que anuncian formatos que no aceptan, y al revés).
+ */
+export function alternativeInfoFormats(current: string | undefined, known: string[] | undefined): string[] {
+  return [...new Set([...orderInfoFormats(known ?? []), ...FALLBACK_FORMATS])].filter((f) => f !== current);
 }
 
 /** Coordenadas en Web Mercator (m). */

@@ -2271,3 +2271,34 @@ test('Ejes de dos polígonos que forman una T: unidos sale un eje conectado; sin
   // Sin unir: un eje recto por calle
   expect(await run(false)).toEqual([{ nombre: 'Calle Mayor', parts: 1 }, { nombre: 'Calle Nueva', parts: 1 }]);
 });
+
+test('Información: si el servicio rechaza el formato (ArcGIS), prueba otro y lo recuerda', async ({ page }) => {
+  await mockWms(page);
+  const formats: string[] = [];
+  await page.route('https://wms.ejemplo.test/**', (r) => {
+    const u = new URL(r.request().url());
+    if (!/GetFeatureInfo/i.test(u.search)) return r.fallback();
+    const f = u.searchParams.get('INFO_FORMAT')!;
+    formats.push(f);
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    if (f !== 'application/json')
+      return r.fulfill({ status: 200, headers: { ...headers, 'Content-Type': 'text/xml' }, body: `<?xml version="1.0" encoding="UTF-8"?><ServiceExceptionReport version="1.3.0"><ServiceException code="InvalidFormat">Parameter 'InfoFormat' contains unacceptable value.</ServiceException></ServiceExceptionReport>` });
+    return r.fulfill({ status: 200, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', id: 1, properties: { nombre: 'Autovía A-6' }, geometry: null }] }) });
+  });
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 8 }));
+  await addWms(page, 'https://wms.ejemplo.test/wms', 'carreteras');
+  await identifyAtCenter(page);
+  const panel = page.locator('me-feature-info');
+  await expect(panel.locator('section[data-layer]').filter({ hasText: 'Carreteras' })).toContainText('Autovía A-6');
+  await expect(panel).not.toContainText('InfoFormat');
+  // Anuncia text/html (rechazado); se prueba y acepta application/json
+  expect(formats).toEqual(['text/html', 'application/json']);
+  // La siguiente consulta va directamente con el formato que funciona
+  formats.length = 0;
+  await page.locator('me-feature-info button[aria-label="Cerrar la información"]').click();
+  const c = await page.evaluate(() => window.editor.map.getCenter().toArray() as [number, number]);
+  const p = await toScreen(page, c);
+  await page.mouse.click(p.x + 5, p.y + 5);
+  await expect(panel.locator('section[data-layer]')).toContainText('Autovía A-6');
+  expect(formats).toEqual(['application/json']);
+});

@@ -274,9 +274,9 @@ Los resultados salen en un panel (abajo a la izquierda; en el móvil, a todo el 
 - **«Sin datos en este punto»**, al final, con las capas que no tienen nada ahí. Si una falla (error del servicio, sin CORS y sin proxy…), el motivo aparece junto a su nombre;
 - si no hay ninguna capa consultable visible, un aviso.
 
-Una consulta nueva sustituye a la anterior; el panel se cierra con la X o al cambiar de herramienta (Esc vuelve a Seleccionar). Se pide el formato más útil que ofrezca el servicio (GeoJSON > JSON > HTML > texto > GML). En los WMS se consulta una ventana de 101 × 101 px a la escala del mapa (la tolerancia del servidor equivale a la de la pantalla); en los WMTS, el píxel de la tesela que se está viendo. Si el servicio no permite CORS, se usa el proxy como en las imágenes.
+Una consulta nueva sustituye a la anterior; el panel se cierra con la X o al cambiar de herramienta (Esc vuelve a Seleccionar). Se pide el formato más útil que ofrezca el servicio (GeoJSON > JSON > HTML > texto > GML). Si el servicio rechaza ese formato aunque lo anuncie (ArcGIS responde «Parameter 'InfoFormat' contains unacceptable value»), se prueban los demás que anuncia y después los habituales, y la capa se queda con el primero que funcione. En los WMS se consulta una ventana de 101 × 101 px a la escala del mapa (la tolerancia del servidor equivale a la de la pantalla); en los WMTS, el píxel de la tesela que se está viendo. Si el servicio no permite CORS, se usa el proxy como en las imágenes.
 
-API: `identify([lng, lat])` (devuelve los resultados y emite `feature-info`), `clearFeatureInfo()` y `getQueryableRasterLayers()`; sin mapa, `wmsFeatureInfoUrl`, `wmtsFeatureInfoUrl` y `parseFeatureInfo`.
+API: `identify([lng, lat])` (devuelve los resultados y emite `feature-info`), `clearFeatureInfo()` y `getQueryableRasterLayers()`; sin mapa, `wmsFeatureInfoUrl`, `wmtsFeatureInfoUrl`, `parseFeatureInfo`, `orderInfoFormats` e `isInfoFormatError`.
 
 ### Catastro
 
