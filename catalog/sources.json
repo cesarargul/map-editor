@@ -22,7 +22,5 @@
   {"kind": "wms", "url": "https://idearagon.aragon.es/AragonFoto", "title": "Ortofotos históricas de Aragón", "organism": "Instituto Geográfico de Aragón", "keywords": ["Aragón", "ortofoto", "histórico"], "origin": "ia"},
   {"kind": "wms", "url": "https://geo.bizkaia.eus/arcgisserverinspire/services/Kartografia_Cartografia/WMS_Ortoargazkiak_BFA/MapServer/WMSServer", "title": "Ortoimágenes de Bizkaia", "organism": "Diputación Foral de Bizkaia", "keywords": ["Bizkaia", "ortofoto", "histórico"], "origin": "ia"},
   {"kind": "wms", "url": "https://geo.bizkaia.eus/arcgisserverinspire/rest/services/Catastro/Buildings/MapServer/exts/InspireView/service", "title": "Edificios de Bizkaia (INSPIRE)", "organism": "Diputación Foral de Bizkaia", "keywords": ["Bizkaia", "edificios", "catastro"], "origin": "ia"},
-  {"kind": "wmts", "url": "https://b5m.gipuzkoa.eus/ogc/ogc_wmts/map/wmts", "title": "Mapa de Gipuzkoa", "organism": "Diputación Foral de Gipuzkoa", "keywords": ["Gipuzkoa", "mapa base", "topográfico"], "origin": "ia"},
-  {"kind": "wmts", "url": "https://b5m.gipuzkoa.eus/ogc/ogc_wmts/ort/wmts", "title": "Ortofotos de Gipuzkoa", "organism": "Diputación Foral de Gipuzkoa", "keywords": ["Gipuzkoa", "ortofoto"], "origin": "ia"},
   {"kind": "wmts", "url": "https://idem.comunidad.madrid/geoidem/BTA/gwc/service/wmts", "title": "Base Topográfica Armonizada de la Comunidad de Madrid", "organism": "Comunidad de Madrid", "keywords": ["Madrid", "topográfico", "BTA"], "origin": "ia"}
 ]
