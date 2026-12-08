@@ -75,7 +75,13 @@ jobs:
           git commit -m "Catálogo de servicios: actualización automática"
           git push --force origin "$branch"
           if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
-            gh pr create --head "$branch" --base main --title "Catálogo de servicios: actualización automática" --body-file "$RUNNER_TEMP/informe.md"
+            if ! gh pr create --head "$branch" --base main --title "Catálogo de servicios: actualización automática" --body-file "$RUNNER_TEMP/informe.md"; then
+              # El catálogo ya está en la rama; falta el permiso del repositorio para abrir la PR
+              msg="No se ha podido abrir la PR. El catálogo nuevo está en la rama $branch. Para que se abra sola, activa «Allow GitHub Actions to create and approve pull requests» en Settings → Actions → General → Workflow permissions, o abre la PR a mano desde esa rama."
+              echo "::error::$msg"
+              echo "> ⚠️ $msg" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
           else
             gh pr edit "$branch" --body-file "$RUNNER_TEMP/informe.md"
           fi

@@ -89,7 +89,7 @@ describe('Directorio de servicios de la IDEE', () => {
 
   it('informe acotado: agrupa los fallos por motivo y no lista miles de servicios', () => {
     const failed = Array.from({ length: 400 }, (_, i) => ({ url: `https://s${i}.es/wms`, error: i % 3 ? 'sin respuesta en 20 s' : 'HTTP 404' }));
-    const md = reportMarkdown({ version: 1, services: [] }, { ok: [], failed, empty: [] }, { sources: 2971, idee: 2959, bytes: 5 * 1048576 });
+    const md = reportMarkdown({ version: 1, services: [] }, { ok: [], failed, empty: [], retired: [] }, { sources: 2971, idee: 2959, bytes: 5 * 1048576 });
     expect(md).toContain('Revisados 2971 servicios');
     expect(md).toContain('5.0 MB');
     expect(md).toContain('- 266 × sin respuesta en 20 s');
