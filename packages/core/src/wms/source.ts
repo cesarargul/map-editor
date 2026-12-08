@@ -19,6 +19,8 @@ interface RasterLayerBase {
   infoUrl?: string;
   /** Formato de la respuesta de GetFeatureInfo. */
   infoFormat?: string;
+  /** Todos los formatos de GetFeatureInfo del servicio, por si rechaza el elegido. */
+  infoFormats?: string[];
 }
 
 /** Capa WMS: imágenes GetMap por tesela. */
