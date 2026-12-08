@@ -208,7 +208,7 @@ export class MeCatalogDialog extends EditorConsumer {
     const kind = s.kind.toUpperCase();
     if (!h.layer) {
       return html`<li data-service=${s.id}>
-        <span><span class="kind">${kind}</span>${s.title}<small>${s.organism}${s.layers.length ? ` · ${s.layers.length} capas` : ''}${s.error ? ' · no respondía en la última revisión' : ''}</small></span>
+        <span><span class="kind">${kind}</span>${s.title}<small>${s.organism}${s.layers.length ? ` · ${s.layers.length} capas` : ''}${s.unverified ? ' · sin comprobar' : s.error ? ' · no respondía en la última revisión' : ''}</small></span>
         <button class="outline" aria-label=${`Abrir el servicio ${s.title}`} @click=${() => this.open({ kind: s.kind, url: s.url })}>Abrir</button>
       </li>`;
     }

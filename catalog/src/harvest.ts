@@ -19,6 +19,13 @@ export interface CatalogSource {
 export type Fetcher = (url: string) => Promise<string>;
 
 /**
+ * No se ha podido llegar al servidor (fallo de red o sin respuesta a tiempo). No dice nada del
+ * servicio: hay servidores que cortan las conexiones desde centros de datos o desde fuera de España
+ * (la recolección se hace en GitHub Actions) y desde un navegador funcionan.
+ */
+export class UnreachableError extends Error {}
+
+/**
  * Descarga texto con un tiempo máximo. Reintenta una vez los fallos de red, pero no los que agotan
  * el tiempo (con miles de servicios, esperar dos veces a los que no responden alarga mucho la recolección).
  */
@@ -35,7 +42,9 @@ export function httpFetcher(timeoutMs = 30000): Fetcher {
         if (err instanceof Error && (err.name === 'TimeoutError' || /^HTTP 4/.test(err.message))) break;
       }
     }
-    if (last instanceof Error && last.name === 'TimeoutError') throw new Error(`sin respuesta en ${Math.round(timeoutMs / 1000)} s`);
+    if (last instanceof Error && last.name === 'TimeoutError') throw new UnreachableError(`sin respuesta en ${Math.round(timeoutMs / 1000)} s`);
+    // fetch() lanza TypeError («fetch failed») cuando no hay conexión: DNS, TLS, conexión cortada…
+    if (last instanceof TypeError) throw new UnreachableError(last.message);
     throw last instanceof Error ? last : new Error(String(last));
   };
 }
@@ -109,6 +118,8 @@ export interface HarvestReport {
   empty: string[];
   /** Servicios que ya funcionaron pero llevan demasiado tiempo sin responder (se retiran). */
   retired: Array<{ url: string; since: string }>;
+  /** Servicios a los que no se ha podido conectar (se mantienen sin comprobar; son parte de `failed`). */
+  unreachable: string[];
 }
 
 /** Días seguidos sin responder tras los que un servicio se retira del catálogo. */
@@ -117,7 +128,8 @@ export const MAX_FAILING_DAYS = 28;
 const DAY = 86400000;
 
 /**
- * Recolecta todos los servicios. Si uno falla, se conserva su entrada anterior (con el error y la
+ * Recolecta todos los servicios. Si no se puede conectar con uno, se mantiene sin comprobar (ver
+ * `UnreachableError`). Si responde con un error, se conserva su entrada anterior (con el error y la
  * fecha del primer fallo), para que un corte pasajero no lo saque del catálogo; si lleva más de
  * `maxFailingDays` días seguidos sin responder, se retira. Los que nunca han respondido no entran, y
  * los retirados vuelven solos cuando responden otra vez (siguen en las fuentes).
@@ -128,7 +140,7 @@ export async function buildCatalog(
   fetcher: Fetcher,
   opts: { concurrency?: number; perHost?: number; now?: Date; maxFailingDays?: number; onProgress?: (done: number, total: number) => void } = {},
 ): Promise<{ catalog: ServiceCatalog; report: HarvestReport }> {
-  const report: HarvestReport = { ok: [], failed: [], empty: [], retired: [] };
+  const report: HarvestReport = { ok: [], failed: [], empty: [], retired: [], unreachable: [] };
   const now = opts.now ?? new Date();
   const today = now.toISOString().slice(0, 10);
   const maxDays = opts.maxFailingDays ?? MAX_FAILING_DAYS;
@@ -150,8 +162,17 @@ export async function buildCatalog(
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         report.failed.push({ url: src.url, error });
-        // Solo si tenía capas: un servicio que nunca ha respondido no se queda en el catálogo
         const old = prev.get(catalogServiceId(src.url));
+        if (err instanceof UnreachableError) {
+          // Sin conexión no se sabe si funciona: se mantiene (con sus capas anteriores, si las hay) y no se retira
+          report.unreachable.push(src.url);
+          out[i] = old?.layers.length
+            ? { ...old, organism: src.organism, error }
+            : { id: catalogServiceId(src.url), kind: src.kind, url: src.url, title: src.title || old?.title || src.url, organism: src.organism, ...(src.keywords?.length ? { keywords: src.keywords } : {}), origin: src.origin ?? 'manual', layers: [], unverified: true };
+          return;
+        }
+        // Un servicio que responde con un error: si nunca ha funcionado, no entra; si funcionaba, se
+        // conservan sus capas unas semanas
         if (old?.layers.length) {
           const since = old.failingSince ?? today;
           if (now.getTime() - Date.parse(since) > maxDays * DAY) report.retired.push({ url: src.url, since });

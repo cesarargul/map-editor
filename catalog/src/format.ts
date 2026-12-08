@@ -24,7 +24,7 @@ export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport, i
   }
   if (info.ideeError) lines.push(`⚠️ El directorio de la IDEE no ha respondido (${info.ideeError}): se han usado sus servicios del catálogo anterior.`, '');
   if (report.failed.length) {
-    lines.push(`### No responden: ${report.failed.length} (se conservan sus datos anteriores durante 4 semanas, si los había)`, '');
+    lines.push(`### No responden: ${report.failed.length} (con error del servicio: se conservan sus datos anteriores durante 4 semanas, si los había; sin conexión: se mantienen)`, '');
     // Agrupados por motivo, que con miles de servicios es lo que interesa
     const byError = new Map<string, number>();
     for (const f of report.failed) byError.set(f.error, (byError.get(f.error) ?? 0) + 1);
@@ -33,6 +33,9 @@ export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport, i
     lines.push(...listed(report.failed.map((f) => `- ${f.url}: ${f.error}`)));
     if (report.failed.length > 20) lines.push('', '</details>');
     lines.push('');
+  }
+  if (report.unreachable.length) {
+    lines.push(`### Sin conexión: ${report.unreachable.length} (se mantienen sin comprobar)`, '', 'No se ha podido conectar desde GitHub Actions. Muchos servidores cortan las conexiones desde centros de datos o desde fuera de España y desde un navegador funcionan, así que no se quitan.', '');
   }
   if (report.retired.length) {
     lines.push(`### Retirados: ${report.retired.length} (llevan más de 4 semanas sin responder; vuelven solos si responden otra vez)`, '');
