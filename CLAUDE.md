@@ -1,0 +1,69 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Working with the owner
+
+- Talk to the owner in **Spanish**. Code, comments, UI text, README and commit/PR text are in Spanish too.
+- The owner usually tests on a **phone**: every UI change must work on a narrow touch screen (see `apps/demo/e2e/mobile.spec.ts`). The owner cannot approve permission prompts from the phone.
+- **One PR per delivery.** If two changes are requested, open two PRs (the second after the first is merged when they share the branch).
+- Commits and PRs must **not** include a `Claude-Session:` line nor "Generated with Claude Code". A `Co-Authored-By` trailer is fine.
+- After opening a PR, watch it and send a **push notification** when its CI finishes (pass or fail). After a merge, watch the `pages.yml` run for the merge commit and notify when the deployment finishes.
+- Do not run prettier with its default config (the repo has none; the code is hand-formatted, long lines are normal).
+- Do not change how the PostGIS connector download link is built in the web component.
+- Pending for the end: snapping/topology phase 2.
+
+## Commands
+
+Node 22, pnpm 10. Everything runs from the repo root.
+
+```bash
+pnpm install
+pnpm build        # packages/**: core (tsc) → web-component (vite + tsc) → angular (ng-packagr)
+pnpm typecheck    # packages, demo, proxy, connector, catalog
+pnpm test         # Vitest: core, proxy, connector, catalog
+pnpm dev          # demo at http://localhost:5173 (from sources, hot reload)
+pnpm e2e          # builds the demo and runs Playwright against `vite preview` (:4173)
+```
+
+- One unit test file: `cd packages/core && npx vitest run test/centerline.test.ts` (same in `catalog/`, `proxy/`, `connector/`; add `-t "name"` for one test).
+- One e2e test: `cd apps/demo && pnpm build && npx playwright test e2e/editor.spec.ts -g "Ejes de" --trace off`. Playwright runs against the **built** demo, so rebuild after changing code. The whole e2e suite takes ~6–7 min (one worker); run it in the background.
+- `packages/web-component` and `apps/demo` typecheck against `packages/core/dist`: after changing core's public API run `pnpm --filter @map-editor/core build` first.
+- Connector tests against a real database need `MAP_EDITOR_PG_TEST=postgres://…` (CI starts a PostGIS service); without it they are skipped.
+- Catalog: `pnpm --filter map-editor-catalog collect` (full harvest, ~1 h) or `collect --check` (only new entries of `catalog/sources.json`).
+- CI (`.github/workflows/ci.yml`): build → typecheck → test → Angular demo build → e2e.
+
+## Architecture
+
+Monorepo (pnpm workspaces): `packages/core`, `packages/web-component`, `packages/angular`, `apps/demo`, `apps/angular-demo`, `proxy`, `connector`, `catalog`. Design notes and decisions: `docs/ANALISIS.md`. User-facing behaviour of every feature is documented in `README.md` (keep it updated with each feature).
+
+### `@map-editor/core` (headless)
+
+- `editor.ts` — `MapEditor`, the facade used by every UI: owns the MapLibre map, layers, selection, tools, raster (WMS/WMTS) layers, autosave and all high-level operations (`applyEdit`, `createLayer`, `centerlineSelection`, `identify`, …). It emits typed events (`EditorEvents`: `selection-changed`, `features-changed`, `tool-changed`, `raster-layers-changed`, `feature-info`, `message`, …); UIs re-render from those events only.
+- `store/store.ts` — `FeatureStore`: features per layer with status (original / new / modified / deleted) and undo/redo. Every edit goes through `store.transact(label, tx => …)`; geometry tools use `editor.applyEdit({ label, add, update, remove })`, which is one undoable step and selects the result.
+- `tools/` — interactive tools (`select`, draw, move, vertices, rotate/scale, cut, measure, info…) implementing a common interface and talking to the editor through `ToolContext`. Pointer events carry `addKey` (Shift **or** the "Añadir a la selección" mode) separate from `shiftKey` (angle/scale snapping).
+- `edit/` — pure geometry operations (offset, buffer, centerline, merge, cut, split…), computed in Web Mercator metres with latitude scale correction; `planar.ts` wraps `polygon-clipping`.
+- `io/` — readers/writers (GeoJSON, Shapefile, KML/KMZ, GPX, GeoPackage via sql.js, FlatGeobuf; GDAL-WASM loaded on demand). Files keep their original CRS and Z on round trip (`crs/`). XML parsing uses an injectable parser: in Node tests call `setXmlParser(DOMParser)` from `@xmldom/xmldom`.
+- `snapping/`, `quality/` (validation rules with XY/Z tolerances), `persistence/` (IndexedDB autosave/recovery), `map/` (renderer, basemaps).
+- `wms/`, `wmts/`, `ogc/` (OGC API Features), `postgis/` (client of the local connector), `catastro/` (Spanish cadastre services), `catalog.ts` (service catalog search).
+- Remote requests go direct first and fall back to the CORS proxy (`wmsProxy`) on network/CORS errors.
+
+### `@map-editor/web-component`
+
+Lit 3 `<map-editor>` (`map-editor-element.ts`) plus `components/` (toolbar, geometry menu, dialogs, panels). Components extend `EditorConsumer` (`base.ts`): they receive the editor as a property and list the events in `this.watch` that trigger a re-render. No decorators: use `static properties` + `declare` (must compile with tsc, esbuild and Angular CLI). Dialogs are opened by kind from `map-editor-element.ts`; geometry tools are registered in `geometry-menu.ts` with an availability check from the editor (`get…Availability()` returns the reason they are disabled).
+
+### `@map-editor/angular`
+
+Standalone `<me-map-editor>` wrapper with signals (Angular ≥ 22.2), built with ng-packagr; example in `apps/angular-demo`.
+
+### Other workspaces
+
+- `apps/demo` — Vite demo published to GitHub Pages on each push to `main` (`pages.yml`). Exposes `window.editor` and `window.mapEditorCore` for e2e tests; e2e mock remote services with `page.context().route(...)`. Sample data generated by `pnpm --filter demo samples`.
+- `proxy/` — Cloudflare Worker CORS proxy for WMS/WMTS/OGC (`GET /?url=<target>&…`), restricted by `ALLOWED_HOSTS` / `ALLOWED_ORIGINS`.
+- `connector/` — `map-editor-pg`, a local Node CLI/HTTP bridge between the browser and PostgreSQL/PostGIS (pairing code; binaries via `bun build --compile`, workflow `connector.yml`).
+- `catalog/` — harvester for the WMS/WMTS catalog (`apps/demo/public/catalog.json`, one service per line) from `catalog/sources.json` and the IDEE directory. Workflow `catalog.yml` runs every Monday and opens the PR "Catálogo de servicios: actualización automática". Harvest rules: services that answer with an error and never worked are left out; ones that worked are kept with `error`/`failingSince` and retired after 4 weeks; services that cannot be reached (`UnreachableError`: network failure or timeout — many Spanish servers block datacenter IPs) are kept as `unverified` and never retired.
+
+## Environment notes (cloud sessions)
+
+- Outbound network is an allowlist: many map servers (e.g. `sig.asturias.es`, `wms.miteco.gob.es`) are blocked or reset connections from here. Don't conclude a service is broken from a failed request in this environment.
+- GitHub: only `gh api` (REST) works; create PRs with `gh api repos/cesarargul/map-editor/pulls --input body.json`, CI status via `commits/{sha}/check-runs`.
