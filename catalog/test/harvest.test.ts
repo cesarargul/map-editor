@@ -2,7 +2,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { setXmlParser } from '../../packages/core/src/io/xml.js';
-import { buildCatalog, checkSources, type CatalogSource, type Fetcher } from '../src/harvest.js';
+import { buildCatalog, checkSources, httpFetcher, UnreachableError, type CatalogSource, type Fetcher } from '../src/harvest.js';
 import { checkMarkdown, formatCatalog, formatSources, reportMarkdown } from '../src/format.js';
 
 setXmlParser(DOMParser as never);
@@ -39,6 +39,44 @@ describe('Recolección del catálogo', () => {
     const { catalog } = await buildCatalog(sources, previous, fetcher);
     const kept = catalog.services.find((s) => s.id === 'caido.ejemplo.test/wms');
     expect(kept).toMatchObject({ title: 'Antiguo', organism: 'Organismo C', error: 'HTTP 503', layers: [{ name: 'a' }] });
+  });
+
+  it('sin conexión (Asturias corta las de centros de datos) se mantiene sin comprobar; con error del servicio (MITECO) no entra', async () => {
+    const srcs: CatalogSource[] = [
+      { kind: 'wms', url: 'https://sig.asturias.test/BIC/MapServer/WMSServer', organism: 'Principado de Asturias', title: 'Bienes de Interés Cultural', origin: 'idee' },
+      { kind: 'wms', url: 'https://wms.mapama.test/sig/Agua/CuencasCauces', organism: 'MITECO', title: 'Cuencas', origin: 'idee' },
+    ];
+    const f: Fetcher = async (url) => {
+      if (url.includes('asturias')) throw new UnreachableError('fetch failed');
+      return '<ServiceExceptionReport version="1.1.1"><ServiceException>Referencia a objeto no establecida</ServiceException></ServiceExceptionReport>';
+    };
+    const old = { id: 'sig.asturias.test/bic/mapserver/wmsserver', kind: 'wms' as const, url: srcs[0]!.url, title: 'BIC', organism: 'X', layers: [{ name: 'a', title: 'A' }], failingSince: '2026-01-01' };
+    // Nunca comprobado: entra sin capas, marcado
+    let r = await buildCatalog(srcs, null, f, { now: new Date('2026-12-07T03:00:00Z') });
+    expect(r.catalog.services.map((s) => [s.title, s.layers.length, s.unverified])).toEqual([['Bienes de Interés Cultural', 0, true]]);
+    expect(r.report.unreachable).toEqual([srcs[0]!.url]);
+    expect(reportMarkdown(r.catalog, r.report)).toContain('Sin conexión: 1');
+    // Con capas de antes: se conservan y no se retira aunque lleve meses sin conexión
+    r = await buildCatalog(srcs, { version: 1, services: [old] }, f, { now: new Date('2026-12-07T03:00:00Z') });
+    expect(r.catalog.services).toHaveLength(1);
+    expect(r.catalog.services[0]).toMatchObject({ layers: [{ name: 'a' }], error: 'fetch failed' });
+    expect(r.report.retired).toEqual([]);
+  });
+
+  it('el descargador distingue sin conexión (red, tiempo) de los errores del servicio', async () => {
+    const real = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => {
+        throw new TypeError('fetch failed');
+      }) as typeof fetch;
+      await expect(httpFetcher(1000)('https://x.test')).rejects.toBeInstanceOf(UnreachableError);
+      globalThis.fetch = (async () => new Response('no', { status: 404 })) as typeof fetch;
+      const err = await httpFetcher(1000)('https://x.test').catch((e: unknown) => e);
+      expect(err).not.toBeInstanceOf(UnreachableError);
+      expect((err as Error).message).toBe('HTTP 404');
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 
   it('retira los que llevan más de 4 semanas sin responder; si vuelven a responder, se quita la marca', async () => {

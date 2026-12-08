@@ -31,6 +31,8 @@ export interface CatalogService {
   error?: string;
   /** Desde cuándo falla sin interrupción (fecha AAAA-MM-DD); al cabo de unas semanas se retira. */
   failingSince?: string;
+  /** No se ha podido conectar con él al recolectar (sus capas se ven al abrirlo). */
+  unverified?: boolean;
 }
 
 export interface ServiceCatalog {
