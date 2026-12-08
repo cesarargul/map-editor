@@ -29,6 +29,8 @@ export interface CatalogService {
   origin?: 'manual' | 'ia' | 'idee';
   /** Si la última recolección falló, el motivo (se conservan las capas de la anterior). */
   error?: string;
+  /** Desde cuándo falla sin interrupción (fecha AAAA-MM-DD); al cabo de unas semanas se retira. */
+  failingSince?: string;
 }
 
 export interface ServiceCatalog {

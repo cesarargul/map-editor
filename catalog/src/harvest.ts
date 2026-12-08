@@ -107,14 +107,31 @@ export interface HarvestReport {
   failed: Array<{ url: string; error: string }>;
   /** Servicios sin ninguna capa en Web Mercator (se descartan). */
   empty: string[];
+  /** Servicios que ya funcionaron pero llevan demasiado tiempo sin responder (se retiran). */
+  retired: Array<{ url: string; since: string }>;
 }
 
+/** Días seguidos sin responder tras los que un servicio se retira del catálogo. */
+export const MAX_FAILING_DAYS = 28;
+
+const DAY = 86400000;
+
 /**
- * Recolecta todos los servicios. Si uno falla, se conserva su entrada anterior (con el error),
- * para que un corte pasajero no lo saque del catálogo.
+ * Recolecta todos los servicios. Si uno falla, se conserva su entrada anterior (con el error y la
+ * fecha del primer fallo), para que un corte pasajero no lo saque del catálogo; si lleva más de
+ * `maxFailingDays` días seguidos sin responder, se retira. Los que nunca han respondido no entran, y
+ * los retirados vuelven solos cuando responden otra vez (siguen en las fuentes).
  */
-export async function buildCatalog(sources: CatalogSource[], previous: ServiceCatalog | null, fetcher: Fetcher, opts: { concurrency?: number; perHost?: number; onProgress?: (done: number, total: number) => void } = {}): Promise<{ catalog: ServiceCatalog; report: HarvestReport }> {
-  const report: HarvestReport = { ok: [], failed: [], empty: [] };
+export async function buildCatalog(
+  sources: CatalogSource[],
+  previous: ServiceCatalog | null,
+  fetcher: Fetcher,
+  opts: { concurrency?: number; perHost?: number; now?: Date; maxFailingDays?: number; onProgress?: (done: number, total: number) => void } = {},
+): Promise<{ catalog: ServiceCatalog; report: HarvestReport }> {
+  const report: HarvestReport = { ok: [], failed: [], empty: [], retired: [] };
+  const now = opts.now ?? new Date();
+  const today = now.toISOString().slice(0, 10);
+  const maxDays = opts.maxFailingDays ?? MAX_FAILING_DAYS;
   const prev = new Map((previous?.services ?? []).map((s) => [s.id, s]));
   const out: Array<CatalogService | null> = new Array(sources.length).fill(null);
   let done = 0;
@@ -135,7 +152,11 @@ export async function buildCatalog(sources: CatalogSource[], previous: ServiceCa
         report.failed.push({ url: src.url, error });
         // Solo si tenía capas: un servicio que nunca ha respondido no se queda en el catálogo
         const old = prev.get(catalogServiceId(src.url));
-        if (old?.layers.length) out[i] = { ...old, organism: src.organism, error };
+        if (old?.layers.length) {
+          const since = old.failingSince ?? today;
+          if (now.getTime() - Date.parse(since) > maxDays * DAY) report.retired.push({ url: src.url, since });
+          else out[i] = { ...old, organism: src.organism, error, failingSince: since };
+        }
       } finally {
         opts.onProgress?.(++done, sources.length);
       }

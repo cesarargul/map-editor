@@ -24,7 +24,7 @@ export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport, i
   }
   if (info.ideeError) lines.push(`⚠️ El directorio de la IDEE no ha respondido (${info.ideeError}): se han usado sus servicios del catálogo anterior.`, '');
   if (report.failed.length) {
-    lines.push(`### No responden: ${report.failed.length} (se conservan sus datos anteriores, si los había)`, '');
+    lines.push(`### No responden: ${report.failed.length} (se conservan sus datos anteriores durante 4 semanas, si los había)`, '');
     // Agrupados por motivo, que con miles de servicios es lo que interesa
     const byError = new Map<string, number>();
     for (const f of report.failed) byError.set(f.error, (byError.get(f.error) ?? 0) + 1);
@@ -32,6 +32,13 @@ export function reportMarkdown(catalog: ServiceCatalog, report: HarvestReport, i
     if (report.failed.length > 20) lines.push(...top.map(([e, n]) => `- ${n} × ${e}`), '', '<details><summary>Lista</summary>', '');
     lines.push(...listed(report.failed.map((f) => `- ${f.url}: ${f.error}`)));
     if (report.failed.length > 20) lines.push('', '</details>');
+    lines.push('');
+  }
+  if (report.retired.length) {
+    lines.push(`### Retirados: ${report.retired.length} (llevan más de 4 semanas sin responder; vuelven solos si responden otra vez)`, '');
+    if (report.retired.length > 20) lines.push('<details><summary>Lista</summary>', '');
+    lines.push(...listed(report.retired.map((r) => `- ${r.url} (sin responder desde ${r.since})`)));
+    if (report.retired.length > 20) lines.push('', '</details>');
     lines.push('');
   }
   if (report.empty.length) {

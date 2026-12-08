@@ -41,6 +41,27 @@ describe('Recolección del catálogo', () => {
     expect(kept).toMatchObject({ title: 'Antiguo', organism: 'Organismo C', error: 'HTTP 503', layers: [{ name: 'a' }] });
   });
 
+  it('retira los que llevan más de 4 semanas sin responder; si vuelven a responder, se quita la marca', async () => {
+    const old = { id: 'caido.ejemplo.test/wms', kind: 'wms' as const, url: 'https://caido.ejemplo.test/wms', title: 'Antiguo', organism: 'X', layers: [{ name: 'a', title: 'A' }] };
+    // Primer fallo: se anota la fecha
+    let r = await buildCatalog(sources, { version: 1, services: [old] }, fetcher, { now: new Date('2026-12-07T03:00:00Z') });
+    expect(r.catalog.services.find((s) => s.id === old.id)).toMatchObject({ error: 'HTTP 503', failingSince: '2026-12-07' });
+    // Tres semanas después sigue (conserva la fecha del primer fallo)
+    r = await buildCatalog(sources, r.catalog, fetcher, { now: new Date('2026-12-28T03:00:00Z') });
+    expect(r.catalog.services.find((s) => s.id === old.id)).toMatchObject({ failingSince: '2026-12-07' });
+    expect(r.report.retired).toEqual([]);
+    // Cinco semanas: se retira y el informe lo dice
+    r = await buildCatalog(sources, r.catalog, fetcher, { now: new Date('2027-01-11T03:00:00Z') });
+    expect(r.catalog.services.find((s) => s.id === old.id)).toBeUndefined();
+    expect(r.report.retired).toEqual([{ url: old.url, since: '2026-12-07' }]);
+    expect(reportMarkdown(r.catalog, r.report)).toContain('Retirados: 1');
+    // Si responde, vuelve sin marcas de error
+    const back = await buildCatalog(sources, { version: 1, services: [{ ...old, error: 'HTTP 503', failingSince: '2026-12-07' }] }, async (u) => (u.startsWith('https://caido.ejemplo.test') ? fixture('wms-130.xml') : fetcher(u)));
+    const svc = back.catalog.services.find((s) => s.id === old.id)!;
+    expect(svc.error).toBeUndefined();
+    expect(svc.failingSince).toBeUndefined();
+  });
+
   it('escribe un servicio por línea (JSON válido) y un informe legible', async () => {
     const { catalog, report } = await buildCatalog(sources, null, fetcher);
     const text = formatCatalog(catalog);
