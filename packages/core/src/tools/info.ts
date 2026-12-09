@@ -1,5 +1,6 @@
 import type { Feature, Position } from 'geojson';
 import { pt, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 /**
  * Información: toca el mapa para consultar las capas WMS y WMTS visibles en ese punto
@@ -51,6 +52,6 @@ export class InfoTool implements Tool {
   }
 
   editState() {
-    return { hint: 'Toca el mapa para consultar las capas WMS y WMTS visibles' };
+    return { hint: tr('core.hint.info') };
   }
 }

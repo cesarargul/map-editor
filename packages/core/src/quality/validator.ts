@@ -3,6 +3,7 @@ import type { EditorFeature, LayerInfo } from '../types.js';
 import { localFrame, planDistance, zDiffers } from './planar.js';
 import { applyFix, checkGeometry, comparePathDesc, FIX_ORDER, positions, type GeometryIssue } from './rules.js';
 import { isRuleEnabled, RULE_INFO, RULES, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './types.js';
+import { tr } from '../messages/index.js';
 
 /** Lo que el validador necesita del almacén (FeatureStore lo cumple). */
 export interface FeatureSource {
@@ -316,7 +317,7 @@ export class Validator {
             layerId,
             featureId: fj.id,
             location: [first[0]!, first[1]!],
-            message: 'Tiene la misma geometría que otra entidad de la capa.',
+            message: tr('core.issue.duplicateFeature'),
             fixable: true,
           });
           break;

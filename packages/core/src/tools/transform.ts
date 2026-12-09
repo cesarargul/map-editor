@@ -4,6 +4,7 @@ import type { FeatureRef } from '../types.js';
 import { sameRef } from './select.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
 import { tr } from '../messages/index.js';
+import { formatNumber } from '../i18n.js';
 
 export type TransformMode = 'rotate' | 'scale';
 
@@ -24,7 +25,7 @@ export function transformGeometry2D(g: Geometry, center: Position, mode: Transfo
 }
 
 const key = (r: FeatureRef) => `${r.layerId}\u0000${r.featureId}`;
-const fmtNum = (v: number, d: number) => v.toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
+const fmtNum = (v: number, d: number) => formatNumber(v, { maximumFractionDigits: d, minimumFractionDigits: d });
 
 /**
  * Rotar o escalar la selección arrastrando en el mapa alrededor de un centro (por defecto, el de la
@@ -238,11 +239,11 @@ export class TransformTool implements Tool {
 
   editState() {
     this.syncSelection();
-    const what = this.mode === 'rotate' ? 'rotar' : 'escalar';
+    const rotate = this.mode === 'rotate';
     let hint: string;
-    if (!this.refs.length) hint = `Toca las entidades que quieras ${what}`;
-    else if (this.changedValue) hint = this.mode === 'rotate' ? `Giro ${fmtNum(this.value, 1)}°` : `Escala × ${fmtNum(this.value, 3)}`;
-    else hint = `Arrastra en el mapa para ${what}; toca para mover el centro`;
+    if (!this.refs.length) hint = tr(rotate ? 'core.hint.rotate.select' : 'core.hint.scale.select');
+    else if (this.changedValue) hint = rotate ? tr('core.hint.rotate.value', { value: fmtNum(this.value, 1) }) : tr('core.hint.scale.value', { value: fmtNum(this.value, 3) });
+    else hint = tr(rotate ? 'core.hint.rotate.drag' : 'core.hint.scale.drag');
     return { hint, canApply: this.changedValue, canCancel: this.changedValue || this.customCenter };
   }
 

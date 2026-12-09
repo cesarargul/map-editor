@@ -290,13 +290,12 @@ The interface is available in **English** and **Spanish**. By default it follows
 - Angular: the `lang` input of `<me-map-editor>` or `provideMapEditor({ lang: 'en' })`.
 - Core: `setLocale('en')`; `t(key, params)` translates, `detectLocale()` picks the browser language and `i18nEvents.on('locale-changed', …)` reports changes.
 
-Warnings, errors, reasons why a tool or action is disabled, basemap names, undo labels and length/area formats produced by the core are translated too. Messages are created in the active language, so messages already shown do not change when switching.
+Everything produced by the core is translated too: warnings, errors, reasons why a tool or action is disabled, bottom-bar instructions, validation rules and issues, basemap names, undo labels and length/area formats. When switching language, validation issues and instructions are regenerated; messages already shown do not change. The validation CSV report uses the active language (headers included); the GeoJSON report keeps its field names so other programs can read it the same way.
 
 Other languages or custom texts can be added with `registerMessages('fr', { … })` (the interface keys are in `packages/web-component/src/i18n/`, the core keys in `packages/core/src/messages/`). Plurals follow each language's `Intl.PluralRules` and numbers are formatted with `Intl`.
 
 ## Known limitations
 
-- The instructions shown in the bottom bar by the geometry tools and the validation texts are currently only in Spanish.
 - MapLibre is 2.5D: Z is shown in the status bar, the attributes form and crossing warnings, not as 3D geometry.
 - WMS and WMTS layers can only be shown when the service offers them in Web Mercator.
 - ED50 is transformed with approximate parameters (±1–2 m); centimetre accuracy needs the NTv2 grid.

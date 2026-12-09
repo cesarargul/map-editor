@@ -43,6 +43,7 @@ import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, Laye
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
+import { i18nEvents } from './i18n.js';
 
 export interface MapEditorOptions {
   container: HTMLElement | string;
@@ -238,6 +239,15 @@ export class MapEditor {
     this.tool = this.tools.select;
 
     this.bindStore();
+    // Al cambiar de idioma: incidencias, herramientas y acciones con los textos nuevos
+    this.disposers.push(
+      i18nEvents.on('locale-changed', () => {
+        for (const id of this.validator.validatedLayerIds()) this.validator.refreshLayer(this.store, id);
+        if (this.validator.ran) this.emitValidation();
+        this.refreshCommands();
+        this.events.emit('edit-state-changed', this.getEditState());
+      }),
+    );
     this.ready = new Promise<void>((resolve) => {
       this.map.once('load', async () => {
         this.styleReady = true;

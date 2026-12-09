@@ -1,4 +1,5 @@
 import type { FeatureCollection, Point } from 'geojson';
+import { tr } from '../messages/index.js';
 import { RULE_INFO, type ValidationIssue } from './types.js';
 
 export interface IssueReportRow {
@@ -15,20 +16,20 @@ const csvCell = (v: unknown) => {
 
 /** Informe en CSV (separador `;`, con BOM para que Excel respete los acentos). */
 export function issuesToCsv(rows: IssueReportRow[]): string {
-  const head = ['capa', 'entidad', 'id_origen', 'nivel', 'regla', 'descripcion', 'parte', 'vertice', 'lon', 'lat', 'ignorada'];
+  const head = tr('core.report.csvHeader').split(';');
   const lines = rows.map(({ issue: i, layerName, sourceId }) =>
     [
       layerName,
       i.featureId,
       sourceId,
-      i.severity === 'error' ? 'error' : 'aviso',
+      tr(i.severity === 'error' ? 'core.report.error' : 'core.report.warning'),
       RULE_INFO[i.rule].label,
       i.message,
       i.part?.join('.'),
       i.path?.join('.'),
       i.location?.[0]?.toFixed(8),
       i.location?.[1]?.toFixed(8),
-      i.ignored ? 'sí' : 'no',
+      tr(i.ignored ? 'core.report.yes' : 'core.report.no'),
     ]
       .map(csvCell)
       .join(';'),
