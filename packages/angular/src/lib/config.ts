@@ -1,5 +1,5 @@
 import { InjectionToken, makeEnvironmentProviders, type EnvironmentProviders } from '@angular/core';
-import type { BasemapDef, SnapConfig, ValidationConfig } from '@map-editor/web-component';
+import type { BasemapDef, LayerOrderMode, SnapConfig, ValidationConfig } from '@map-editor/web-component';
 
 /** Valores por defecto para todos los `<me-map-editor>` de la aplicación. */
 export interface MapEditorConfig {
@@ -19,6 +19,8 @@ export interface MapEditorConfig {
   /** Proxy CORS para servicios WMS (ver `proxy/` del repositorio) y cuándo usarlo. */
   wmsProxy?: string;
   wmsProxyMode?: 'auto' | 'always' | 'never';
+  /** Dónde se colocan las capas cargadas: `geometry` (polígonos abajo, puntos arriba; por defecto) o `load`. */
+  layerOrder?: LayerOrderMode;
   /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
   lang?: string;
 }

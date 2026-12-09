@@ -14,6 +14,7 @@ import {
   type SnapConfig,
   type ValidationConfig,
   type PastePlan,
+  type LayerOrderMode,
 } from '@map-editor/core';
 import type { FeatureInfoState } from './components/feature-info.js';
 import { DEFAULT_CATALOG_URL, type OpenServiceDetail } from './components/catalog.js';
@@ -38,7 +39,7 @@ type UiPart = (typeof ALL_UI)[number];
  *
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
  * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
- * `wms-proxy-mode` (proxy CORS para WMS), `ui` (partes visibles),
+ * `wms-proxy-mode` (proxy CORS para WMS), `layer-order` (`geometry` | `load`), `ui` (partes visibles),
  * `theme` (light|dark), `lang` (idioma de la interfaz: `es`, `en`…; por defecto, el del navegador).
  * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
  * Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message`.
@@ -57,6 +58,7 @@ export class MapEditorElement extends LitElement {
     wmsProxy: { type: String, attribute: 'wms-proxy' },
     wmsProxyMode: { type: String, attribute: 'wms-proxy-mode' },
     catalogUrl: { type: String, attribute: 'catalog-url' },
+    layerOrder: { type: String, attribute: 'layer-order' },
     ui: { type: String },
     lang: { type: String, reflect: true },
     snapping: { attribute: false },
@@ -93,6 +95,8 @@ export class MapEditorElement extends LitElement {
   declare wmsProxyMode: 'auto' | 'always' | 'never';
   /** URL del catálogo de servicios (por defecto, el publicado en el repositorio). */
   declare catalogUrl: string;
+  /** Dónde se colocan las capas cargadas: `geometry` (polígonos abajo, puntos arriba; por defecto) o `load` (orden de carga). */
+  declare layerOrder: LayerOrderMode;
   declare ui: string;
   /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
   declare lang: string;
@@ -499,6 +503,7 @@ export class MapEditorElement extends LitElement {
     this.wmsProxy = '';
     this.wmsProxyMode = 'auto';
     this.catalogUrl = '';
+    this.layerOrder = 'geometry';
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
     this.validation = undefined;
@@ -563,6 +568,7 @@ export class MapEditorElement extends LitElement {
       ...(this.workerUrl ? { workerUrl: this.workerUrl } : {}),
       ...(this.wmsProxy ? { wmsProxy: this.wmsProxy } : {}),
       wmsProxyMode: this.wmsProxyMode,
+      layerOrder: this.layerOrder,
       autosave: this.noAutosave ? false : { key: this.storageKey },
       // El teclado se gestiona en el propio componente para que funcione con el foco en cualquier panel
       keyboard: false,
@@ -659,6 +665,7 @@ export class MapEditorElement extends LitElement {
     if (changed.has('snapping') && this.snapping && changed.get('snapping') !== undefined) ed.setSnapConfig(this.snapping);
     if (changed.has('validation') && this.validation && changed.get('validation') !== undefined) void ed.setValidationConfig(this.validation);
     if ((changed.has('wmsProxy') && changed.get('wmsProxy') !== undefined) || (changed.has('wmsProxyMode') && changed.get('wmsProxyMode') !== undefined)) ed.setWmsProxy(this.wmsProxy || null, this.wmsProxyMode);
+    if (changed.has('layerOrder') && changed.get('layerOrder') !== undefined) ed.setLayerOrderMode(this.layerOrder);
     if (changed.has('tableOpen') || changed.has('issuesOpen') || changed.has('issuesCollapsed')) requestAnimationFrame(() => ed.map.resize());
   }
 
