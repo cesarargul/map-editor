@@ -47,7 +47,7 @@ let paletteIndex = 0;
 
 export function defaultStyle(): LayerStyle {
   const color = PALETTE[paletteIndex++ % PALETTE.length]!;
-  return { color, fillOpacity: 0.25, lineWidth: 2.5, pointRadius: 5 };
+  return { color, fillOpacity: 0.25, lineWidth: 2.5, lineDash: 'solid', opacity: 1, pointRadius: 5, pointStrokeColor: '#ffffff', pointStrokeWidth: 1.5 };
 }
 
 export interface NewLayerInput {
@@ -210,10 +210,9 @@ export class FeatureStore {
     this.emitHistory();
   }
 
-  updateLayer(layerId: string, patch: Partial<Pick<LayerInfo, 'name' | 'style' | 'visible' | 'editable' | 'defaultZ' | 'geometryKind' | 'source'>>): LayerInfo {
+  updateLayer(layerId: string, patch: Partial<Pick<LayerInfo, 'name' | 'visible' | 'editable' | 'defaultZ' | 'geometryKind' | 'source'>> & { style?: Partial<LayerStyle> }): LayerInfo {
     const layer = this._layer(layerId);
-    const next = { ...layer.info, ...patch };
-    if (patch.style) next.style = { ...layer.info.style, ...patch.style };
+    const next: LayerInfo = { ...layer.info, ...patch, style: { ...layer.info.style, ...patch.style } };
     layer.info = next;
     this.events.emit('layer-updated', { layer: clone(next) });
     return clone(next);

@@ -285,6 +285,63 @@ test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
   await expect(panel.locator('li')).toHaveCount(12);
 });
 
+test('móvil: estilo de las capas según su tipo (color, grosor, trazo y tamaño)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const ids = await page.evaluate(() => ({
+    pol: window.editor.createLayer('Parcelas', 'Polygon').id,
+    lin: window.editor.createLayer('Calles', 'LineString').id,
+    pun: window.editor.createLayer('Hidrantes', 'Point').id,
+  }));
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  // Símbolo según el tipo: punto, línea o rectángulo
+  const symbols = panel.locator('button[aria-label="Estilo de la capa"]');
+  await expect(symbols.nth(0).locator('circle')).toHaveCount(1);
+  await expect(symbols.nth(1).locator('path')).toHaveCount(1);
+  await expect(symbols.nth(2).locator('rect')).toHaveCount(1);
+
+  // Polígonos (la última de la lista): el editor se desplaza a la vista
+  await symbols.nth(2).tap();
+  const editor = panel.locator('.style');
+  await expect(editor.locator('input[aria-label="Tamaño del punto"]')).toHaveCount(0);
+  const contorno = editor.locator('input[aria-label="Grosor del contorno"]');
+  await expect(contorno).toBeInViewport();
+  await contorno.fill('6');
+  await editor.locator('select[aria-label="Trazo"]').selectOption('dotted');
+  await expect(symbols.nth(2).locator('rect')).toHaveAttribute('stroke-dasharray', '0 8');
+
+  // Líneas: al abrir otra capa se cierra la anterior
+  await symbols.nth(1).tap();
+  await expect(panel.locator('.style')).toHaveCount(1);
+  await panel.locator('.style select[aria-label="Trazo"]').selectOption('dashed');
+  await panel.locator('.style input[aria-label="Opacidad"]').fill('0.5');
+
+  // Puntos
+  await symbols.nth(0).tap();
+  await panel.locator('.style input[aria-label="Tamaño del punto"]').fill('20');
+  await panel.locator('.style input[aria-label="Grosor del borde"]').fill('3');
+  await panel.locator('.style button', { hasText: 'Cerrar' }).tap();
+  await expect(panel.locator('.style')).toHaveCount(0);
+
+  const res = await page.evaluate(({ pol, lin, pun }) => {
+    const map = window.editor.map;
+    const st = (id: string) => window.editor.getLayers().find((l) => l.id === id)!.style;
+    return {
+      pol: st(pol),
+      lin: st(lin),
+      pun: st(pun),
+      dash: map.getPaintProperty(`me-${lin}-line`, 'line-dasharray'),
+      radius: JSON.stringify(map.getPaintProperty(`me-${pun}-point`, 'circle-radius')),
+    };
+  }, ids);
+  expect(res.pol).toMatchObject({ lineWidth: 6, lineDash: 'dotted' });
+  expect(res.lin).toMatchObject({ lineDash: 'dashed', opacity: 0.5 });
+  expect(res.pun).toMatchObject({ pointRadius: 10, pointStrokeWidth: 3 });
+  expect(res.dash).toEqual([2, 3]);
+  expect(res.radius).toContain('10');
+});
+
 test('móvil: tabla de vértices con selector de parte visible', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');

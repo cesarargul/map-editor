@@ -108,6 +108,16 @@ describe('FeatureStore', () => {
     expect(store.changeSummary(layer.id)).toEqual({ new: 0, modified: 0, deleted: 0 });
   });
 
+  it('estilo: valores por defecto, cambios parciales y sesiones antiguas sin los campos nuevos', () => {
+    const { store, layer } = setup();
+    expect(layer.style).toMatchObject({ lineDash: 'solid', opacity: 1, pointStrokeColor: '#ffffff', pointStrokeWidth: 1.5 });
+    const color = layer.style.color;
+    const next = store.updateLayer(layer.id, { style: { lineWidth: 4, lineDash: 'dashed' } });
+    expect(next.style).toMatchObject({ color, lineWidth: 4, lineDash: 'dashed', fillOpacity: 0.25 });
+    const antigua = store.addLayer({ name: 'Antigua', source: src, style: { color: '#123456', fillOpacity: 0.5, lineWidth: 1, pointRadius: 3 } });
+    expect(antigua.style).toMatchObject({ color: '#123456', lineDash: 'solid', opacity: 1, pointStrokeWidth: 1.5 });
+  });
+
   it('inferFields combina enteros y decimales', () => {
     expect(inferFields([{ v: 1 }, { v: 1.5 }, { v: null }])).toEqual([{ name: 'v', type: 'number' }]);
   });

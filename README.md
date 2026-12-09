@@ -23,6 +23,7 @@ El análisis y las decisiones de diseño están en [`docs/ANALISIS.md`](docs/ANA
 - [x] Snapping 3D: hereda la Z del vértice o la interpola en la arista; marca los cruces en planta que no coinciden en cota
 - [x] Autoguardado en IndexedDB con recuperación de la sesión: capas, cambios, historial de deshacer y vista del mapa (ubicación, zoom y orientación; las sesiones antiguas sin vista encuadran las capas)
 - [x] Fase 2 (1.ª entrega): validación de geometrías con panel de incidencias, arreglos automáticos y tolerancias XY y Z
+- [x] Estilo de las capas por tipo de geometría (color, grosor, trazo, opacidad y tamaño de los puntos)
 - [ ] Fase 2: grafo de conectividad 3D, extremos sueltos, cruces sin nodo y edición topológica
 - [x] Fase 3 (geometría): menú Geometría con invertir, continuar y dividir línea, rotar, escalar, unir y cortar polígono
 - [x] Fase 3 (productividad): medir, copiar/pegar entre capas con emparejamiento de atributos, distancia y rumbo al dibujar, paralela y zona de influencia
@@ -380,6 +381,19 @@ API: `editor.validate({ scope })`, `getIssues()`, `getValidationSummary()`, `foc
 **Filtro de capas:** encima de la lista de capas hay siempre un cuadro para filtrarlas por nombre. Filtra según se escribe, sin distinguir mayúsculas ni tildes, y la cabecera indica cuántas se muestran («Capas (3 de 12)»). La X dentro del cuadro, o Esc, lo limpia.
 
 En escritorio, los paneles de capas y de atributos van en una columna y **cada uno tiene su propio scroll**. En pantallas estrechas (móvil) el botón de capas despliega la lista, y los atributos de la entidad seleccionada salen solos en una hoja inferior que aparece **plegada** (solo la cabecera, para no tapar el mapa); se despliega con la flecha y se cierra con la X hasta la siguiente selección. No aparece mientras se dibuja ni con la tabla de vértices abierta.
+
+## Estilo de las capas
+
+Cada capa de la lista muestra su **símbolo** según el tipo, como en una leyenda: un punto, una línea o un rectángulo (las capas mixtas, un rectángulo con un punto), con sus colores, grosor y trazo. Al tocarlo se abre debajo el editor de estilo; los cambios se ven al momento en el mapa y se guardan con la sesión.
+
+| Tipo | Opciones |
+| --- | --- |
+| Puntos | color, opacidad, tamaño, color y grosor del borde |
+| Líneas | color, grosor, trazo (continuo, discontinuo, punteado, raya y punto) y opacidad |
+| Polígonos | relleno y su opacidad, color, grosor (0 = sin contorno), trazo y opacidad del contorno |
+| Mixtas | todas las anteriores |
+
+Las entidades seleccionadas siguen pintándose en amarillo, y las nuevas o modificadas con su halo verde o naranja (en los puntos, el borde). Por API: `editor.updateLayer(id, { style: { lineWidth: 4, lineDash: 'dashed' } })` cambia solo las propiedades indicadas (tipo `LayerStyle`).
 
 ## Herramientas de dibujo y capa activa
 
