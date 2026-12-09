@@ -1,7 +1,7 @@
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type { ExpressionSpecification, GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 import type { FeatureStore } from '../store/store.js';
-import type { EditorFeature, LayerInfo } from '../types.js';
+import type { EditorFeature, LayerInfo, LayerStyle, LineDash } from '../types.js';
 import type { RasterLayerInfo } from '../wms/source.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
@@ -29,6 +29,39 @@ export const renderLayerIds = (layerId: string) => ({
 const POLY: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]];
 const LINEISH: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']]];
 const POINT: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]];
+
+/** Patrón de trazo en múltiplos del grosor (con extremos redondeados, que alargan cada trazo medio grosor por lado). */
+const DASH: Record<LineDash, number[] | undefined> = { solid: undefined, dashed: [2, 3], dotted: [0, 2], dashdot: [3, 3, 0, 3] };
+
+/** Propiedades de pintado de las capas de MapLibre de una capa del editor según su estilo. */
+export function layerPaint(style: LayerStyle) {
+  const selected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
+  const hover: ExpressionSpecification = ['boolean', ['feature-state', 'hover'], false];
+  const w = style.lineWidth;
+  const r = style.pointRadius;
+  return {
+    fill: { 'fill-color': ['case', selected, SELECTED_COLOR, style.color], 'fill-opacity': style.fillOpacity },
+    changes: { 'line-width': Math.max(w, 1) + 6 },
+    line: {
+      'line-color': ['case', selected, SELECTED_COLOR, POLY, style.strokeColor ?? style.color, style.color],
+      'line-width': ['case', selected, w + 2, hover, w + 1.5, w],
+      'line-opacity': ['case', selected, 1, style.opacity],
+      'line-dasharray': DASH[style.lineDash],
+    },
+    point: {
+      'circle-radius': ['case', selected, r + 2, hover, r + 1, r],
+      'circle-color': ['case', selected, SELECTED_COLOR, style.color],
+      'circle-opacity': ['case', selected, 1, style.opacity],
+      // Las entidades nuevas o modificadas llevan el borde del color de su estado
+      'circle-stroke-color': ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', style.pointStrokeColor],
+      'circle-stroke-width': ['match', ['get', STATUS], 'original', style.pointStrokeWidth, Math.max(3, style.pointStrokeWidth)],
+      'circle-stroke-opacity': ['case', selected, 1, style.opacity],
+    },
+  } satisfies Record<keyof ReturnType<typeof renderLayerIds>, Record<string, unknown>>;
+}
+
+/** Quita las propiedades sin valor (MapLibre no las admite al crear la capa). */
+const defined = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 export function toRenderFeature(f: Readonly<EditorFeature>): Feature {
   return {
@@ -143,8 +176,7 @@ export class Renderer {
     const ids = renderLayerIds(layer.id);
     const before = this.firstOverlayLayer();
     const vis = layer.visible ? 'visible' : 'none';
-    const selected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
-    const hover: ExpressionSpecification = ['boolean', ['feature-state', 'hover'], false];
+    const paint = layerPaint(layer.style);
     if (!map.getLayer(ids.fill)) {
       map.addLayer(
         {
@@ -153,7 +185,7 @@ export class Renderer {
           source: src,
           filter: POLY,
           layout: { visibility: vis },
-          paint: { 'fill-color': ['case', selected, SELECTED_COLOR, layer.style.color], 'fill-opacity': layer.style.fillOpacity },
+          paint: paint.fill as never,
         },
         before,
       );
@@ -166,7 +198,7 @@ export class Renderer {
           source: src,
           filter: ['all', LINEISH, ['!=', ['get', STATUS], 'original']],
           layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': STATUS_COLOR, 'line-width': layer.style.lineWidth + 6, 'line-opacity': 0.45 },
+          paint: { 'line-color': STATUS_COLOR, 'line-opacity': 0.45, ...paint.changes },
         },
         before,
       );
@@ -179,10 +211,7 @@ export class Renderer {
           source: src,
           filter: LINEISH,
           layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': ['case', selected, SELECTED_COLOR, layer.style.color],
-            'line-width': ['case', selected, layer.style.lineWidth + 2, hover, layer.style.lineWidth + 1.5, layer.style.lineWidth],
-          },
+          paint: defined(paint.line) as never,
         },
         before,
       );
@@ -195,12 +224,7 @@ export class Renderer {
           source: src,
           filter: POINT,
           layout: { visibility: vis },
-          paint: {
-            'circle-radius': ['case', selected, layer.style.pointRadius + 2, hover, layer.style.pointRadius + 1, layer.style.pointRadius],
-            'circle-color': ['case', selected, SELECTED_COLOR, layer.style.color],
-            'circle-stroke-color': ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', '#ffffff'],
-            'circle-stroke-width': ['match', ['get', STATUS], 'original', 1.5, 3],
-          },
+          paint: paint.point as never,
         },
         before,
       );
@@ -218,15 +242,10 @@ export class Renderer {
     if (!map.getLayer(ids.line)) return this.ensureLayer(layer);
     const vis = layer.visible ? 'visible' : 'none';
     for (const id of Object.values(ids)) map.setLayoutProperty(id, 'visibility', vis);
-    const selected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
-    const hover: ExpressionSpecification = ['boolean', ['feature-state', 'hover'], false];
-    map.setPaintProperty(ids.fill, 'fill-color', ['case', selected, SELECTED_COLOR, layer.style.color]);
-    map.setPaintProperty(ids.fill, 'fill-opacity', layer.style.fillOpacity);
-    map.setPaintProperty(ids.line, 'line-color', ['case', selected, SELECTED_COLOR, layer.style.color]);
-    map.setPaintProperty(ids.line, 'line-width', ['case', selected, layer.style.lineWidth + 2, hover, layer.style.lineWidth + 1.5, layer.style.lineWidth]);
-    map.setPaintProperty(ids.changes, 'line-width', layer.style.lineWidth + 6);
-    map.setPaintProperty(ids.point, 'circle-color', ['case', selected, SELECTED_COLOR, layer.style.color]);
-    map.setPaintProperty(ids.point, 'circle-radius', ['case', selected, layer.style.pointRadius + 2, hover, layer.style.pointRadius + 1, layer.style.pointRadius]);
+    const paint = layerPaint(layer.style);
+    for (const key of Object.keys(paint) as Array<keyof typeof paint>) {
+      for (const [prop, value] of Object.entries(paint[key])) map.setPaintProperty(ids[key], prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
+    }
   }
 
   /** Reordena las capas de MapLibre según el orden del almacén (la primera, abajo). */

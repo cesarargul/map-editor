@@ -56,12 +56,28 @@ export interface LayerSource {
   formatOptions?: Record<string, unknown>;
 }
 
+/** Trazo de líneas y contornos. */
+export type LineDash = 'solid' | 'dashed' | 'dotted' | 'dashdot';
+
 export interface LayerStyle {
+  /** Color de las líneas y del relleno de polígonos y puntos. */
   color: string;
   /** Opacidad del relleno de polígonos (0-1). */
   fillOpacity: number;
+  /** Grosor de las líneas y del contorno de los polígonos (px; 0 = sin contorno). */
   lineWidth: number;
+  /** Trazo de las líneas y del contorno de los polígonos. */
+  lineDash: LineDash;
+  /** Opacidad de las líneas, contornos y puntos (0-1). */
+  opacity: number;
+  /** Color del contorno de los polígonos; sin definir, el mismo que `color`. */
+  strokeColor?: string;
+  /** Radio de los puntos (px). */
   pointRadius: number;
+  /** Color del borde de los puntos. */
+  pointStrokeColor: string;
+  /** Grosor del borde de los puntos (px; 0 = sin borde). */
+  pointStrokeWidth: number;
 }
 
 export interface LayerInfo {
