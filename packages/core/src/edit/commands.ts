@@ -3,6 +3,7 @@ import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef } from '../types.js';
 import { family, mergeGeometries } from './merge.js';
 import type { EditOps } from './ops.js';
+import { tr } from '../messages/index.js';
 
 /** Acciones inmediatas sobre la selección (no necesitan interacción en el mapa). */
 export type CommandId = 'reverse-line' | 'merge';
@@ -35,9 +36,9 @@ export interface CommandState {
 }
 
 /** Comprobaciones habituales: hay selección y está en capas editables. Devuelve el motivo o `null`. */
-export function requireEditableSelection(ctx: CommandContext, what = 'una entidad'): string | null {
-  if (!ctx.selection.length) return `Selecciona ${what}.`;
-  if (ctx.selection.some((r) => !ctx.isEditable(r.layerId))) return 'La selección incluye entidades de capas bloqueadas u ocultas.';
+export function requireEditableSelection(ctx: CommandContext, what = tr('core.select.feature')): string | null {
+  if (!ctx.selection.length) return tr('core.select.what', { what });
+  if (ctx.selection.some((r) => !ctx.isEditable(r.layerId))) return tr('core.selection.locked');
   return null;
 }
 
@@ -52,24 +53,28 @@ export function reverseLineGeometry(g: Geometry): Geometry {
 
 export const reverseLine: EditCommand = {
   id: 'reverse-line',
-  label: 'Invertir línea',
-  description: 'Invierte el sentido de las líneas seleccionadas: el último vértice pasa a ser el primero.',
+  get label() {
+    return tr('core.cmd.reverse');
+  },
+  get description() {
+    return tr('core.cmd.reverse.help');
+  },
   availability(ctx) {
-    const base = requireEditableSelection(ctx, 'una o más líneas');
+    const base = requireEditableSelection(ctx, tr('core.select.lines'));
     if (base) return base;
     const all = ctx.selection.every((r) => isLine(ctx.store.getFeature(r.layerId, r.featureId)?.geometry));
-    return all ? null : 'Solo se puede invertir el sentido de líneas: la selección incluye puntos o polígonos.';
+    return all ? null : tr('core.cmd.reverse.onlyLines');
   },
   run(ctx) {
     return {
-      label: ctx.selection.length === 1 ? 'Invertir línea' : `Invertir ${ctx.selection.length} líneas`,
+      label: tr('core.undo.reverse', { count: ctx.selection.length }),
       update: ctx.selection.map((r) => ({ ...r, geometry: reverseLineGeometry(ctx.store.getFeature(r.layerId, r.featureId)!.geometry!) })),
       select: 'keep',
     };
   },
 };
 
-const FAMILY_NAME = { point: 'puntos', line: 'líneas', polygon: 'polígonos' } as const;
+const FAMILY_KIND = { point: 'Point', line: 'LineString', polygon: 'Polygon' } as const;
 
 /**
  * Une las entidades seleccionadas (de la misma capa y tipo) en la primera seleccionada, que conserva
@@ -78,25 +83,29 @@ const FAMILY_NAME = { point: 'puntos', line: 'líneas', polygon: 'polígonos' } 
  */
 export const mergeFeatures: EditCommand = {
   id: 'merge',
-  label: 'Unir',
-  description: 'Une las entidades seleccionadas en una sola: encadena líneas, fusiona polígonos contiguos o junta puntos. Conserva los atributos de la primera seleccionada.',
+  get label() {
+    return tr('core.cmd.merge');
+  },
+  get description() {
+    return tr('core.cmd.merge.help');
+  },
   availability(ctx) {
-    if (ctx.selection.length < 2) return 'Selecciona dos o más entidades de la misma capa (Mayús+clic para añadir).';
+    if (ctx.selection.length < 2) return tr('core.cmd.merge.select');
     const base = requireEditableSelection(ctx);
     if (base) return base;
-    if (new Set(ctx.selection.map((r) => r.layerId)).size > 1) return 'Las entidades deben ser de la misma capa.';
+    if (new Set(ctx.selection.map((r) => r.layerId)).size > 1) return tr('core.cmd.merge.sameLayer');
     const fams = new Set(ctx.selection.map((r) => family(ctx.store.getFeature(r.layerId, r.featureId)?.geometry)));
-    if (fams.has(null)) return 'Alguna entidad seleccionada no tiene geometría.';
-    if (fams.size > 1) return 'No se pueden unir puntos, líneas y polígonos entre sí.';
+    if (fams.has(null)) return tr('core.selection.noGeometry');
+    if (fams.size > 1) return tr('core.cmd.merge.mixed');
     return null;
   },
   run(ctx) {
     const geoms = ctx.selection.map((r) => ctx.store.getFeature(r.layerId, r.featureId)!.geometry!);
     const merged = mergeGeometries(geoms);
     const [first, ...rest] = ctx.selection;
-    if (!merged || !first) return { label: 'Unir', update: [] };
-    const kind = FAMILY_NAME[family(geoms[0])!];
-    return { label: `Unir ${ctx.selection.length} ${kind}`, update: [{ ...first, geometry: merged }], remove: rest };
+    if (!merged || !first) return { label: tr('core.cmd.merge'), update: [] };
+    const kind = tr(`core.kind.${FAMILY_KIND[family(geoms[0])!]}`);
+    return { label: tr('core.undo.merge', { count: ctx.selection.length, kind }), update: [{ ...first, geometry: merged }], remove: rest };
   },
 };
 

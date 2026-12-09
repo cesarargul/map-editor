@@ -1,3 +1,4 @@
+import { tr } from '../messages/index.js';
 /**
  * Cliente del conector PostGIS (`map-editor-pg`): un programa que el usuario ejecuta en su equipo
  * (o en un servidor de su red) y que ofrece las tablas de PostgreSQL/PostGIS como OGC API Features.
@@ -163,7 +164,7 @@ export class PostgisConnectorClient {
     if (!res.ok) {
       // Emparejamiento perdido (conector reinstalado…): hay que volver a emparejar
       if (res.status === 401 && token && /no está emparejado/.test(String(body['error']))) this.forget();
-      throw new ConnectorError(res.status, String(body['error'] ?? `El conector ha respondido ${res.status}.`));
+      throw new ConnectorError(res.status, String(body['error'] ?? tr('core.pg.status', { status: res.status })));
     }
     return body as T;
   }

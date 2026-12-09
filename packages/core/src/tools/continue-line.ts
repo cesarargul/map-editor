@@ -4,6 +4,7 @@ import { azimuth } from '../geom/geodesy.js';
 import type { FeatureRef } from '../types.js';
 import { activeLayerAvailability, isLineGeometry } from './common.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 /** Distancia (px) para tocar un extremo: generosa, porque en el móvil se toca con el dedo. */
 const ENDPOINT_TOL = 22;
@@ -117,7 +118,7 @@ export class ContinueLineTool implements Tool {
       else this.changed();
       return;
     }
-    this.ctx.message('info', cand ? 'Toca uno de los extremos de la línea (los marcados en rojo).' : 'Toca una línea de una capa editable.');
+    this.ctx.message('info', tr(cand ? 'core.continue.tapEnd' : 'core.continue.tapLine'));
   }
 
   onDoubleClick(e: ToolPointerEvent): void {
@@ -157,12 +158,12 @@ export class ContinueLineTool implements Tool {
     if (!t) return;
     const added = dedupeConsecutive(this.added);
     if (!added.length) {
-      this.ctx.message('warning', 'Añade al menos un vértice antes de aplicar.');
+      this.ctx.message('warning', tr('core.continue.addVertex'));
       return;
     }
     const g = this.ctx.store.getFeature(t.layerId, t.featureId)?.geometry;
     if (!g) return;
-    this.ctx.applyEdit({ label: 'Continuar línea', update: [{ layerId: t.layerId, featureId: t.featureId, geometry: continuedGeometry(g, t.part, t.atStart, added) }] });
+    this.ctx.applyEdit({ label: tr('core.tool.continue-line'), update: [{ layerId: t.layerId, featureId: t.featureId, geometry: continuedGeometry(g, t.part, t.atStart, added) }] });
     this.reset();
     this.changed();
   }

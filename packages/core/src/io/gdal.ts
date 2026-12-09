@@ -1,6 +1,7 @@
 import type { FeatureCollection } from 'geojson';
 import type { InputFile, IoConfig } from './types.js';
 import { toBytes } from './types.js';
+import { tr } from '../messages/index.js';
 
 /**
  * Acceso perezoso a GDAL-WASM (gdal3.js). Solo se descarga (~10 MB) la primera vez que se
@@ -38,7 +39,7 @@ export const GDAL_WRITE_DRIVERS: Record<string, { driver: string; ext: string; m
 };
 
 async function loadGdal(config?: IoConfig): Promise<GdalApi> {
-  if (config?.gdal?.enabled === false) throw new Error('GDAL está desactivado en la configuración.');
+  if (config?.gdal?.enabled === false) throw new Error(tr('core.io.gdalDisabled'));
   if (!gdalPromise) {
     const path = config?.gdal?.path ?? 'https://cdn.jsdelivr.net/npm/gdal3.js@2.8.1/dist/package';
     gdalPromise = import(/* @vite-ignore */ 'gdal3.js')
@@ -48,7 +49,7 @@ async function loadGdal(config?: IoConfig): Promise<GdalApi> {
       })
       .catch((err) => {
         gdalPromise = null;
-        throw new Error(`No se pudo cargar GDAL-WASM: ${err instanceof Error ? err.message : err}`);
+        throw new Error(tr('core.io.gdalLoad', { error: err instanceof Error ? err.message : String(err) }));
       });
   }
   return gdalPromise;
@@ -62,7 +63,7 @@ export async function readWithGdal(
   const Gdal = await loadGdal(config);
   const fileObjs = files.map((f) => new File([toBytes(f.data) as BlobPart], f.name));
   const { datasets, errors } = await Gdal.open(fileObjs);
-  if (!datasets.length) throw new Error(`GDAL no pudo abrir el fichero: ${errors.join('; ')}`);
+  if (!datasets.length) throw new Error(tr('core.io.gdalOpen', { error: errors.join('; ') }));
   const out = [];
   for (const ds of datasets) {
     const info = await Gdal.getInfo(ds).catch(() => ({ layers: [] as never[] }));
@@ -84,11 +85,11 @@ export async function readWithGdal(
 /** Convierte un GeoJSON (en el CRS indicado) a otro formato con GDAL. */
 export async function writeWithGdal(geojson: string, crs: string, format: string, baseName: string, config?: IoConfig): Promise<{ data: Uint8Array; ext: string; mime: string }> {
   const drv = GDAL_WRITE_DRIVERS[format];
-  if (!drv) throw new Error(`Formato de salida no soportado por GDAL: ${format}`);
+  if (!drv) throw new Error(tr('core.io.gdalFormat', { format }));
   const Gdal = await loadGdal(config);
   const { datasets, errors } = await Gdal.open(new File([geojson], `${baseName}.geojson`));
   const ds = datasets[0];
-  if (!ds) throw new Error(`GDAL no pudo abrir el GeoJSON temporal: ${errors.join('; ')}`);
+  if (!ds) throw new Error(tr('core.io.gdalTemp', { error: errors.join('; ') }));
   try {
     const res = await Gdal.ogr2ogr(ds, ['-f', drv.driver, '-a_srs', crs], `${baseName}.${drv.ext}`);
     return { data: await Gdal.getFileBytes(res), ext: drv.ext, mime: drv.mime };

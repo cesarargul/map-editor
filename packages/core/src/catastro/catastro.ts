@@ -1,5 +1,6 @@
 import type { Feature, MultiPolygon, Polygon, Position } from 'geojson';
 import { parseXml } from '../io/xml.js';
+import { tr, type CoreKey } from '../messages/index.js';
 
 /**
  * Consultas al Catastro (Dirección General del Catastro) sobre un punto o una referencia catastral,
@@ -137,7 +138,7 @@ export function catastroErrorText(body: string): string | null {
   const m = /<error\b[^>]*>([^<]{1,400})<\/error>/i.exec(body);
   const msg = m?.[1]?.replace(/\s+/g, ' ').trim();
   if (!msg) return null;
-  return /l[ií]mite de peticiones/i.test(msg) ? `El Catastro ha limitado las consultas desde esta conexión (demasiadas peticiones en una hora). Prueba más tarde.` : msg;
+  return /l[ií]mite de peticiones/i.test(msg) ? tr('core.catastro.rateLimited') : msg;
 }
 
 /** Referencia catastral de un elemento con `<pc1>`/`<pc2>` (y `<car>`, `<cc1>`, `<cc2>` si es de inmueble). */
@@ -212,7 +213,7 @@ export interface CatastroProperty {
   crops: CatastroCrop[];
 }
 
-const KIND: Record<string, string> = { UR: 'Urbano', RU: 'Rústico', BI: 'Bien de características especiales' };
+const KIND = ['UR', 'RU', 'BI'];
 
 /** Escalera, planta y puerta de una localización interior (`<loint>`). */
 function interior(el: Element | null): string {
@@ -231,7 +232,7 @@ function readProperty(bi: Element, root: Element | Document): CatastroProperty {
   const year = num(text(bi, 'ant'));
   return {
     rc: rcOf(first(bi, 'rc')),
-    kind: KIND[text(bi, 'cn')] ?? text(bi, 'cn'),
+    kind: KIND.includes(text(bi, 'cn')) ? tr(`core.catastro.kind.${text(bi, 'cn')}` as CoreKey) : text(bi, 'cn'),
     address: text(bi, 'ldt'),
     use: text(bi, 'luso'),
     builtArea: num(text(bi, 'sfc')),
@@ -264,7 +265,7 @@ export function parsePropertyData(xml: string): { property?: CatastroProperty; l
     };
   }
   const error = serviceError(doc);
-  return { error: error ?? 'El Catastro no ha devuelto datos de este inmueble.' };
+  return { error: error ?? tr('core.catastro.noData') };
 }
 
 /** Datos de un edificio del WFS INSPIRE. */
@@ -280,15 +281,8 @@ export interface CatastroBuilding {
   area: number | null;
 }
 
-const USE: Record<string, string> = {
-  '1_residential': 'Residencial',
-  '2_agriculture': 'Agrario',
-  '3_industrial': 'Industrial',
-  '4_1_office': 'Oficinas',
-  '4_2_retail': 'Comercial',
-  '4_3_publicServices': 'Servicios públicos',
-};
-const CONDITION: Record<string, string> = { functional: 'En uso', declined: 'En mal estado', ruin: 'En ruina', underConstruction: 'En construcción', projected: 'Proyectado' };
+const USE = ['1_residential', '2_agriculture', '3_industrial', '4_1_office', '4_2_retail', '4_3_publicServices'];
+const CONDITION = ['functional', 'declined', 'ruin', 'underConstruction', 'projected'];
 
 const lastSegment = (s: string) => s.replace(/^.*[/#]/, '');
 
@@ -302,8 +296,8 @@ export function parseBuildings(xml: string): CatastroBuilding[] {
     const year = Number(/(\d{4})/.exec(date)?.[1]);
     const area = all(b, 'officialArea').map((a) => num(text(a, 'value'))).find((v) => v !== null) ?? null;
     return {
-      use: USE[use] ?? use,
-      condition: CONDITION[cond] ?? cond,
+      use: USE.includes(use) ? tr(`core.catastro.use.${use}` as CoreKey) : use,
+      condition: CONDITION.includes(cond) ? tr(`core.catastro.condition.${cond}` as CoreKey) : cond,
       year: Number.isFinite(year) && year > 1000 ? year : null,
       floorsAbove: num(text(b, 'numberOfFloorsAboveGround')),
       floorsBelow: num(text(b, 'numberOfFloorsBelowGround')),

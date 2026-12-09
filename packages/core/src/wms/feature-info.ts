@@ -1,5 +1,6 @@
 import type { Position } from 'geojson';
 import type { WmsRasterInfo, WmtsRasterInfo } from './source.js';
+import { tr } from '../messages/index.js';
 
 /** Medio ancho del mundo en Web Mercator (m). */
 const HALF_WORLD = 20037508.342789244;
@@ -133,7 +134,7 @@ export function parseFeatureInfo(body: string, contentType: string): Pick<Featur
   const trimmed = body.trim();
   if (!trimmed) return { empty: true };
   if (/ServiceExceptionReport|ExceptionReport/.test(trimmed.slice(0, 500)) && /xml/.test(type)) {
-    return { empty: true, error: htmlText(trimmed).slice(0, 300) || 'El servicio ha devuelto un error.' };
+    return { empty: true, error: htmlText(trimmed).slice(0, 300) || tr('core.info.serviceError') };
   }
   if (/json/.test(type) || /^[[{]/.test(trimmed)) {
     try {

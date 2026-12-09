@@ -1,6 +1,7 @@
 import type { Geometry } from 'geojson';
 import type { FieldDef, GeometryKind, LayerInfo } from '../types.js';
 import { family } from './merge.js';
+import { tr } from '../messages/index.js';
 
 /** Entidades copiadas (copia independiente de las originales). */
 export interface ClipboardData {
@@ -40,7 +41,7 @@ export const foldName = (s: string) =>
     .replace(/[\s_-]+/g, '');
 
 const FAMILY_OF_KIND: Record<Exclude<GeometryKind, 'Mixed'>, ReturnType<typeof family>> = { Point: 'point', LineString: 'line', Polygon: 'polygon' };
-const KIND_NAME = { point: 'puntos', line: 'líneas', polygon: 'polígonos' } as const;
+const FAMILY_KIND = { point: 'Point', line: 'LineString', polygon: 'Polygon' } as const;
 
 /** La capa admite esta geometría (las mixtas admiten todas). */
 export function acceptsGeometry(kind: GeometryKind, g: Geometry): boolean {
@@ -61,14 +62,14 @@ export function planPaste(clip: ClipboardData | null, target: LayerInfo | null):
     unmatchedSource: [],
     needsMapping: false,
   };
-  if (!clip || !clip.features.length) return { ...base, reason: 'No hay nada copiado: selecciona entidades y usa Copiar (Ctrl+C).' };
-  if (!target) return { ...base, reason: 'Activa la capa en la que quieres pegar.' };
-  if (!target.editable || !target.visible) return { ...base, reason: `La capa «${target.name}» está bloqueada u oculta.` };
+  if (!clip || !clip.features.length) return { ...base, reason: tr('core.paste.empty') };
+  if (!target) return { ...base, reason: tr('core.paste.noTarget') };
+  if (!target.editable || !target.visible) return { ...base, reason: tr('core.layer.lockedOrHidden', { layer: target.name }) };
   const count = clip.features.filter((f) => acceptsGeometry(target.geometryKind, f.geometry)).length;
   const rejected = clip.features.length - count;
   if (!count) {
-    const kinds = [...new Set(clip.features.map((f) => KIND_NAME[family(f.geometry)!]))].join(' y ');
-    return { ...base, rejected, reason: `Lo copiado son ${kinds} y la capa «${target.name}» no los admite.` };
+    const kinds = [...new Set(clip.features.map((f) => tr(`core.kind.${FAMILY_KIND[family(f.geometry)!]}`)))].join(tr('core.and'));
+    return { ...base, rejected, reason: tr('core.paste.wrongKind', { kinds, layer: target.name }) };
   }
   const bySource = new Map(clip.fields.map((f) => [foldName(f.name), f.name]));
   const mapping: Record<string, string | null> = {};

@@ -11,6 +11,7 @@ import type {
 } from '../types.js';
 import { Emitter } from '../util/emitter.js';
 import { clone, uid } from '../util/id.js';
+import { tr } from '../messages/index.js';
 
 export interface FeatureChange {
   layerId: string;
@@ -142,7 +143,7 @@ export class Transaction {
   private mutable(layerId: string, featureId: string): EditorFeature {
     const layer = this.store._layer(layerId);
     const f = layer.features.get(featureId);
-    if (!f || f.status === 'deleted') throw new Error(`La entidad ${featureId} no existe en la capa ${layerId}`);
+    if (!f || f.status === 'deleted') throw new Error(tr('core.store.noFeature', { feature: featureId, layer: layerId }));
     this.track(layerId, featureId);
     return f;
   }
@@ -165,7 +166,7 @@ export class FeatureStore {
 
   addLayer(input: NewLayerInput): LayerInfo {
     const id = input.id ?? uid('l');
-    if (this.layers.has(id)) throw new Error(`Ya existe una capa con id ${id}`);
+    if (this.layers.has(id)) throw new Error(tr('core.store.duplicateLayer', { id }));
     const features = new Map<string, EditorFeature>();
     for (const f of input.features ?? []) {
       const fid = f.internalId ?? uid('f');
@@ -373,7 +374,7 @@ export class FeatureStore {
   /** @internal */
   _layer(layerId: string): LayerData {
     const l = this.layers.get(layerId);
-    if (!l) throw new Error(`No existe la capa ${layerId}`);
+    if (!l) throw new Error(tr('core.layer.notFound', { id: layerId }));
     return l;
   }
 

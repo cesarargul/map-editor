@@ -63,28 +63,62 @@ describe('i18n', () => {
   });
 });
 
-describe('textos de la interfaz', async () => {
-  const es = await ui('es');
-  const en = await ui('en');
-  const forms = (m: Message) => (typeof m === 'string' ? { other: m } : m);
-  const params = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort();
+const core = (lang: 'es' | 'en'): Promise<Record<string, Message>> => import('../src/messages/index.js').then((m) => m.coreMessages[lang]);
 
-  it('el inglés tiene las mismas claves que el español', () => {
-    expect(Object.keys(en).sort()).toEqual(Object.keys(es).sort());
+for (const [name, load] of [
+  ['de la interfaz', ui],
+  ['del núcleo', core],
+] as const) {
+  describe(`textos ${name}`, async () => {
+    const es = await load('es');
+    const en = await load('en');
+    const forms = (m: Message) => (typeof m === 'string' ? { other: m } : m);
+    const params = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort();
+
+    it('el inglés tiene las mismas claves que el español', () => {
+      expect(Object.keys(en).sort()).toEqual(Object.keys(es).sort());
+    });
+
+    it('cada traducción usa los mismos parámetros y formas de plural que el original', () => {
+      const problems: string[] = [];
+      for (const [key, source] of Object.entries(es)) {
+        const target = en[key]!;
+        const a = forms(source);
+        const b = forms(target);
+        if (typeof source !== typeof target) problems.push(`${key}: uno es plural y el otro no`);
+        const pa = params(a.other);
+        const pb = params(b.other);
+        if (pa.join() !== pb.join()) problems.push(`${key}: {${pa.join()}} ≠ {${pb.join()}}`);
+        if (!b.other.trim()) problems.push(`${key}: vacío`);
+      }
+      expect(problems).toEqual([]);
+    });
+  });
+}
+
+describe('textos del núcleo: claves e idioma', () => {
+  it('no comparten claves con los de la interfaz', async () => {
+    const a = Object.keys(await ui('es'));
+    const b = new Set(Object.keys(await core('es')));
+    expect(a.filter((k) => b.has(k))).toEqual([]);
   });
 
-  it('cada traducción usa los mismos parámetros y formas de plural que el original', () => {
-    const problems: string[] = [];
-    for (const [key, source] of Object.entries(es)) {
-      const target = en[key]!;
-      const a = forms(source);
-      const b = forms(target);
-      if (typeof source !== typeof target) problems.push(`${key}: uno es plural y el otro no`);
-      const pa = params(a.other);
-      const pb = params(b.other);
-      if (pa.join() !== pb.join()) problems.push(`${key}: {${pa.join()}} ≠ {${pb.join()}}`);
-      if (!b.other.trim()) problems.push(`${key}: vacío`);
+  it('se traducen al cambiar de idioma', async () => {
+    const { tr } = await import('../src/messages/index.js');
+    const { formatArea, formatLength } = await import('../src/geom/measure.js');
+    const { defaultBasemaps } = await import('../src/map/basemaps.js');
+    setLocale('en');
+    try {
+      expect(tr('core.copy.done', { count: 3 })).toBe('3 features copied.');
+      expect(tr('core.copy.done', { count: 1 })).toBe('Feature copied.');
+      expect(formatLength(1234.5)).toBe('1.235 km');
+      expect(formatArea(12345)).toBe('1.2345 ha (12,345 m²)');
+      expect(defaultBasemaps().find((b) => b.id === 'none')!.name).toBe('No basemap');
+      setLocale('es');
+      expect(formatArea(12345)).toBe('1,2345 ha (12.345 m²)');
+      expect(defaultBasemaps().find((b) => b.id === 'none')!.name).toBe('Sin fondo');
+    } finally {
+      setLocale('es');
     }
-    expect(problems).toEqual([]);
   });
 });

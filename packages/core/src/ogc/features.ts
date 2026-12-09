@@ -1,5 +1,6 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import { isCrsKnown, normalizeCrsCode } from '../crs/crs.js';
+import { tr } from '../messages/index.js';
 
 /** Descarga JSON (la aporta el editor: directo o a través del proxy). */
 export type JsonFetcher = (url: string) => Promise<unknown>;
@@ -58,11 +59,11 @@ export async function readOgcService(url: string, getJson: JsonFetcher): Promise
   const base = serviceBaseUrl(url);
   const landing = (await getJson(base)) as { title?: string; description?: string; links?: unknown };
   const links = asLinks(landing?.links);
-  if (!links.length && !(landing as { collections?: unknown })?.collections) throw new Error('La respuesta no parece un servicio OGC API Features.');
+  if (!links.length && !(landing as { collections?: unknown })?.collections) throw new Error(tr('core.ogc.notService'));
   const data = links.find((l) => l.rel === 'data' && isJsonLink(l)) ?? links.find((l) => /\/collections\/?(\?|$)/.test(l.href) && isJsonLink(l));
   const collectionsUrl = data ? resolve(data.href, base + '/') : `${base}/collections`;
   const res = (await getJson(collectionsUrl)) as { collections?: unknown[] };
-  if (!Array.isArray(res?.collections)) throw new Error('El servicio no devuelve una lista de colecciones.');
+  if (!Array.isArray(res?.collections)) throw new Error(tr('core.ogc.noCollections'));
   const collections = res.collections.flatMap((c) => {
     const col = c as { id?: string; title?: string; description?: string; itemType?: string; extent?: { spatial?: { bbox?: number[][] } }; storageCrs?: string; links?: unknown; 'x-primaryKey'?: unknown };
     if (!col?.id || (col.itemType && col.itemType !== 'feature')) return [];
@@ -110,7 +111,7 @@ export async function readOgcItems(collection: Pick<OgcCollection, 'itemsUrl'>, 
   while (next && features.length < max && !seen.has(next)) {
     seen.add(next);
     const page = (await getJson(next)) as FeatureCollection & { numberMatched?: number; links?: unknown };
-    if (!page || page.type !== 'FeatureCollection' || !Array.isArray(page.features)) throw new Error('La respuesta de la colección no es un GeoJSON válido.');
+    if (!page || page.type !== 'FeatureCollection' || !Array.isArray(page.features)) throw new Error(tr('core.ogc.badGeoJson'));
     if (typeof page.numberMatched === 'number') matched = page.numberMatched;
     features.push(...page.features.slice(0, max - features.length));
     opts.onProgress?.(features.length, matched);

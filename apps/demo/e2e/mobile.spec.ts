@@ -361,12 +361,25 @@ test('móvil: interfaz en inglés con el selector de idioma y cambio en caliente
   });
   await expect(panel.locator('li small').first()).toContainText('Points · 1,200');
   await expect(page.locator('me-toolbar button[aria-label="Validate geometries"]')).toHaveCount(1);
+  // Mensajes del núcleo: avisos, motivos de las acciones desactivadas y mapas base
+  await page.evaluate(() => window.editor.copySelection());
+  await expect(page.locator('map-editor .toast').last()).toContainText('Select the features you want to copy.');
+  await page.locator('me-toolbar button[aria-label="Geometry tools"]').tap();
+  const menu = page.locator('me-geometry-menu');
+  await expect(menu).toContainText('Reverse line');
+  await expect(menu).toContainText('Select one or more lines.');
+  await menu.locator('button[aria-label="Close the geometry menu"]').tap();
+  await page.evaluate(() => window.editor.setBasemap('none'));
+  await expect(page.locator('me-basemap-switcher .trigger')).toContainText('No basemap');
   // Se recuerda al recargar y se puede volver al español sin recargar
   await page.reload();
   await page.waitForSelector('body[data-ready=true]');
   await expect(page.locator('#lang')).toHaveValue('en');
+  await page.evaluate(() => window.editor.setBasemap('none'));
+  await expect(page.locator('me-basemap-switcher .trigger')).toContainText('No basemap');
   await page.locator('#lang').selectOption('es');
   await expect(page.locator('me-toolbar button[aria-label="Validar geometrías"]')).toHaveCount(1);
+  await expect(page.locator('me-basemap-switcher .trigger')).toContainText('Sin fondo');
 });
 
 test('móvil: tabla de vértices con selector de parte visible', async ({ page }) => {

@@ -3,11 +3,12 @@ import { dedupeConsecutive } from '../geom/coords.js';
 import { azimuth } from '../geom/geodesy.js';
 import type { GeometryKind } from '../types.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent, type ToolId } from './tool.js';
+import { tr } from '../messages/index.js';
 
 type Kind = Exclude<GeometryKind, 'Mixed'>;
 
 const TOOL_KIND: Record<string, Kind> = { 'draw-point': 'Point', 'draw-line': 'LineString', 'draw-polygon': 'Polygon' };
-const LABEL: Record<Kind, string> = { Point: 'Dibujar punto', LineString: 'Dibujar línea', Polygon: 'Dibujar polígono' };
+const LABEL = { Point: 'core.tool.draw-point', LineString: 'core.tool.draw-line', Polygon: 'core.tool.draw-polygon' } as const satisfies Record<Kind, string>;
 
 /**
  * Dibujo de puntos, líneas y polígonos.
@@ -160,7 +161,7 @@ export class DrawTool implements Tool {
     } else if (this.kind === 'Polygon' && this.coords.length >= 3) {
       this.commit({ type: 'Polygon', coordinates: [[...this.coords, [...this.coords[0]!]]] });
     } else if (this.coords.length) {
-      this.ctx.message('warning', this.kind === 'Polygon' ? 'Un polígono necesita al menos 3 vértices.' : 'Una línea necesita al menos 2 vértices.');
+      this.ctx.message('warning', tr(this.kind === 'Polygon' ? 'core.draw.polygonMin' : 'core.draw.lineMin'));
     }
   }
 
@@ -168,7 +169,7 @@ export class DrawTool implements Tool {
     const layerId = this.layerId;
     if (!layerId) return;
     const finalGeometry = this.ctx.finalizeGeometry(layerId, geometry);
-    const id = this.ctx.store.transact(LABEL[this.kind], (tx) => tx.add(layerId, finalGeometry, {}));
+    const id = this.ctx.store.transact(tr(LABEL[this.kind]), (tx) => tx.add(layerId, finalGeometry, {}));
     this.ctx.setSelection([{ layerId, featureId: id }]);
     this.reset();
     this.changed();

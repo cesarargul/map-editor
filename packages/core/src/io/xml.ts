@@ -1,6 +1,7 @@
 import type { FeatureCollection, Geometry, Position } from 'geojson';
 import { gpx as gpxToGeoJSON, kml as kmlToGeoJSON } from '@tmcw/togeojson';
 import type { ImportedFeature, WriterInput } from './types.js';
+import { tr } from '../messages/index.js';
 
 type DomParserCtor = new () => { parseFromString(text: string, type: string): unknown };
 let ParserCtor: DomParserCtor | null = null;
@@ -12,7 +13,7 @@ export function setXmlParser(ctor: DomParserCtor): void {
 
 export function parseXml(text: string): Document {
   const Ctor = ParserCtor ?? (globalThis as { DOMParser?: DomParserCtor }).DOMParser;
-  if (!Ctor) throw new Error('No hay DOMParser disponible: usa setXmlParser() fuera del navegador.');
+  if (!Ctor) throw new Error(tr('core.io.noDomParser'));
   return new Ctor().parseFromString(text, 'text/xml') as Document;
 }
 
@@ -100,7 +101,7 @@ export function writeGpx(input: WriterInput, warnings: string[]): string {
       trks.push(`<trk>${meta}${lines.map((l) => `<trkseg>${l.map((c) => pt('trkpt', c)).join('')}</trkseg>`).join('')}</trk>`);
     } else skipped++;
   }
-  if (skipped) warnings.push(`GPX no admite polígonos: se han omitido ${skipped} entidades.`);
-  warnings.push('GPX solo conserva nombre, descripción y elevación; el resto de atributos se pierde.');
+  if (skipped) warnings.push(tr('core.io.gpxPolygons', { count: skipped }));
+  warnings.push(tr('core.io.gpxAttributes'));
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="map-editor" xmlns="http://www.topografix.com/GPX/1/1">\n${wpts.join('\n')}\n${trks.join('\n')}\n</gpx>\n`;
 }

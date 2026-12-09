@@ -1,4 +1,5 @@
 import type { Geometry, Position } from 'geojson';
+import { tr } from '../messages/index.js';
 
 /**
  * Lector/escritor WKB (ISO y EWKB) con soporte de Z. Se usa en GeoPackage.
@@ -68,7 +69,7 @@ export function readWkb(bytes: Uint8Array, offset = 0): { geometry: Geometry; of
       case 'GeometryCollection':
         return { type: 'GeometryCollection', geometries: Array.from({ length: u32() }, read) };
       default:
-        throw new Error(`Tipo WKB no soportado: ${type}`);
+        throw new Error(tr('core.io.wkbType', { type: String(type) }));
     }
   }
 

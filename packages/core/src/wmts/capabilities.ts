@@ -1,4 +1,5 @@
 import { parseXml } from '../io/xml.js';
+import { tr } from '../messages/index.js';
 
 /** Escala de la matriz 0 de GoogleMapsCompatible (tesela de 256 px a 0,28 mm/px). */
 const GOOGLE_SCALE0 = 559082264.0287178;
@@ -96,10 +97,10 @@ export function crsCode(crs: string): string {
 export function parseWmtsCapabilities(xml: string): WmtsCapabilities {
   const doc = parseXml(xml);
   const root = doc.documentElement;
-  if (!root || root.localName === 'parsererror' || doc.getElementsByTagName('parsererror').length) throw new Error('La respuesta no es un XML válido.');
+  if (!root || root.localName === 'parsererror' || doc.getElementsByTagName('parsererror').length) throw new Error(tr('core.service.badXml'));
   if (root.localName === 'ExceptionReport' || root.localName === 'ServiceExceptionReport') throw new Error(`El servicio ha devuelto un error: ${(root.textContent ?? '').trim().slice(0, 200)}`);
-  if (root.localName === 'WMS_Capabilities' || root.localName === 'WMT_MS_Capabilities') throw new Error('Es un servicio WMS, no WMTS: añádelo con el botón «Añadir servicio WMS».');
-  if (root.localName !== 'Capabilities' || !child(root, 'Contents')) throw new Error('La respuesta no es un GetCapabilities de WMTS.');
+  if (root.localName === 'WMS_Capabilities' || root.localName === 'WMT_MS_Capabilities') throw new Error(tr('core.wmts.isWms'));
+  if (root.localName !== 'Capabilities' || !child(root, 'Contents')) throw new Error(tr('core.wmts.notCapabilities'));
   const contents = child(root, 'Contents');
   const service = child(root, 'ServiceIdentification');
   const layers: WmtsLayer[] = children(contents, 'Layer').map((l) => {
@@ -210,7 +211,7 @@ export function wmtsTemplate(caps: WmtsCapabilities, layer: WmtsLayer, grid: Wmt
     return t;
   }
   const base = caps.getTileUrl || opts.fallbackUrl;
-  if (!base) throw new Error('El servicio no indica cómo pedir las teselas.');
+  if (!base) throw new Error(tr('core.wmts.noTiles'));
   const u = new URL(base);
   for (const k of [...u.searchParams.keys()]) if (['service', 'request', 'version', 'layer', 'style', 'format', 'tilematrixset', 'tilematrix', 'tilerow', 'tilecol'].includes(k.toLowerCase())) u.searchParams.delete(k);
   const p = u.searchParams;

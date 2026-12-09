@@ -4,6 +4,7 @@ import { lerpCoord } from '../snapping/snapper.js';
 import type { FeatureRef, ScreenPoint } from '../types.js';
 import { clone } from '../util/id.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 type State =
   | { kind: 'idle' }
@@ -79,9 +80,9 @@ export class SelectTool implements Tool {
     if (handle.kind === 'vertex' && e.altKey) {
       this.suppressClick = true;
       if (removeVertex(geometry, handle.path)) {
-        this.ctx.store.transact('Borrar vértice', (tx) => tx.setGeometry(target.layerId, target.featureId, geometry));
+        this.ctx.store.transact(tr('core.undo.deleteVertex'), (tx) => tx.setGeometry(target.layerId, target.featureId, geometry));
       } else {
-        this.ctx.message('warning', 'No se puede borrar: la geometría quedaría con muy pocos vértices.');
+        this.ctx.message('warning', tr('core.vertex.tooFew'));
       }
       return;
     }
@@ -115,7 +116,7 @@ export class SelectTool implements Tool {
       this.setActiveVertex(s.moved ? null : { ref: s.ref, path: s.path });
       if (s.moved) {
         const geometry = this.ctx.finalizeGeometry(s.ref.layerId, s.geometry);
-        this.ctx.store.transact('Editar vértice', (tx) => tx.setGeometry(s.ref.layerId, s.ref.featureId, geometry));
+        this.ctx.store.transact(tr('core.undo.editVertex'), (tx) => tx.setGeometry(s.ref.layerId, s.ref.featureId, geometry));
       }
       this.ctx.refresh(s.ref.layerId);
     } else if (s.kind === 'box') {
@@ -154,9 +155,9 @@ export class SelectTool implements Tool {
     if (!feature?.geometry) return;
     const geometry = clone(feature.geometry);
     if (removeVertex(geometry, t.path)) {
-      this.ctx.store.transact('Borrar vértice', (tx) => tx.setGeometry(t.ref.layerId, t.ref.featureId, geometry));
+      this.ctx.store.transact(tr('core.undo.deleteVertex'), (tx) => tx.setGeometry(t.ref.layerId, t.ref.featureId, geometry));
     } else {
-      this.ctx.message('warning', 'No se puede borrar: la geometría quedaría con muy pocos vértices.');
+      this.ctx.message('warning', tr('core.vertex.tooFew'));
     }
     this.setActiveVertex(null);
   }
