@@ -4,13 +4,15 @@ import { describeParts, describeVertices, lengthM, PART_COLOR, transformPosition
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t, type UiKey } from '../i18n/index.js';
 
 const GEOGRAPHIC = new Set(['EPSG:4326', 'EPSG:4258', 'EPSG:4230', 'EPSG:4081']);
-const KIND_LABEL = { point: 'Punto', endpoint: 'Extremo', vertex: 'Vértice' } as const;
+const kindLabel = (k: 'point' | 'endpoint' | 'vertex') => t(`vertexKind.${k}` as UiKey);
 const PAGE_SIZE = 100;
 
 const samePath = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString('es-ES')} ${n === 1 ? one : many}`;
+/** Cantidad con su nombre en singular o plural (clave con formas de plural). */
+const plural = (n: number, key: UiKey) => t(key, { count: n });
 const partKeyOf = (path: number[]) => path.slice(0, -1).join(',');
 const fmtM = (m: number) => (m >= 10000 ? `${(m / 1000).toFixed(3)} km` : `${m.toFixed(2)} m`);
 
@@ -58,7 +60,7 @@ export class MeVertexTable extends EditorConsumer {
   /** Parte elegida en el selector (clave de `describeParts`). */
   declare partKey: string | null;
   private lastRefKey = '';
-  private data: Data | { empty: string } | null = null;
+  private data: Data | { empty: () => string } | null = null;
   private lastActiveKey = '';
 
   static override styles = [
@@ -230,7 +232,7 @@ export class MeVertexTable extends EditorConsumer {
     if (!ed) return;
     const sel = ed.getSelection();
     if (sel.length !== 1) {
-      this.data = { empty: sel.length === 0 ? 'Selecciona una entidad (clic en el mapa) para ver y editar sus vértices.' : `Hay ${sel.length} entidades seleccionadas: selecciona solo una para ver sus vértices.` };
+      this.data = { empty: () => (sel.length === 0 ? t('vtable.empty') : t('vtable.multi', { count: sel.length })) };
       return;
     }
     const ref = sel[0]!;
@@ -238,7 +240,7 @@ export class MeVertexTable extends EditorConsumer {
     const feature = ed.store.getFeature(ref.layerId, ref.featureId);
     if (!layer || !feature) return;
     if (!feature.geometry) {
-      this.data = { empty: 'La entidad seleccionada no tiene geometría.' };
+      this.data = { empty: () => t('vtable.noGeometry') };
       return;
     }
     const all = describeVertices(feature.geometry);
@@ -302,7 +304,7 @@ export class MeVertexTable extends EditorConsumer {
     const ed = this.editor;
     const d = this.data;
     if (!ed || !d) return nothing;
-    if ('empty' in d) return html`${this.renderHeader()}<div class="empty muted">${d.empty}</div>`;
+    if ('empty' in d) return html`${this.renderHeader()}<div class="empty muted">${d.empty()}</div>`;
 
     const { ref, layer, feature, rows, crs, activeIndex, part } = d;
     const geo = GEOGRAPHIC.has(crs);
@@ -317,16 +319,16 @@ export class MeVertexTable extends EditorConsumer {
     return html`
       ${this.renderHeader(layer, feature, d.total, length, pages, d.parts, part)}
       <div class="scroll">
-        <table aria-label="Vértices de la entidad seleccionada">
+        <table aria-label=${t('vtable.label')}>
           <thead>
             <tr>
               <th>#</th>
               <th>${geo ? 'Lon' : 'X'}</th>
               <th>${geo ? 'Lat' : 'Y'}</th>
               <th>Z <small>m</small></th>
-              <th><span class="visually">Acciones</span></th>
-              <th>Tipo</th>
-              ${hasDist ? html`<th>Δ <small>anterior</small></th><th>Σ <small>acumulada</small></th>` : nothing}
+              <th><span class="visually">${t('vtable.actions')}</span></th>
+              <th>${t('attrs.fieldType')}</th>
+              ${hasDist ? html`<th>Δ <small>${t('vtable.previous')}</small></th><th>Σ <small>${t('vtable.cumulative')}</small></th>` : nothing}
             </tr>
           </thead>
           <tbody>
@@ -337,21 +339,21 @@ export class MeVertexTable extends EditorConsumer {
               const rowLabel = row.part ? `${n} (${row.part})` : String(n);
               return html`<tr class=${gi === activeIndex ? 'active' : ''} @click=${() => ed.focusVertex(ref.layerId, ref.featureId, row.path, true)}>
                 <td class="num">${n}</td>
-                <td>${this.numInput(`${geo ? 'Longitud' : 'X'} del vértice ${rowLabel}`, p[0], decimals, !editable, (v) => ed.updateVertex(ref.layerId, ref.featureId, row.path, { x: v }, crs))}</td>
-                <td>${this.numInput(`${geo ? 'Latitud' : 'Y'} del vértice ${rowLabel}`, p[1], decimals, !editable, (v) => ed.updateVertex(ref.layerId, ref.featureId, row.path, { y: v }, crs))}</td>
+                <td>${this.numInput(t('vtable.coordOf', { coord: geo ? t('vtable.lon') : 'X', vertex: rowLabel }), p[0], decimals, !editable, (v) => ed.updateVertex(ref.layerId, ref.featureId, row.path, { x: v }, crs))}</td>
+                <td>${this.numInput(t('vtable.coordOf', { coord: geo ? t('vtable.lat') : 'Y', vertex: rowLabel }), p[1], decimals, !editable, (v) => ed.updateVertex(ref.layerId, ref.featureId, row.path, { y: v }, crs))}</td>
                 <td>
                   ${hasZ
-                    ? this.numInput(`Z del vértice ${rowLabel}`, row.coord[2], 3, !editable, (v) => ed.updateVertex(ref.layerId, ref.featureId, row.path, { z: v }, crs), 'z')
-                    : html`<span class="na" title="La capa es 2D">—</span>`}
+                    ? this.numInput(t('vtable.coordOf', { coord: 'Z', vertex: rowLabel }), row.coord[2], 3, !editable, (v) => ed.updateVertex(ref.layerId, ref.featureId, row.path, { z: v }, crs), 'z')
+                    : html`<span class="na" title=${t('vtable.is2d')}>—</span>`}
                 </td>
                 <td class="act">
-                  <button class="icon" title="Ir al vértice" aria-label="Ir al vértice ${rowLabel}" @click=${(e: Event) => (e.stopPropagation(), ed.focusVertex(ref.layerId, ref.featureId, row.path), ed.zoomToVertex(ref.layerId, ref.featureId, row.path))}>${icons.zoom}</button>
+                  <button class="icon" title=${t('vtable.goto')} aria-label=${t('vtable.gotoN', { vertex: rowLabel })} @click=${(e: Event) => (e.stopPropagation(), ed.focusVertex(ref.layerId, ref.featureId, row.path), ed.zoomToVertex(ref.layerId, ref.featureId, row.path))}>${icons.zoom}</button>
                   ${editable
-                    ? html`<button class="icon" title="Insertar un vértice después de este" aria-label="Insertar vértice después del ${rowLabel}" ?disabled=${!row.hasNext} @click=${(e: Event) => (e.stopPropagation(), ed.insertVertexAfter(ref.layerId, ref.featureId, row.path))}>${icons.plus}</button>
-                      <button class="icon" title="Borrar vértice" aria-label="Borrar vértice ${rowLabel}" @click=${(e: Event) => (e.stopPropagation(), ed.deleteVertex(ref.layerId, ref.featureId, row.path))}>${icons.trash}</button>`
+                    ? html`<button class="icon" title=${t('vtable.insert')} aria-label=${t('vtable.insertN', { vertex: rowLabel })} ?disabled=${!row.hasNext} @click=${(e: Event) => (e.stopPropagation(), ed.insertVertexAfter(ref.layerId, ref.featureId, row.path))}>${icons.plus}</button>
+                      <button class="icon" title=${t('actions.deleteVertex')} aria-label=${t('vtable.deleteN', { vertex: rowLabel })} @click=${(e: Event) => (e.stopPropagation(), ed.deleteVertex(ref.layerId, ref.featureId, row.path))}>${icons.trash}</button>`
                     : nothing}
                 </td>
-                <td class="info" style="text-align:left">${KIND_LABEL[row.kind]}</td>
+                <td class="info" style="text-align:left">${kindLabel(row.kind)}</td>
                 ${hasDist ? html`<td class="info">${row.dist === null ? '' : fmtM(row.dist)}</td><td class="info">${row.dist === null ? '' : fmtM(row.cum)}</td>` : nothing}
               </tr>`;
             })}
@@ -365,20 +367,20 @@ export class MeVertexTable extends EditorConsumer {
     const geomType = feature?.geometry?.type;
     const projected = layer && canConvert(layer.source.crs) && !GEOGRAPHIC.has(layer.source.crs);
     return html`<header>
-      <h3>Vértices${layer ? html` · ${layer.name}` : nothing}</h3>
+      <h3>${t('vtable.title')}${layer ? html` · ${layer.name}` : nothing}</h3>
       ${layer && feature
         ? html`<div class="meta-row">
             ${part ? this.renderPartPicker(feature, parts, part) : nothing}
             <span class="muted"
               >${part
-                ? html`${plural(part.vertexCount, 'vértice', 'vértices')} de ${count.toLocaleString('es-ES')} · ${part.kind === 'line' ? 'longitud' : 'perímetro'} ${fmtM(part.length)}
+                ? html`${t('vtable.partSummary', { vertices: plural(part.vertexCount, 'vertices.count'), total: count })} · ${t(part.kind === 'line' ? 'vtable.length' : 'vtable.perimeter')} ${fmtM(part.length)}
                     (total ${fmtM(length)})`
-                : html`${geomType} · ${plural(count, 'vértice', 'vértices')}${length > 0 ? ` · ${fmtM(length)}` : ''}`}</span
+                : html`${geomType} · ${plural(count, 'vertices.count')}${length > 0 ? ` · ${fmtM(length)}` : ''}`}</span
             >
-            ${layer.editable ? nothing : html`<span class="badge ro" title="La capa está bloqueada">Solo lectura</span>`}
+            ${layer.editable ? nothing : html`<span class="badge ro" title=${t('vtable.locked')}>${t('vtable.readOnly')}</span>`}
             ${layer.source.crs !== 'EPSG:4326' && canConvert(layer.source.crs)
-              ? html`<select aria-label="Sistema de coordenadas" @change=${(e: Event) => (this.wgs84 = (e.target as HTMLSelectElement).value === 'wgs84')}>
-                  <option value="layer" ?selected=${!this.wgs84}>${layer.source.crs}${projected ? ' (capa)' : ''}</option>
+              ? html`<select aria-label=${t('vtable.crs')} @change=${(e: Event) => (this.wgs84 = (e.target as HTMLSelectElement).value === 'wgs84')}>
+                  <option value="layer" ?selected=${!this.wgs84}>${layer.source.crs}${projected ? ` (${t('vtable.layer')})` : ''}</option>
                   <option value="wgs84" ?selected=${this.wgs84}>WGS84 · EPSG:4326</option>
                 </select>`
               : nothing}
@@ -387,12 +389,12 @@ export class MeVertexTable extends EditorConsumer {
       <span class="spacer"></span>
       ${pages > 1
         ? html`<span class="pager"
-            ><button ?disabled=${this.page === 0} aria-label="Página anterior" @click=${() => (this.page = this.page - 1)}>‹</button>
+            ><button ?disabled=${this.page === 0} aria-label=${t('common.prevPage')} @click=${() => (this.page = this.page - 1)}>‹</button>
             <span>${this.page + 1} / ${pages}</span>
-            <button ?disabled=${this.page >= pages - 1} aria-label="Página siguiente" @click=${() => (this.page = this.page + 1)}>›</button></span
+            <button ?disabled=${this.page >= pages - 1} aria-label=${t('common.nextPage')} @click=${() => (this.page = this.page + 1)}>›</button></span
           >`
         : nothing}
-      <button class="icon close" title="Cerrar la tabla de vértices" aria-label="Cerrar tabla de vértices" @click=${() => this.fire('me-close-vertices')}>${icons.close}</button>
+      <button class="icon close" title=${t('vtable.close')} aria-label=${t('vtable.close')} @click=${() => this.fire('me-close-vertices')}>${icons.close}</button>
     </header>`;
   }
 
@@ -402,30 +404,30 @@ export class MeVertexTable extends EditorConsumer {
    */
   private renderPartPicker(feature: EditorFeature, parts: PartInfo[], part: PartInfo) {
     const type = feature.geometry?.type;
-    const count = (p: PartInfo) => plural(p.vertexCount, 'vértice', 'vértices');
-    const name = (p: PartInfo) => (p.kind === 'line' ? `Línea ${p.group + 1}` : p.kind === 'exterior' ? 'Anillo exterior' : `\u2003└ Anillo interior ${p.ring}`);
+    const count = (p: PartInfo) => plural(p.vertexCount, 'vertices.count');
+    const name = (p: PartInfo) => (p.kind === 'line' ? t('vtable.lineN', { n: p.group + 1 }) : p.kind === 'exterior' ? t('vtable.exterior') : `\u2003└ ${t('vtable.interiorN', { n: p.ring })}`);
     const option = (p: PartInfo) => html`<option value=${p.key} ?selected=${p.key === part.key}>${name(p)} · ${count(p)}</option>`;
     const interiors = parts.filter((p) => p.kind === 'interior').length;
     let summary: string;
     let options;
     if (type === 'MultiPolygon') {
       const groups = [...new Set(parts.map((p) => p.group))];
-      summary = `${plural(groups.length, 'polígono', 'polígonos')} · ${plural(interiors, 'anillo interior', 'anillos interiores')}`;
+      summary = `${plural(groups.length, 'polygons')} · ${plural(interiors, 'vtable.interiors')}`;
       options = groups.map((g) => {
         const own = parts.filter((p) => p.group === g);
         const holes = own.length - 1;
-        return html`<optgroup label=${`Polígono ${g + 1}${holes ? ` · ${plural(holes, 'anillo interior', 'anillos interiores')}` : ''}`}>${own.map(option)}</optgroup>`;
+        return html`<optgroup label=${`${t('vtable.polygonN', { n: g + 1 })}${holes ? ` · ${plural(holes, 'vtable.interiors')}` : ''}`}>${own.map(option)}</optgroup>`;
       });
     } else if (type === 'MultiLineString') {
-      summary = plural(parts.length, 'línea', 'líneas');
+      summary = plural(parts.length, 'vtable.lines');
       options = parts.map(option);
     } else {
-      summary = `1 anillo exterior · ${plural(interiors, 'anillo interior', 'anillos interiores')}`;
+      summary = `${t('vtable.oneExterior')} · ${plural(interiors, 'vtable.interiors')}`;
       options = parts.map(option);
     }
     return html`<label class="part-picker" title=${`${type}: ${summary}`}>
       <span class="muted">${type} · ${summary}</span>
-      <select aria-label="Parte de la geometría" @change=${(e: Event) => this.choosePart((e.target as HTMLSelectElement).value)}>${options}</select>
+      <select aria-label=${t('vtable.part')} @change=${(e: Event) => this.choosePart((e.target as HTMLSelectElement).value)}>${options}</select>
     </label>`;
   }
 

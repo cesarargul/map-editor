@@ -4,19 +4,22 @@ import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { GEOMETRY_TOOLS } from './geometry-menu.js';
+import { t, type UiKey } from '../i18n/index.js';
 
-const TOOLS: Array<{ id: ToolId; label: string; key: string; icon: keyof typeof icons; help: string }> = [
-  { id: 'select', label: 'Seleccionar y editar vértices', key: 'V', icon: 'select', help: 'Clic: seleccionar · Mayús+clic o botón «Añadir a la selección»: añadir/quitar · Mayús+arrastrar (o arrastrar con ese botón activo): rectángulo · Arrastrar vértice: mover · Alt+clic en vértice: borrar · Arrastrar punto medio: insertar vértice' },
-  { id: 'draw-point', label: 'Dibujar punto', key: 'P', icon: 'point', help: 'Clic para añadir un punto' },
-  { id: 'draw-line', label: 'Dibujar línea', key: 'L', icon: 'line', help: 'Clic: añadir vértice · Doble clic o Intro: terminar · Retroceso: quitar último · Esc: cancelar' },
-  { id: 'draw-polygon', label: 'Dibujar polígono', key: 'G', icon: 'polygon', help: 'Clic: añadir vértice · Clic en el primero, doble clic o Intro: cerrar · Esc: cancelar' },
-  { id: 'move', label: 'Mover entidades', key: 'M', icon: 'move', help: 'Arrastrar una entidad o la selección. El vértice más cercano al cursor se engancha.' },
-  { id: 'measure', label: 'Medir distancias y áreas', key: 'R', icon: 'ruler', help: 'Toca puntos para medir la longitud (en planta y en 3D con la Z de los enganches) y, con 3 o más, el área. Doble clic, Intro o Terminar acaba la medida.' },
-  { id: 'info', label: 'Información de capas WMS/WMTS', key: 'I', icon: 'info', help: 'Toca el mapa para consultar a la vez todas las capas WMS y WMTS visibles (GetFeatureInfo). Los resultados aparecen en un panel, una sección por capa.' },
-  { id: 'vertices', label: 'Tabla de vértices', key: 'E', icon: 'vertices', help: 'Selecciona una entidad para listar sus vértices y editar sus coordenadas. Toca un vértice en el mapa o una fila de la tabla para localizarlo; también se pueden arrastrar, insertar y borrar.' },
+const TOOLS: Array<{ id: ToolId; key: string; icon: keyof typeof icons }> = [
+  { id: 'select', key: 'V', icon: 'select' },
+  { id: 'draw-point', key: 'P', icon: 'point' },
+  { id: 'draw-line', key: 'L', icon: 'line' },
+  { id: 'draw-polygon', key: 'G', icon: 'polygon' },
+  { id: 'move', key: 'M', icon: 'move' },
+  { id: 'measure', key: 'R', icon: 'ruler' },
+  { id: 'info', key: 'I', icon: 'info' },
+  { id: 'vertices', key: 'E', icon: 'vertices' },
 ];
 
-export const TOOL_HELP = Object.fromEntries([...TOOLS, ...GEOMETRY_TOOLS].map((t) => [t.id, t.help])) as Record<ToolId, string>;
+type ToolText = 'label' | 'help';
+/** Nombre o ayuda de una herramienta en el idioma activo. */
+export const toolText = (id: ToolId, what: ToolText): string => t(`tool.${id}.${what}` as UiKey);
 
 /** Barra de herramientas de edición. */
 export class MeToolbar extends EditorConsumer {
@@ -106,19 +109,19 @@ export class MeToolbar extends EditorConsumer {
     const snap = ed.getSnapConfig().enabled;
     const sel = ed.getSelection().length;
     const additive = ed.isAdditiveSelection();
-    return html`<div class="bar panel" role="toolbar" aria-label="Herramientas de edición">
-      ${TOOLS.filter((t) => ed.isToolAvailable(t.id)).map(
-        (t) => html`<button class="icon" title="${t.label} (${t.key})" aria-label=${t.label} aria-pressed=${tool === t.id} @click=${() => ed.setTool(t.id)}>
-          ${icons[t.icon]}
+    return html`<div class="bar panel" role="toolbar" aria-label=${t('toolbar.label')}>
+      ${TOOLS.filter((tl) => ed.isToolAvailable(tl.id)).map(
+        (tl) => html`<button class="icon" title="${toolText(tl.id, 'label')} (${tl.key})" aria-label=${toolText(tl.id, 'label')} aria-pressed=${tool === tl.id} @click=${() => ed.setTool(tl.id)}>
+          ${icons[tl.icon]}
         </button>`,
       )}
       <button
         class="icon"
-        title="Geometría: invertir, dividir, unir… (menú)"
-        aria-label="Herramientas de geometría"
+        title=${t('toolbar.geometry.title')}
+        aria-label=${t('toolbar.geometry')}
         aria-haspopup="menu"
         aria-expanded=${this.geometryOpen}
-        aria-pressed=${this.geometryOpen || GEOMETRY_TOOLS.some((t) => t.id === tool)}
+        aria-pressed=${this.geometryOpen || GEOMETRY_TOOLS.some((g) => g.id === tool)}
         @click=${() => this.fire('me-toggle-geometry-menu')}
       >
         ${icons.geometry}
@@ -126,21 +129,21 @@ export class MeToolbar extends EditorConsumer {
       <div class="sep"></div>
       <button
         class="icon"
-        title="Añadir a la selección ${additive ? 'activado' : 'desactivado'}: cada toque añade o quita entidades y arrastrar dibuja un rectángulo (como Mayús)"
-        aria-label="Añadir a la selección"
+        title=${t(additive ? 'toolbar.additive.on' : 'toolbar.additive.off')}
+        aria-label=${t('toolbar.additive')}
         aria-pressed=${additive}
         @click=${() => ed.setAdditiveSelection(!additive)}
       >
         ${icons.selectAdd}
       </button>
-      <button class="icon" title="Borrar selección (Supr)" aria-label="Borrar selección" ?disabled=${!sel} @click=${() => ed.deleteSelected()}>${icons.trash}</button>
-      <button class="icon" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" ?disabled=${!ed.canUndo()} @click=${() => ed.undo()}>${icons.undo}</button>
-      <button class="icon" title="Rehacer (Ctrl+Y)" aria-label="Rehacer" ?disabled=${!ed.canRedo()} @click=${() => ed.redo()}>${icons.redo}</button>
+      <button class="icon" title="${t('toolbar.delete')} (${t('key.delete')})" aria-label=${t('toolbar.delete')} ?disabled=${!sel} @click=${() => ed.deleteSelected()}>${icons.trash}</button>
+      <button class="icon" title="${t('toolbar.undo')} (Ctrl+Z)" aria-label=${t('toolbar.undo')} ?disabled=${!ed.canUndo()} @click=${() => ed.undo()}>${icons.undo}</button>
+      <button class="icon" title="${t('toolbar.redo')} (Ctrl+Y)" aria-label=${t('toolbar.redo')} ?disabled=${!ed.canRedo()} @click=${() => ed.redo()}>${icons.redo}</button>
       <div class="sep"></div>
-      <button class="icon snap" title="Snapping ${snap ? 'activado' : 'desactivado'} (S)" aria-label="Snapping" aria-pressed=${snap} @click=${() => ed.setSnapping(!snap)}>
+      <button class="icon snap" title="${t(snap ? 'toolbar.snap.on' : 'toolbar.snap.off')} (S)" aria-label="Snapping" aria-pressed=${snap} @click=${() => ed.setSnapping(!snap)}>
         ${icons.magnet}
       </button>
-      <button class="icon" title="Configurar snapping" aria-label="Configurar snapping" @click=${() => this.fire('me-open-snap-settings')}>${icons.settings}</button>
+      <button class="icon" title=${t('toolbar.snapSettings')} aria-label=${t('toolbar.snapSettings')} @click=${() => this.fire('me-open-snap-settings')}>${icons.settings}</button>
       <div class="sep"></div>
       ${this.issuesButton()}
     </div>`;
@@ -149,8 +152,8 @@ export class MeToolbar extends EditorConsumer {
   private issuesButton() {
     const s = this.editor!.getValidationSummary();
     const n = s.errors + s.warnings;
-    const title = s.ran ? `Validación: ${s.errors} errores y ${s.warnings} avisos` : 'Validar geometrías';
-    return html`<button class="icon issues" title=${title} aria-label="Validar geometrías" aria-pressed=${!!this.issuesOpen} @click=${() => this.fire('me-toggle-issues-panel')}>
+    const title = s.ran ? t('toolbar.validation.summary', { errors: s.errors, warnings: s.warnings }) : t('toolbar.validate');
+    return html`<button class="icon issues" title=${title} aria-label=${t('toolbar.validate')} aria-pressed=${!!this.issuesOpen} @click=${() => this.fire('me-toggle-issues-panel')}>
       ${icons.shield}${s.ran && n ? html`<span class="count ${s.errors ? 'error' : ''}" aria-hidden="true">${n > 999 ? '999+' : n}</span>` : ''}
     </button>`;
   }

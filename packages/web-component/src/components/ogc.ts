@@ -3,6 +3,7 @@ import type { OgcService } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
 
 /** Servicios OGC API Features de ejemplo. */
 export const OGC_EXAMPLES: Array<{ title: string; url: string }> = [
@@ -157,10 +158,10 @@ export class MeOgcDialog extends EditorConsumer {
   override render() {
     if (!this.editor) return nothing;
     const n = this.selected.size;
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Servicio OGC API Features" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.ogc')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Servicio OGC API Features</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('layers.ogc')}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <form
         @submit=${(e: Event) => {
@@ -168,11 +169,11 @@ export class MeOgcDialog extends EditorConsumer {
           void this.connect();
         }}
       >
-        <input type="url" inputmode="url" placeholder="https://servidor/ogc" aria-label="URL del servicio OGC API Features" .value=${this.url} @input=${(e: Event) => (this.url = (e.target as HTMLInputElement).value)} />
-        <button class="primary" type="submit" ?disabled=${!this.url.trim() || this.working}>${this.working && !this.service ? 'Conectando…' : 'Conectar'}</button>
+        <input type="url" inputmode="url" placeholder="https://servidor/ogc" aria-label=${t('service.url', { kind: 'OGC API Features' })} .value=${this.url} @input=${(e: Event) => (this.url = (e.target as HTMLInputElement).value)} />
+        <button class="primary" type="submit" ?disabled=${!this.url.trim() || this.working}>${t(this.working && !this.service ? 'service.connecting' : 'service.connect')}</button>
       </form>
       <div class="examples">
-        <span class="muted">Ejemplos:</span>
+        <span class="muted">${t('service.examples')}</span>
         ${OGC_EXAMPLES.map(
           (x) => html`<button
             class="outline"
@@ -187,8 +188,8 @@ export class MeOgcDialog extends EditorConsumer {
       </div>
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing} ${this.service ? this.renderService(this.service) : nothing}
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" ?disabled=${!n || this.working} @click=${this.load}>${icons.download} Cargar ${n === 1 ? '1 colección' : `${n} colecciones`}</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" ?disabled=${!n || this.working} @click=${this.load}>${icons.download} ${t('ogc.load', { count: n })}</button>
       </footer>
     </div>`;
   }
@@ -198,14 +199,14 @@ export class MeOgcDialog extends EditorConsumer {
     const cols = s.collections.filter((c) => !q || fold(`${c.title} ${c.id} ${c.description}`).includes(q));
     return html`<p class="service">
         <strong>${s.title}</strong>
-        <small>${s.collections.length} colecciones${this.useProxy ? ' · a través del proxy (el servicio no permite CORS)' : ''}${s.description ? ` · ${s.description.slice(0, 160)}` : ''}</small>
+        <small>${t('ogc.collections', { count: s.collections.length })}${this.useProxy ? ` · ${t('service.viaProxy')}` : ''}${s.description ? ` · ${s.description.slice(0, 160)}` : ''}</small>
       </p>
       <div class="opts">
-        <input type="search" placeholder="Filtrar colecciones" aria-label="Filtrar colecciones" .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} />
-        <label><input id="view" type="checkbox" /> Solo la zona visible</label>
-        <label>Máximo <input id="max" type="number" min="1" step="1" value="10000" aria-label="Máximo de entidades por colección" /></label>
+        <input type="search" placeholder=${t('ogc.filter')} aria-label=${t('ogc.filter')} .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} />
+        <label><input id="view" type="checkbox" /> ${t('ogc.visibleArea')}</label>
+        <label>${t('ogc.max')} <input id="max" type="number" min="1" step="1" value="10000" aria-label=${t('ogc.max.label')} /></label>
       </div>
-      <ul aria-label="Colecciones del servicio">
+      <ul aria-label=${t('ogc.serviceCollections')}>
         ${cols.map(
           (c) => html`<li>
             <label>
@@ -237,7 +238,7 @@ export class MeOgcDialog extends EditorConsumer {
       const { service, useProxy } = await this.editor!.connectOgcFeatures(this.url);
       this.service = service;
       this.useProxy = useProxy;
-      if (!service.collections.length) this.error = 'El servicio no tiene colecciones de entidades.';
+      if (!service.collections.length) this.error = t('ogc.noCollections');
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {

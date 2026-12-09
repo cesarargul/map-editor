@@ -3,39 +3,26 @@ import type { CommandId, ToolId } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t, type UiKey } from '../i18n/index.js';
 
 /** Herramientas de operación sobre geometrías (se activan y se usan en el mapa). */
-export const GEOMETRY_TOOLS: Array<{ id: ToolId; label: string; icon: keyof typeof icons; help: string }> = [
-  {
-    id: 'continue-line',
-    label: 'Continuar línea',
-    icon: 'continueLine',
-    help: 'Añade vértices a una línea desde uno de sus extremos. Toca la línea, su extremo y los vértices nuevos; termina con doble clic, Intro o Aplicar.',
+const tool = (id: ToolId, icon: keyof typeof icons) => ({
+  id,
+  icon,
+  get label() {
+    return t(`tool.${id}.label` as UiKey);
   },
-  {
-    id: 'split-line',
-    label: 'Dividir línea',
-    icon: 'split',
-    help: 'Toca una línea donde quieras cortarla: queda dividida en dos entidades con los mismos atributos.',
+  get help() {
+    return t(`tool.${id}.help` as UiKey);
   },
-  {
-    id: 'rotate',
-    label: 'Rotar',
-    icon: 'rotate',
-    help: 'Gira la selección arrastrando en el mapa alrededor de su centro (toca para mover el centro). Mayús: de 15 en 15°.',
-  },
-  {
-    id: 'scale',
-    label: 'Escalar',
-    icon: 'scale',
-    help: 'Agranda o reduce la selección arrastrando en el mapa respecto a su centro (toca para moverlo). Mayús: de décima en décima.',
-  },
-  {
-    id: 'cut-polygon',
-    label: 'Cortar polígono',
-    icon: 'cut',
-    help: 'Toca el polígono y dibuja una línea que lo atraviese; al aplicar, cada trozo pasa a ser una entidad con los mismos atributos.',
-  },
+});
+
+export const GEOMETRY_TOOLS: Array<{ id: ToolId; readonly label: string; icon: keyof typeof icons; readonly help: string }> = [
+  tool('continue-line', 'continueLine'),
+  tool('split-line', 'split'),
+  tool('rotate', 'rotate'),
+  tool('scale', 'scale'),
+  tool('cut-polygon', 'cut'),
 ];
 
 const COMMAND_ICON: Record<CommandId, keyof typeof icons> = {
@@ -128,36 +115,36 @@ export class MeGeometryMenu extends EditorConsumer {
     if (!ed) return nothing;
     const commands = ed.getCommands();
     const tool = ed.getTool();
-    return html`<div class="menu" role="menu" aria-label="Herramientas de geometría" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.fire('me-close-geometry-menu')}>
+    return html`<div class="menu" role="menu" aria-label=${t('toolbar.geometry')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.fire('me-close-geometry-menu')}>
       <header>
-        <h3>Geometría</h3>
-        <button class="icon" aria-label="Cerrar el menú de geometría" @click=${() => this.fire('me-close-geometry-menu')}>${icons.close}</button>
+        <h3>${t('geometry.title')}</h3>
+        <button class="icon" aria-label=${t('geometry.close')} @click=${() => this.fire('me-close-geometry-menu')}>${icons.close}</button>
       </header>
       ${GEOMETRY_TOOLS.length
-        ? html`<h4>Herramientas</h4>
+        ? html`<h4>${t('geometry.tools')}</h4>
             <ul>
-              ${GEOMETRY_TOOLS.map((t) => {
-                const ok = ed.isToolAvailable(t.id);
+              ${GEOMETRY_TOOLS.map((g) => {
+                const ok = ed.isToolAvailable(g.id);
                 return html`<li>
                   <button
                     class="item"
                     role="menuitem"
-                    data-tool=${t.id}
-                    aria-pressed=${tool === t.id}
+                    data-tool=${g.id}
+                    aria-pressed=${tool === g.id}
                     ?disabled=${!ok}
                     @click=${() => {
-                      ed.setTool(t.id);
+                      ed.setTool(g.id);
                       this.fire('me-close-geometry-menu');
                     }}
                   >
-                    ${icons[t.icon]}<span><strong>${t.label}</strong><small>${ok ? t.help : this.toolReason(t.id)}</small></span>
+                    ${icons[g.icon]}<span><strong>${g.label}</strong><small>${ok ? g.help : this.toolReason(g.id)}</small></span>
                   </button>
                 </li>`;
               })}
             </ul>`
         : nothing}
       ${this.renderClipboard()}
-      <h4>Sobre la selección</h4>
+      <h4>${t('geometry.onSelection')}</h4>
       <ul>
         ${commands.map(
           (c) => html`<li>
@@ -174,9 +161,9 @@ export class MeGeometryMenu extends EditorConsumer {
             </button>
           </li>`,
         )}
-        ${this.distanceItem('offset', 'offset', 'Desplazar en paralelo…', ed.getOffsetAvailability(), 'Crea (o mueve) una paralela de las líneas seleccionadas a la distancia que indiques.')}
-        ${this.distanceItem('buffer', 'buffer', 'Zona de influencia (buffer)…', ed.getBufferAvailability(), 'Crea polígonos a una distancia de la selección (en polígonos, una distancia negativa los encoge).')}
-        ${this.distanceItem('centerline', 'centerline', 'Ejes de polígonos…', ed.getCenterlineAvailability(), 'Crea la línea central de los polígonos alargados seleccionados (calles, ríos, canales…).')}
+        ${this.distanceItem('offset', 'offset', t('geometry.offset'), ed.getOffsetAvailability(), t('geometry.offset.help'))}
+        ${this.distanceItem('buffer', 'buffer', t('geometry.buffer'), ed.getBufferAvailability(), t('geometry.buffer.help'))}
+        ${this.distanceItem('centerline', 'centerline', t('geometry.centerline'), ed.getCenterlineAvailability(), t('geometry.centerline.help'))}
       </ul>
     </div>`;
   }
@@ -205,8 +192,7 @@ export class MeGeometryMenu extends EditorConsumer {
     const sel = ed.getSelection().length;
     const plan = ed.getPastePlan();
     const clip = ed.getClipboardInfo();
-    const n = (k: number) => (k === 1 ? '1 entidad' : `${k} entidades`);
-    return html`<h4>Copiar y pegar</h4>
+    return html`<h4>${t('clipboard.title')}</h4>
       <ul>
         <li>
           <button
@@ -218,7 +204,7 @@ export class MeGeometryMenu extends EditorConsumer {
               if (ed.copySelection()) this.fire('me-close-geometry-menu');
             }}
           >
-            ${icons.copy}<span><strong>Copiar</strong><small>${sel ? `Copia ${n(sel)} seleccionada${sel === 1 ? '' : 's'} (Ctrl+C).` : 'Selecciona las entidades que quieres copiar.'}</small></span>
+            ${icons.copy}<span><strong>${t('clipboard.copy')}</strong><small>${sel ? t('clipboard.copy.help', { count: sel }) : t('clipboard.copy.empty')}</small></span>
           </button>
         </li>
         <li>
@@ -233,10 +219,10 @@ export class MeGeometryMenu extends EditorConsumer {
             }}
           >
             ${icons.paste}<span
-              ><strong>Pegar${plan.targetLayerName ? ` en «${plan.targetLayerName}»` : ''}</strong
+              ><strong>${plan.targetLayerName ? t('clipboard.pasteInto', { layer: plan.targetLayerName }) : t('clipboard.paste')}</strong
               ><small
                 >${plan.reason ??
-                `${n(plan.count)} de «${clip?.layerName}» en la misma posición (Ctrl+V)${plan.rejected ? `; ${plan.rejected} no encaja${plan.rejected === 1 ? '' : 'n'} en la capa` : ''}${plan.needsMapping ? '. Elegirás cómo pasar los atributos.' : '.'}`}</small
+                `${t('clipboard.paste.help', { count: plan.count, layer: clip?.layerName ?? '' })}${plan.rejected ? t('clipboard.paste.rejected', { count: plan.rejected }) : ''}${plan.needsMapping ? t('clipboard.paste.mapping') : '.'}`}</small
               ></span
             >
           </button>
@@ -245,6 +231,6 @@ export class MeGeometryMenu extends EditorConsumer {
   }
 
   private toolReason(id: ToolId): string {
-    return this.editor?.getToolUnavailableReason(id) || 'No disponible con la capa activa.';
+    return this.editor?.getToolUnavailableReason(id) || t('geometry.unavailable');
   }
 }

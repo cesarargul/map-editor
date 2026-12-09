@@ -1,10 +1,14 @@
 import { css, html, LitElement, nothing, unsafeCSS, type PropertyValues } from 'lit';
 import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
 import {
+  detectLocale,
+  i18nEvents,
   installDropZone,
   MapEditor,
+  setLocale,
   type BasemapDef,
   type MapEditorOptions,
+  getLocale,
   type MessageLevel,
   type SessionSummary,
   type SnapConfig,
@@ -15,6 +19,7 @@ import type { FeatureInfoState } from './components/feature-info.js';
 import { DEFAULT_CATALOG_URL, type OpenServiceDetail } from './components/catalog.js';
 import { icons } from './icons.js';
 import { controls, theme } from './styles.js';
+import { t } from './i18n/index.js';
 
 interface Toast {
   id: number;
@@ -34,7 +39,7 @@ type UiPart = (typeof ALL_UI)[number];
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
  * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
  * `wms-proxy-mode` (proxy CORS para WMS), `ui` (partes visibles),
- * `theme` (light|dark).
+ * `theme` (light|dark), `lang` (idioma de la interfaz: `es`, `en`…; por defecto, el del navegador).
  * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
  * Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message`.
  */
@@ -53,6 +58,7 @@ export class MapEditorElement extends LitElement {
     wmsProxyMode: { type: String, attribute: 'wms-proxy-mode' },
     catalogUrl: { type: String, attribute: 'catalog-url' },
     ui: { type: String },
+    lang: { type: String, reflect: true },
     snapping: { attribute: false },
     validation: { attribute: false },
     basemaps: { attribute: false },
@@ -88,6 +94,8 @@ export class MapEditorElement extends LitElement {
   /** URL del catálogo de servicios (por defecto, el publicado en el repositorio). */
   declare catalogUrl: string;
   declare ui: string;
+  /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
+  declare lang: string;
   declare snapping: Partial<SnapConfig> | undefined;
   /** Tolerancias XY/Z y reglas de la validación de geometrías. */
   declare validation: Partial<ValidationConfig> | undefined;
@@ -513,8 +521,17 @@ export class MapEditorElement extends LitElement {
     this.whenReady = new Promise((r) => (this.resolveReady = r));
   }
 
+  private offLocale: (() => void) | null = null;
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has('lang')) setLocale(this.lang || detectLocale());
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
+    // Idioma: el del atributo `lang` o el del navegador; repintar si cambia
+    setLocale(this.lang || detectLocale());
+    this.offLocale ??= i18nEvents.on('locale-changed', () => this.requestUpdate());
     // Enfocable al hacer clic en cualquier zona del componente (atajos de teclado)
     if (!this.hasAttribute('tabindex')) this.tabIndex = -1;
     if (typeof matchMedia !== 'undefined') {
@@ -647,6 +664,8 @@ export class MapEditorElement extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.offLocale?.();
+    this.offLocale = null;
     this.mq?.removeEventListener('change', this.onMq);
     if (this.busyHideTimer) clearTimeout(this.busyHideTimer);
     this.cleanup.forEach((c) => c());
@@ -719,7 +738,7 @@ export class MapEditorElement extends LitElement {
               <div class="bottom-left">
                 ${this.has('basemaps') ? html`<me-basemap-switcher .editor=${ed}></me-basemap-switcher>` : nothing}
                 ${this.has('table') && (!this.tableOpen || this.issuesOpen) && ed.getTool() !== 'vertices'
-                  ? html`<button class="panel" title="Tabla de atributos" @click=${() => ((this.tableOpen = true), (this.issuesOpen = false))}>${icons.table} Tabla</button>`
+                  ? html`<button class="panel" title=${t('table.title')} @click=${() => ((this.tableOpen = true), (this.issuesOpen = false))}>${icons.table} ${t('table.button')}</button>`
                   : nothing}
                 ${this.has('status') ? html`<me-status-bar .editor=${ed}></me-status-bar>` : nothing}
               </div>
@@ -733,7 +752,7 @@ export class MapEditorElement extends LitElement {
               <div class="card panel"><span class="spinner" aria-hidden="true"></span><span>${this.busyLabel}</span></div>
             </div>`
           : nothing}
-        ${this.dragging ? html`<div class="drop"><span>Suelta aquí los ficheros (GeoJSON, Shapefile, KML, GPX, GeoPackage, FlatGeobuf…)</span></div>` : nothing}
+        ${this.dragging ? html`<div class="drop"><span>${t('drop.hint')}</span></div>` : nothing}
         ${ed && this.dialog?.kind === 'export'
           ? html`<me-export-dialog .editor=${ed} .layerId=${this.dialog.layerId} @me-close-dialog=${() => (this.dialog = null)}></me-export-dialog>`
           : nothing}
@@ -798,7 +817,7 @@ export class MapEditorElement extends LitElement {
     const showLayers = hasLayers && this.panelOpen;
     const showAttrs = hasAttrs && (this.narrow ? selected && !this.attrDismissed && (tool === 'select' || tool === 'move') : this.panelOpen);
     return html`
-      <button class="panel side-toggle icon" title=${this.panelOpen ? 'Ocultar paneles' : 'Mostrar paneles'} aria-label="Paneles" aria-expanded=${this.panelOpen} @click=${() => (this.panelOpen = !this.panelOpen)}>
+      <button class="panel side-toggle icon" title=${t(this.panelOpen ? 'panels.hide' : 'panels.show')} aria-label=${t('panels.label')} aria-expanded=${this.panelOpen} @click=${() => (this.panelOpen = !this.panelOpen)}>
         ${this.panelOpen ? icons.close : icons.layers}
       </button>
       ${showLayers || showAttrs
@@ -824,20 +843,20 @@ export class MapEditorElement extends LitElement {
   private renderRecovery() {
     const r = this.recoverable;
     if (!r) return nothing;
-    const when = new Date(r.savedAt).toLocaleString();
+    const when = new Date(r.savedAt).toLocaleString(getLocale());
     return html`<div class="banner panel" role="alert">
       ${icons.info}
-      <span>Hay una sesión guardada en este navegador (${when}): ${r.layerCount} capa${r.layerCount === 1 ? '' : 's'}, ${r.changeCount} cambio${r.changeCount === 1 ? '' : 's'}.</span>
-      <button class="primary" @click=${async () => ((this.recoverable = null), await this._editor?.restoreSession())}>Recuperar</button>
+      <span>${t('recovery.text', { when, layers: t('recovery.layers', { count: r.layerCount }), changes: t('recovery.changes', { count: r.changeCount }) })}</span>
+      <button class="primary" @click=${async () => ((this.recoverable = null), await this._editor?.restoreSession())}>${t('recovery.restore')}</button>
       <button
         class="outline"
         @click=${async () => {
-          if (r.changeCount && !confirm('Se perderán los cambios de la sesión guardada. ¿Descartarla?')) return;
+          if (r.changeCount && !confirm(t('recovery.discard.confirm'))) return;
           this.recoverable = null;
           await this._editor?.discardSession();
         }}
       >
-        Descartar
+        ${t('recovery.discard')}
       </button>
     </div>`;
   }
@@ -846,9 +865,9 @@ export class MapEditorElement extends LitElement {
     if (!this.toasts.length) return nothing;
     return html`<div class="toasts" aria-live="polite">
       ${this.toasts.map(
-        (t) => html`<div class="toast panel ${t.level}" role=${t.level === 'error' ? 'alert' : 'status'}>
-          <span>${t.text}</span>
-          <button class="icon" aria-label="Cerrar aviso" @click=${() => this.dismiss(t.id)}>${icons.close}</button>
+        (m) => html`<div class="toast panel ${m.level}" role=${m.level === 'error' ? 'alert' : 'status'}>
+          <span>${m.text}</span>
+          <button class="icon" aria-label=${t('toast.close')} @click=${() => this.dismiss(m.id)}>${icons.close}</button>
         </div>`,
       )}
     </div>`;

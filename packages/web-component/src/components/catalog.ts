@@ -3,6 +3,7 @@ import { searchCatalog, type CatalogHit, type ServiceCatalog } from '@map-editor
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
 
 /** Catálogo publicado con el repositorio (se actualiza cada semana con GitHub Actions). */
 export const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/cesarargul/map-editor/main/apps/demo/public/catalog.json';
@@ -13,9 +14,9 @@ async function loadCatalog(url: string): Promise<ServiceCatalog> {
   let p = cache.get(url);
   if (!p) {
     p = fetch(url).then(async (res) => {
-      if (!res.ok) throw new Error(`No se ha podido descargar el catálogo (${res.status}).`);
+      if (!res.ok) throw new Error(t('catalog.downloadFailed', { status: String(res.status) }));
       const data = (await res.json()) as ServiceCatalog;
-      if (!Array.isArray(data?.services)) throw new Error('El catálogo no tiene un formato válido.');
+      if (!Array.isArray(data?.services)) throw new Error(t('catalog.invalid'));
       return data;
     });
     cache.set(url, p);
@@ -174,18 +175,18 @@ export class MeCatalogDialog extends EditorConsumer {
 
   override render() {
     if (!this.editor) return nothing;
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Catálogo de servicios" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.catalog')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Catálogo de servicios</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('layers.catalog')}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <div class="search">
-        <input type="search" placeholder="Buscar capas: ortofoto, catastro, ríos, geología…" aria-label="Buscar en el catálogo" .value=${this.query} @input=${this.onInput} />
-        <div class="kinds" role="group" aria-label="Tipo de servicio">
-          ${([null, 'wms', 'wmts'] as const).map((k) => html`<button class="outline" aria-pressed=${this.kind === k} @click=${() => (this.kind = k)}>${k ? k.toUpperCase() : 'Todos'}</button>`)}
+        <input type="search" placeholder=${t('catalog.search')} aria-label=${t('catalog.search.label')} .value=${this.query} @input=${this.onInput} />
+        <div class="kinds" role="group" aria-label=${t('catalog.kind')}>
+          ${([null, 'wms', 'wmts'] as const).map((k) => html`<button class="outline" aria-pressed=${this.kind === k} @click=${() => (this.kind = k)}>${k ? k.toUpperCase() : t('catalog.all')}</button>`)}
         </div>
       </div>
-      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing} ${this.catalog ? this.renderResults(this.catalog) : this.error ? nothing : html`<p class="muted" role="status">Cargando el catálogo…</p>`}
+      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing} ${this.catalog ? this.renderResults(this.catalog) : this.error ? nothing : html`<p class="muted" role="status">${t('catalog.loading')}</p>`}
     </div>`;
   }
 
@@ -195,12 +196,12 @@ export class MeCatalogDialog extends EditorConsumer {
     const layers = catalog.services.reduce((n, s) => n + s.layers.length, 0);
     return html`<p class="muted" role="status">
         ${browsing
-          ? `${catalog.services.length} servicios · ${layers} capas de organismos públicos. Escribe para buscar capas.`
+          ? t('catalog.summary', { services: catalog.services.length, layers })
           : total
-            ? `${total} ${total === 1 ? 'resultado' : 'resultados'}${total > hits.length ? ` (se muestran ${hits.length}: afina la búsqueda)` : ''}`
-            : 'No hay resultados. Prueba con otras palabras o mira la lista de servicios (borra la búsqueda).'}
+            ? `${t('catalog.results', { count: total })}${total > hits.length ? ` ${t('catalog.truncated', { shown: hits.length })}` : ''}`
+            : t('catalog.noResults')}
       </p>
-      ${hits.length ? html`<ul aria-label="Resultados del catálogo">${hits.map((h) => this.renderHit(h))}</ul>` : nothing}`;
+      ${hits.length ? html`<ul aria-label=${t('catalog.resultsLabel')}>${hits.map((h) => this.renderHit(h))}</ul>` : nothing}`;
   }
 
   private renderHit(h: CatalogHit) {
@@ -208,14 +209,14 @@ export class MeCatalogDialog extends EditorConsumer {
     const kind = s.kind.toUpperCase();
     if (!h.layer) {
       return html`<li data-service=${s.id}>
-        <span><span class="kind">${kind}</span>${s.title}<small>${s.organism}${s.layers.length ? ` · ${s.layers.length} capas` : ''}${s.unverified ? ' · sin comprobar' : s.error ? ' · no respondía en la última revisión' : ''}</small></span>
-        <button class="outline" aria-label=${`Abrir el servicio ${s.title}`} @click=${() => this.open({ kind: s.kind, url: s.url })}>Abrir</button>
+        <span><span class="kind">${kind}</span>${s.title}<small>${s.organism}${s.layers.length ? ` · ${t('wmts.layerCount', { count: s.layers.length })}` : ''}${s.unverified ? ` · ${t('catalog.unverified')}` : s.error ? ` · ${t('catalog.failing')}` : ''}</small></span>
+        <button class="outline" aria-label=${t('catalog.openService', { title: s.title })} @click=${() => this.open({ kind: s.kind, url: s.url })}>${t('catalog.open')}</button>
       </li>`;
     }
     const l = h.layer;
     return html`<li data-service=${s.id} data-layer=${l.name}>
-      <span><span class="kind">${kind}</span>${l.title}<small>${s.title} · ${s.organism}${l.queryable ? ' · consultable' : ''}</small></span>
-      <button class="primary" aria-label=${`Añadir la capa ${l.title} (${s.title})`} @click=${() => this.open({ kind: s.kind, url: s.url, layer: l.name })}>${icons.plus} Añadir</button>
+      <span><span class="kind">${kind}</span>${l.title}<small>${s.title} · ${s.organism}${l.queryable ? ` · ${t('wms.queryable')}` : ''}</small></span>
+      <button class="primary" aria-label=${t('catalog.addLayer', { title: l.title, service: s.title })} @click=${() => this.open({ kind: s.kind, url: s.url, layer: l.name })}>${icons.plus} ${t('catalog.add')}</button>
     </li>`;
   }
 

@@ -1,4 +1,5 @@
 export { MapEditor, setMapLibreWorkerUrl, type MapEditorOptions, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
+export { t, setLocale, getLocale, detectLocale, registerMessages, hasMessage, formatNumber, compareText, i18nEvents, SUPPORTED_LOCALES, LOCALE_NAMES, type Message, type Messages, type MessageParams, type SupportedLocale } from './i18n.js';
 export * from './types.js';
 export { FeatureStore, inferFields, type HistoryEntry, type StoreEvents, type NewLayerInput, Transaction } from './store/store.js';
 export { Snapper, type SnapResult, type SnapQuery, lerpCoord } from './snapping/snapper.js';

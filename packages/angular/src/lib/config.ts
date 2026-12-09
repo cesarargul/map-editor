@@ -19,6 +19,8 @@ export interface MapEditorConfig {
   /** Proxy CORS para servicios WMS (ver `proxy/` del repositorio) y cuándo usarlo. */
   wmsProxy?: string;
   wmsProxyMode?: 'auto' | 'always' | 'never';
+  /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
+  lang?: string;
 }
 
 export const MAP_EDITOR_CONFIG = new InjectionToken<MapEditorConfig>('MAP_EDITOR_CONFIG', {
