@@ -4,6 +4,7 @@ import { lerpCoord } from '../snapping/snapper.js';
 import type { FeatureRef } from '../types.js';
 import { activeLayerAvailability, isLineGeometry, nearestOnLine, type LineHit } from './common.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 /**
  * Distancia (px) a la línea para dividirla (la entidad ya la ha elegido la selección, con tolerancia
@@ -77,17 +78,17 @@ export class SplitLineTool implements Tool {
   onClick(e: ToolPointerEvent): void {
     const c = this.candidateAt(e);
     if (!c) {
-      this.ctx.message('info', 'Toca una línea de una capa editable donde quieras dividirla.');
+      this.ctx.message('info', tr('core.split.tapLine'));
       return;
     }
     const parts = splitLine(c.geometry, c.hit.part, c.hit.seg, c.hit.t);
     if (!parts) {
-      this.ctx.message('warning', 'Ese punto es un extremo de la línea: toca más hacia dentro para dividirla.');
+      this.ctx.message('warning', tr('core.split.atEnd'));
       return;
     }
     const props = this.ctx.store.getFeature(c.layerId, c.featureId)?.properties ?? {};
     this.ctx.applyEdit({
-      label: 'Dividir línea',
+      label: tr('core.tool.split-line'),
       update: [{ layerId: c.layerId, featureId: c.featureId, geometry: parts[0] }],
       add: [{ layerId: c.layerId, geometry: parts[1], properties: { ...props } }],
     });

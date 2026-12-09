@@ -1,3 +1,4 @@
+import { formatNumber } from '../i18n.js';
 import type { Geometry, Position } from 'geojson';
 import { linearParts } from './coords.js';
 import { haversine } from './vertex-info.js';
@@ -73,7 +74,7 @@ export function lengthOf(g: Geometry | null): number {
   return total;
 }
 
-const nf = (v: number, d: number) => v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
+const nf = (v: number, d: number) => formatNumber(v, { minimumFractionDigits: d, maximumFractionDigits: d });
 
 /** «12,35 m» o «1,235 km». */
 export function formatLength(m: number): string {

@@ -3,6 +3,7 @@ import { bbox, fromMercator, mapCoords, toMercator } from '../geom/coords.js';
 import type { FeatureRef } from '../types.js';
 import { sameRef } from './select.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 export type TransformMode = 'rotate' | 'scale';
 
@@ -63,7 +64,7 @@ export class TransformTool implements Tool {
   }
 
   availability(ctx: ToolContext): string | null {
-    return ctx.store.getLayers().some((l) => l.editable && l.visible) ? null : 'No hay ninguna capa editable y visible.';
+    return ctx.store.getLayers().some((l) => l.editable && l.visible) ? null : tr('core.layer.noneEditable');
   }
 
   snapRequest(): SnapRequest | null {
@@ -203,10 +204,10 @@ export class TransformTool implements Tool {
   apply(): void {
     if (!this.changedValue) return;
     const n = this.refs.length;
-    const what = this.mode === 'rotate' ? 'Rotar' : 'Escalar';
+    const what = this.mode === 'rotate' ? 'core.undo.rotate' : 'core.undo.scale';
     const changes = this.transformed();
     this.discardPreview();
-    this.ctx.applyEdit({ label: n === 1 ? what : `${what} ${n} entidades`, update: changes, select: 'keep' });
+    this.ctx.applyEdit({ label: tr(what, { count: n }), update: changes, select: 'keep' });
     // Seguir con la misma selección, ya transformada, y el mismo centro
     this.originals.clear();
     this.refs = [];

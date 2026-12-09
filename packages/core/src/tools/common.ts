@@ -1,6 +1,7 @@
 import type { Geometry, Position } from 'geojson';
 import type { GeometryKind, Projector, ScreenPoint } from '../types.js';
 import type { ToolContext } from './tool.js';
+import { tr } from '../messages/index.js';
 
 /**
  * Disponibilidad de una herramienta según la capa activa: que exista, sea editable y visible y, si se
@@ -9,10 +10,10 @@ import type { ToolContext } from './tool.js';
 export function activeLayerAvailability(ctx: ToolContext, kinds?: Array<Exclude<GeometryKind, 'Mixed'>>): string | null {
   const id = ctx.activeLayerId();
   const layer = id ? ctx.store.getLayer(id) : null;
-  const what = kinds?.length === 1 ? { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' }[kinds[0]!] : null;
-  if (!layer) return what ? `Selecciona o activa una capa de ${what}.` : 'Selecciona o activa una capa.';
-  if (!layer.editable || !layer.visible) return `La capa «${layer.name}» está bloqueada u oculta.`;
-  if (kinds && layer.geometryKind !== 'Mixed' && !kinds.includes(layer.geometryKind)) return `La capa activa «${layer.name}» no es de ${what ?? 'ese tipo'}.`;
+  const what = kinds?.length === 1 ? tr(`core.kind.${kinds[0]!}`) : null;
+  if (!layer) return what ? tr('core.layer.activateKind', { kind: what }) : tr('core.layer.activate');
+  if (!layer.editable || !layer.visible) return tr('core.layer.lockedOrHidden', { layer: layer.name });
+  if (kinds && layer.geometryKind !== 'Mixed' && !kinds.includes(layer.geometryKind)) return what ? tr('core.layer.notKind', { layer: layer.name, kind: what }) : tr('core.layer.notType', { layer: layer.name });
   return null;
 }
 

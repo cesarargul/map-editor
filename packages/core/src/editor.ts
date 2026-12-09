@@ -42,6 +42,7 @@ import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './t
 import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
+import { tr, type CoreKey } from './messages/index.js';
 
 export interface MapEditorOptions {
   container: HTMLElement | string;
@@ -142,23 +143,8 @@ const DRAW_KIND: Partial<Record<ToolId, Exclude<GeometryKind, 'Mixed'>>> = {
   'draw-polygon': 'Polygon',
 };
 
-const TOOL_NAME: Record<ToolId, string> = {
-  select: 'Seleccionar',
-  'draw-point': 'Dibujar punto',
-  'draw-line': 'Dibujar línea',
-  'draw-polygon': 'Dibujar polígono',
-  move: 'Mover',
-  vertices: 'Vértices',
-  'continue-line': 'Continuar línea',
-  'split-line': 'Dividir línea',
-  rotate: 'Rotar',
-  scale: 'Escalar',
-  'cut-polygon': 'Cortar polígono',
-  measure: 'Medir',
-  info: 'Información',
-};
-
-const KIND_NAME: Record<Exclude<GeometryKind, 'Mixed'>, string> = { Point: 'puntos', LineString: 'líneas', Polygon: 'polígonos' };
+const toolName = (id: ToolId) => tr(`core.tool.${id}` as CoreKey);
+const kindName = (k: Exclude<GeometryKind, 'Mixed'>) => tr(`core.kind.${k}` as CoreKey);
 
 /** Cede el control hasta que el navegador haya pintado (con límite, por si la pestaña está oculta). */
 function nextPaint(): Promise<void> {
@@ -218,7 +204,7 @@ export class MapEditor {
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
     const container = typeof options.container === 'string' ? document.querySelector<HTMLElement>(options.container) : options.container;
-    if (!container) throw new Error('No se encuentra el contenedor del mapa');
+    if (!container) throw new Error(tr('core.map.noContainer'));
 
     this.map = new maplibregl.Map({
       container,
@@ -274,14 +260,14 @@ export class MapEditor {
         const r = this.rasters.find((x) => `wms-src-${x.id}` === src);
         if (r && !this.rasterErrors.has(r.id)) {
           this.rasterErrors.add(r.id);
-          this.message('warning', `No se han podido cargar las imágenes de «${r.title}».${r.useProxy || !this.wmsProxy ? ' Comprueba el servicio' + (this.wmsProxy ? ' y el proxy.' : '; si no permite CORS, configura un proxy.') : ''}`);
+          this.message('warning', tr(r.useProxy || !this.wmsProxy ? (this.wmsProxy ? 'core.raster.imagesFailedProxy' : 'core.raster.imagesFailedCors') : 'core.raster.imagesFailed', { title: r.title }));
         }
         return;
       }
       // Errores de teselas del fondo: avisar una sola vez por sesión
       if (/tile|fetch|load|Failed/i.test(msg) && !this.tileErrorShown) {
         this.tileErrorShown = true;
-        this.message('warning', 'No se han podido cargar algunas teselas del mapa base.');
+        this.message('warning', tr('core.basemap.tilesFailed'));
       }
     });
   }
@@ -390,7 +376,7 @@ export class MapEditor {
 
   /** Carga ficheros (File del navegador o {name, data}). Devuelve las capas añadidas. */
   loadFiles(files: Array<File | InputFile>, opts: { zoom?: boolean } = {}): Promise<LayerInfo[]> {
-    return this.withBusy('Leyendo ficheros…', () => this.loadFilesNow(files, opts));
+    return this.withBusy(tr('core.busy.reading'), () => this.loadFilesNow(files, opts));
   }
 
   private async loadFilesNow(files: Array<File | InputFile>, opts: { zoom?: boolean }): Promise<LayerInfo[]> {
@@ -407,7 +393,7 @@ export class MapEditor {
     for (const e of errors) this.message('error', `${e.file}: ${e.message}`);
     if (added.length) {
       this.setActiveLayer(added.at(-1)!.id);
-      this.message('info', added.length === 1 ? `Capa "${added[0]!.name}" cargada (${this.store.featureCount(added[0]!.id)} entidades).` : `${added.length} capas cargadas.`);
+      this.message('info', added.length === 1 ? tr('core.files.loadedOne', { name: added[0]!.name, count: this.store.featureCount(added[0]!.id) }) : tr('core.files.loaded', { count: added.length }));
       if (opts.zoom !== false) this.fitLayers(added.map((l) => l.id));
     }
     this.events.emit('files-loaded', { layers: added, errors });
@@ -416,9 +402,9 @@ export class MapEditor {
 
   /** Genera el fichero de una capa (por defecto en su formato y CRS de origen). */
   exportLayer(layerId: string, options: ExportOptions = {}): Promise<ExportResult> {
-    return this.withBusy('Generando fichero…', async () => {
+    return this.withBusy(tr('core.busy.exporting'), async () => {
       const layer = this.store.getLayer(layerId);
-      if (!layer) throw new Error(`No existe la capa ${layerId}`);
+      if (!layer) throw new Error(tr('core.layer.notFound', { id: layerId }));
       const res = await writeLayer(layer, this.store.getFeatures(layerId, { includeDeleted: true }), options, this.options.io);
       for (const w of res.warnings) this.message('warning', `${layer.name}: ${w}`);
       return res;
@@ -484,10 +470,10 @@ export class MapEditor {
     const kind = DRAW_KIND[id];
     const layer = this.activeLayer ? this.store.getLayer(this.activeLayer) : null;
     if (!kind) return this.tools[id]?.availability?.(this.context) ?? '';
-    if (!layer) return `«${TOOL_NAME[id]}» necesita una capa activa: crea una o selecciona una.`;
-    if (!layer.editable) return `«${TOOL_NAME[id]}»: la capa «${layer.name}» está bloqueada.`;
-    if (!layer.visible) return `«${TOOL_NAME[id]}»: la capa «${layer.name}» está oculta.`;
-    return `«${TOOL_NAME[id]}» necesita una capa activa de ${KIND_NAME[kind]}; «${layer.name}» es de otro tipo.`;
+    if (!layer) return tr('core.tool.needsLayer', { tool: toolName(id) });
+    if (!layer.editable) return tr('core.tool.layerLocked', { tool: toolName(id), layer: layer.name });
+    if (!layer.visible) return tr('core.tool.layerHidden', { tool: toolName(id), layer: layer.name });
+    return tr('core.tool.wrongKind', { tool: toolName(id), kind: kindName(kind), layer: layer.name });
   }
 
   private availableKey = '';
@@ -561,7 +547,7 @@ export class MapEditor {
   connectWms(url: string): Promise<{ capabilities: WmsCapabilities; useProxy: boolean }> {
     return this.readCapabilities(url, capabilitiesUrl, (xml) => {
       // Un WMTS en el diálogo de WMS: avisar de dónde añadirlo
-      if (/<(\w+:)?Capabilities[\s>]/.test(xml) && /wmts/i.test(xml.slice(0, 2000))) throw new Error('Es un servicio WMTS, no WMS: añádelo con el botón «Añadir servicio WMTS».');
+      if (/<(\w+:)?Capabilities[\s>]/.test(xml) && /wmts/i.test(xml.slice(0, 2000))) throw new Error(tr('core.wms.isWmts'));
       return parseWmsCapabilities(xml);
     });
   }
@@ -572,16 +558,16 @@ export class MapEditor {
   }
 
   private readCapabilities<T>(url: string, toCaps: (url: string) => string, parse: (xml: string) => T): Promise<{ capabilities: T; useProxy: boolean }> {
-    return this.withBusy('Conectando con el servicio…', async () => {
+    return this.withBusy(tr('core.busy.connecting'), async () => {
       let caps: string;
       try {
         caps = toCaps(url);
       } catch {
-        throw new Error('La dirección no es una URL válida (debe empezar por https://).');
+        throw new Error(tr('core.service.badUrl'));
       }
       const get = async (via: boolean) => {
         const res = await fetch(via ? proxiedUrl(this.wmsProxy!, caps) : caps);
-        if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+        if (!res.ok) throw new Error(tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
         return parse(await res.text());
       };
       const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
@@ -592,7 +578,7 @@ export class MapEditor {
         // Un fallo de red o de CORS llega como TypeError; un XML que no es del servicio, como Error
         const network = err instanceof TypeError;
         if (!network) throw err;
-        if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
+        if (!canProxy) throw new Error(tr('core.service.unreachable'));
         return { capabilities: await get(true), useProxy: true };
       }
     });
@@ -700,7 +686,7 @@ export class MapEditor {
       const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
       if (!res.ok) {
         const msg = catastroErrorText(await res.text().catch(() => ''));
-        throw new Error(msg ?? `El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+        throw new Error(msg ?? tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
       }
       return res.text();
     };
@@ -709,7 +695,7 @@ export class MapEditor {
       return await get(false);
     } catch (err) {
       if (!(err instanceof TypeError)) throw err;
-      if (!canProxy) throw new Error('El servicio no permite el acceso desde el navegador (CORS): configura un proxy.');
+      if (!canProxy) throw new Error(tr('core.service.noCors'));
       return get(true);
     }
   }
@@ -725,9 +711,9 @@ export class MapEditor {
       let r = parseRcAtPoint(await this.fetchText(rcAtPointUrl(lngLat)));
       if (!r.candidates.length) r = parseRcAtPoint(await this.fetchText(rcNearPointUrl(lngLat)));
       candidates = r.candidates;
-      if (!candidates.length) errors.push(r.error ?? 'No hay ninguna parcela catastral en este punto.');
+      if (!candidates.length) errors.push(r.error ?? tr('core.catastro.noParcel'));
     } catch (err) {
-      errors.push(`Referencia catastral: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(tr('core.catastro.rcError', { error: err instanceof Error ? err.message : String(err) }));
     }
     const info: CatastroInfo = { candidates, rc: null, errors };
     return candidates[0] ? this.catastroDetails(info, candidates[0].rc) : info;
@@ -745,10 +731,10 @@ export class MapEditor {
       const d = parsePropertyData(data.value);
       if (d.property) info.property = d.property;
       if (d.list) info.list = d.list;
-      if (d.error) errors.push(`Datos del inmueble: ${d.error}`);
-    } else errors.push(`Datos del inmueble: ${data.reason instanceof Error ? data.reason.message : String(data.reason)}`);
+      if (d.error) errors.push(tr('core.catastro.propertyError', { error: d.error }));
+    } else errors.push(tr('core.catastro.propertyError', { error: data.reason instanceof Error ? data.reason.message : String(data.reason) }));
     if (buildings.status === 'fulfilled') info.buildings = buildings.value === null ? base.buildings : parseBuildings(buildings.value);
-    else errors.push(`Edificios: ${buildings.reason instanceof Error ? buildings.reason.message : String(buildings.reason)}`);
+    else errors.push(tr('core.catastro.buildingsError', { error: buildings.reason instanceof Error ? buildings.reason.message : String(buildings.reason) }));
     return info;
   }
 
@@ -773,24 +759,24 @@ export class MapEditor {
    * Catastro» (que se crea si no existe), con su referencia y superficie. Devuelve la entidad añadida.
    */
   loadCatastroParcel(rc: string): Promise<FeatureRef | null> {
-    return this.withBusy('Descargando la parcela del Catastro…', async () => {
+    return this.withBusy(tr('core.busy.parcel'), async () => {
       const f = parseParcel(await this.fetchText(parcelWfsUrl(rc)));
       if (!f) {
-        this.message('warning', `El Catastro no ha devuelto la geometría de la parcela ${parcelRc(rc)}.`);
+        this.message('warning', tr('core.catastro.noGeometry', { rc: parcelRc(rc) }));
         return null;
       }
-      const name = 'Parcelas del Catastro';
+      const name = tr('core.catastro.layer');
       let layer = this.store.getLayers().find((l) => l.name === name && l.geometryKind === 'Polygon');
       layer ??= this.createLayer(name, 'Polygon', { fields: [{ name: 'refcat', type: 'string' }, { name: 'superficie', type: 'number' }, { name: 'etiqueta', type: 'string' }], style: { color: '#c2410c' } });
       const existing = this.store.getFeatures(layer.id).find((x) => x.properties['refcat'] === f.properties!['refcat']);
       const ref: FeatureRef = existing
         ? { layerId: layer.id, featureId: existing.id }
-        : { layerId: layer.id, featureId: this.store.transact('Cargar parcela del Catastro', (tx) => tx.add(layer.id, f.geometry, f.properties ?? {})) };
+        : { layerId: layer.id, featureId: this.store.transact(tr('core.undo.loadParcel'), (tx) => tx.add(layer.id, f.geometry, f.properties ?? {})) };
       this.setActiveLayer(layer.id);
       this.setSelection([ref]);
       const b = f.geometry ? bbox(f.geometry) : null;
       if (b) this.fitBounds(b, 40);
-      this.message('info', existing ? `La parcela ${parcelRc(rc)} ya estaba en «${name}».` : `Parcela ${parcelRc(rc)} añadida a «${name}».`);
+      this.message('info', tr(existing ? 'core.catastro.parcelExists' : 'core.catastro.parcelAdded', { rc: parcelRc(rc), layer: name }));
       return ref;
     });
   }
@@ -820,14 +806,14 @@ export class MapEditor {
       }
       return next.result;
     }
-    return { ...first.result, error: 'El servicio no acepta ninguno de los formatos de consulta probados (INFO_FORMAT).' };
+    return { ...first.result, error: tr('core.info.noFormat') };
   }
 
   /** Una consulta; `rejectedFormat` si el servicio ha rechazado el formato pedido. */
   private async queryRasterOnce(r: RasterLayerInfo, lngLat: Position, zoom: number): Promise<{ result: FeatureInfoResult; rejectedFormat?: boolean }> {
     const base = { layerId: r.id, title: r.title, kind: r.kind } as const;
     const url = r.kind === 'wms' ? wmsFeatureInfoUrl(r, lngLat, zoom) : wmtsFeatureInfoUrl(r, lngLat, zoom);
-    if (!url) return { result: { ...base, empty: true, error: 'La capa no se puede consultar.' } };
+    if (!url) return { result: { ...base, empty: true, error: tr('core.info.notQueryable') } };
     const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
     const get = async (via: boolean) => {
       const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
@@ -835,7 +821,7 @@ export class MapEditor {
         // Algunos servicios rechazan el formato con un 400 y la excepción en el cuerpo
         const text = await res.text().catch(() => '');
         if (isInfoFormatError(text)) return { body: text, type: 'text/xml' };
-        throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+        throw new Error(tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
       }
       return { body: await res.text(), type: res.headers.get('content-type') ?? r.infoFormat ?? '' };
     };
@@ -854,7 +840,7 @@ export class MapEditor {
       const result: FeatureInfoResult = { ...base, ...parseFeatureInfo(out.body, out.type) };
       return isInfoFormatError(out.body) ? { result, rejectedFormat: true } : { result };
     } catch (err) {
-      const msg = err instanceof TypeError ? 'No se ha podido consultar el servicio (¿permite el acceso desde el navegador?).' : err instanceof Error ? err.message : String(err);
+      const msg = err instanceof TypeError ? tr('core.info.unreachable') : err instanceof Error ? err.message : String(err);
       return { result: { ...base, empty: true, error: msg } };
     }
   }
@@ -865,7 +851,7 @@ export class MapEditor {
   private async getJson(url: string, useProxy: boolean): Promise<unknown> {
     const go = async (u: string) => {
       const res = await fetch(useProxy && this.wmsProxy ? proxiedUrl(this.wmsProxy, u) : u, { headers: { Accept: 'application/geo+json, application/json;q=0.9, */*;q=0.1' } });
-      if (!res.ok) throw new Error(`El servicio ha respondido ${res.status} ${res.statusText}`.trim());
+      if (!res.ok) throw new Error(tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
       const type = res.headers.get('Content-Type') ?? '';
       return { json: /json/i.test(type), res };
     };
@@ -878,7 +864,7 @@ export class MapEditor {
     try {
       return await res.json();
     } catch {
-      throw new Error('La respuesta del servicio no es JSON.');
+      throw new Error(tr('core.service.notJson'));
     }
   }
 
@@ -887,11 +873,11 @@ export class MapEditor {
    * conexión directa falla (normalmente por CORS) y hay proxy, se repite a través de él.
    */
   connectOgcFeatures(url: string): Promise<{ service: OgcService; useProxy: boolean }> {
-    return this.withBusy('Conectando con el servicio…', async () => {
+    return this.withBusy(tr('core.busy.connecting'), async () => {
       try {
         new URL(url.trim());
       } catch {
-        throw new Error('La dirección no es una URL válida (debe empezar por https://).');
+        throw new Error(tr('core.service.badUrl'));
       }
       const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
       const connect = async () => {
@@ -900,7 +886,7 @@ export class MapEditor {
           return { service: await readOgcService(url, (u) => this.getJson(u, false)), useProxy: false };
         } catch (err) {
           if (!(err instanceof TypeError)) throw err;
-          if (!canProxy) throw new Error('No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.');
+          if (!canProxy) throw new Error(tr('core.service.unreachable'));
           return { service: await readOgcService(url, (u) => this.getJson(u, true)), useProxy: true };
         }
       };
@@ -931,7 +917,7 @@ export class MapEditor {
       this.store.updateLayer(l.id, { source: { ...l.source, formatOptions: { ...o, service: service.url, itemsUrl: c.itemsUrl, transactionUrl: c.transactionUrl ?? null, primaryKey: c.primaryKey ?? null } } });
       names.push(l.name);
     }
-    if (names.length) this.message('info', `${names.length === 1 ? `La capa «${names[0]}» usa` : `Las capas ${names.map((n) => `«${n}»`).join(', ')} usan`} la nueva conexión para guardar.`);
+    if (names.length) this.message('info', tr('core.ogc.rebound', { count: names.length, layers: names.map((n) => tr('core.quoted', { text: n })).join(', ') }));
   }
 
   /** La capa viene de una colección que se puede editar en origen (p. ej. una tabla PostGIS con clave primaria). */
@@ -951,9 +937,9 @@ export class MapEditor {
     const layer = this.store.getLayer(layerId);
     const o = layer?.source.formatOptions;
     const url = o?.['transactionUrl'];
-    if (!layer || typeof url !== 'string') return Promise.reject(new SaveError('Esta capa no se puede guardar en su origen.'));
+    if (!layer || typeof url !== 'string') return Promise.reject(new SaveError(tr('core.save.notSaveable')));
     const pk = typeof o?.['primaryKey'] === 'string' ? o['primaryKey'] : null;
-    return this.withBusy(`Guardando «${layer.name}» en la base de datos…`, async () => {
+    return this.withBusy(tr('core.busy.saving', { layer: layer.name }), async () => {
       const tx: OgcTransaction = { insert: [], update: [], delete: [] };
       const ids: Record<keyof OgcTransaction, string[]> = { insert: [], update: [], delete: [] };
       const version = (f: Readonly<EditorFeature>) => (f.sourceVersion !== undefined ? { version: f.sourceVersion } : {});
@@ -974,30 +960,30 @@ export class MapEditor {
       if (!total) {
         // Nada que enviar (p. ej. solo se borraron entidades nuevas): dejar la capa limpia
         this.store.commitChanges(layerId);
-        this.message('info', `«${layer.name}»: no hay cambios que guardar.`);
+        this.message('info', tr('core.save.nothing', { layer: layer.name }));
         return { inserted: 0, updated: 0, deleted: 0 };
       }
       let res: Response;
       try {
         res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tx) });
       } catch {
-        throw new SaveError('No se puede conectar con el conector PostGIS: comprueba que está en marcha. Los cambios se conservan en el editor.');
+        throw new SaveError(tr('core.save.noConnector'));
       }
       const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) {
-        const error = typeof body['error'] === 'string' ? body['error'] : `El servidor ha respondido ${res.status}.`;
-        if (res.status === 401) throw new SaveError('La sesión con la base de datos ha caducado o el conector se ha reiniciado. Vuelve a conectar (PostGIS) y pulsa otra vez «Guardar»: los cambios se conservan en el editor.', [], 'expired');
+        const error = typeof body['error'] === 'string' ? body['error'] : tr('core.save.status', { status: res.status });
+        if (res.status === 401) throw new SaveError(tr('core.save.expired'), [], 'expired');
         if (res.status === 409 && Array.isArray(body['conflicts'])) {
           const conflicts = body['conflicts'] as Array<{ op: 'update' | 'delete'; index: number; deleted: boolean }>;
           const fids = conflicts.map((c) => ids[c.op][c.index]).filter((x): x is string => !!x);
           this.selectFeatures(layerId, fids);
           const gone = conflicts.filter((c) => c.deleted).length;
-          throw new SaveError(`${error}${gone ? ` (${gone} ya no existe${gone === 1 ? '' : 'n'})` : ''} No se ha guardado nada. Revisa las entidades seleccionadas: descarga tus cambios si los quieres conservar y vuelve a cargar la capa.`, fids, 'conflict');
+          throw new SaveError(`${error}${gone ? ` ${tr('core.save.gone', { count: gone })}` : ''} ${tr('core.save.conflict')}`, fids, 'conflict');
         }
         const op = body['op'] as keyof OgcTransaction | undefined;
         const fid = op && typeof body['index'] === 'number' ? ids[op]?.[body['index']] : undefined;
         if (fid) this.selectFeatures(layerId, [fid]);
-        throw new SaveError(`No se ha guardado nada: ${error}${fid ? ' (entidad seleccionada)' : ''}`, fid ? [fid] : [], fid ? 'invalid' : 'other');
+        throw new SaveError(tr(fid ? 'core.save.failedSelected' : 'core.save.failed', { error }), fid ? [fid] : [], fid ? 'invalid' : 'other');
       }
       const r = body as unknown as OgcTransactionResult;
       const saved: Parameters<FeatureStore['commitChanges']>[1] = {};
@@ -1028,12 +1014,12 @@ export class MapEditor {
    * la colección, su CRS de almacenamiento (para descargarla en él) y el id de cada entidad.
    */
   loadOgcCollection(service: Pick<OgcService, 'url' | 'title'>, collection: OgcCollection, opts: { useProxy?: boolean; bbox?: 'view' | [number, number, number, number] | null; max?: number } = {}): Promise<LayerInfo | null> {
-    return this.withBusy(`Descargando «${collection.title}»…`, async () => {
+    return this.withBusy(tr('core.busy.downloading', { title: collection.title }), async () => {
       const b = this.map.getBounds();
       const bbox = opts.bbox === 'view' ? ([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] as [number, number, number, number]) : (opts.bbox ?? null);
       const res = await readOgcItems(collection, (u) => this.getJson(u, !!opts.useProxy), { bbox, max: opts.max ?? 10000 });
       if (!res.features.length) {
-        this.message('warning', `«${collection.title}»: no hay entidades${bbox ? ' en la zona visible' : ''}.`);
+        this.message('warning', tr(bbox ? 'core.ogc.emptyView' : 'core.ogc.empty', { title: collection.title }));
         return null;
       }
       const imported = readGeoJsonObject({ type: 'FeatureCollection', features: res.features }, collection.title, undefined, 'EPSG:4326');
@@ -1053,8 +1039,8 @@ export class MapEditor {
       });
       this.setActiveLayer(info.id);
       const n = this.store.featureCount(info.id);
-      if (res.truncated) this.message('warning', `«${collection.title}»: cargadas ${n} de ${res.matched ?? 'más'} entidades (límite alcanzado). Acerca el mapa y carga solo la zona visible para ver el resto.`);
-      else this.message('info', `Capa «${collection.title}» cargada (${n} entidades).`);
+      if (res.truncated) this.message('warning', res.matched != null ? tr('core.ogc.truncated', { title: collection.title, count: n, matched: res.matched }) : tr('core.ogc.truncatedMore', { title: collection.title, count: n }));
+      else this.message('info', tr('core.ogc.loaded', { title: collection.title, count: n }));
       if (!bbox) this.fitLayers([info.id]);
       return info;
     });
@@ -1070,16 +1056,16 @@ export class MapEditor {
   addVertexByDistance(distance: number, azimuthDeg?: number | null): boolean {
     const a = this.tool.numericAnchor?.();
     if (!a || !this.tool.addVertex) {
-      this.message('warning', 'La distancia se puede introducir mientras se dibuja una línea o un polígono, a partir del primer vértice.');
+      this.message('warning', tr('core.distance.notDrawing'));
       return false;
     }
     if (!Number.isFinite(distance) || distance <= 0) {
-      this.message('warning', 'La distancia debe ser un número mayor que 0.');
+      this.message('warning', tr('core.distance.positive'));
       return false;
     }
     const dir = azimuthDeg ?? a.azimuth;
     if (dir === null || dir === undefined || !Number.isFinite(dir)) {
-      this.message('warning', 'Indica el rumbo (grados desde el norte) o mueve el cursor hacia donde quieres el vértice.');
+      this.message('warning', tr('core.distance.noBearing'));
       return false;
     }
     this.tool.addVertex(destination(a.anchor, distance, dir));
@@ -1093,13 +1079,13 @@ export class MapEditor {
 
   /** Por qué no se puede desplazar en paralelo la selección (o `null` si se puede). */
   getOffsetAvailability(): string | null {
-    if (!this.selection.length) return 'Selecciona una o más líneas.';
-    if (this.selection.some((r) => !this.isEditable(r.layerId))) return 'La selección incluye entidades de capas bloqueadas u ocultas.';
+    if (!this.selection.length) return tr('core.offset.select');
+    if (this.selection.some((r) => !this.isEditable(r.layerId))) return tr('core.selection.locked');
     const lines = this.selection.every((r) => {
       const t = this.store.getFeature(r.layerId, r.featureId)?.geometry?.type;
       return t === 'LineString' || t === 'MultiLineString';
     });
-    return lines ? null : 'Solo se pueden desplazar en paralelo líneas (para polígonos, usa la zona de influencia).';
+    return lines ? null : tr('core.offset.onlyLines');
   }
 
   /**
@@ -1108,7 +1094,7 @@ export class MapEditor {
    * nuevas con los mismos atributos; si no, se mueven las originales. Una sola operación al deshacer.
    */
   offsetSelection(opts: { distance: number; keepOriginal?: boolean }): FeatureRef[] {
-    const reason = this.getOffsetAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance === 0 ? 'La distancia debe ser un número distinto de 0.' : null);
+    const reason = this.getOffsetAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance === 0 ? tr('core.distance.nonZero') : null);
     if (reason) {
       this.message('warning', reason);
       return [];
@@ -1120,7 +1106,7 @@ export class MapEditor {
     });
     const n = items.length;
     return this.applyEdit({
-      label: n === 1 ? 'Desplazar en paralelo' : `Desplazar en paralelo ${n} líneas`,
+      label: tr('core.undo.offset', { count: n }),
       ...(keep
         ? { add: items.map((i) => ({ layerId: i.ref.layerId, geometry: i.geometry, properties: { ...i.properties } })) }
         : { update: items.map((i) => ({ ...i.ref, geometry: i.geometry })) }),
@@ -1129,8 +1115,8 @@ export class MapEditor {
 
   /** Por qué no se puede crear la zona de influencia de la selección (o `null` si se puede). */
   getBufferAvailability(): string | null {
-    if (!this.selection.length) return 'Selecciona las entidades alrededor de las que crear la zona.';
-    if (this.selection.some((r) => !this.store.getFeature(r.layerId, r.featureId)?.geometry)) return 'Alguna entidad seleccionada no tiene geometría.';
+    if (!this.selection.length) return tr('core.buffer.select');
+    if (this.selection.some((r) => !this.store.getFeature(r.layerId, r.featureId)?.geometry)) return tr('core.selection.noGeometry');
     return null;
   }
 
@@ -1141,7 +1127,7 @@ export class MapEditor {
    * entidades creadas (seleccionadas). Las entidades se crean en una sola operación al deshacer.
    */
   bufferSelection(opts: { distance: number; segments?: number; dissolve?: boolean; targetLayerId?: string | null }): FeatureRef[] {
-    const reason = this.getBufferAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance === 0 ? 'La distancia debe ser un número distinto de 0.' : null);
+    const reason = this.getBufferAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance === 0 ? tr('core.distance.nonZero') : null);
     if (reason) {
       this.message('warning', reason);
       return [];
@@ -1151,7 +1137,7 @@ export class MapEditor {
     const sourceLayer = this.store.getLayer(feats[0]!.ref.layerId)!;
     let target = opts.targetLayerId ? this.store.getLayer(opts.targetLayerId) : null;
     if (target && (!target.editable || !target.visible || (target.geometryKind !== 'Polygon' && target.geometryKind !== 'Mixed'))) {
-      this.message('warning', `La capa «${target.name}» no admite polígonos o está bloqueada.`);
+      this.message('warning', tr('core.buffer.badTarget', { layer: target.name }));
       return [];
     }
     const results: Array<{ geometry: Geometry; properties: Record<string, unknown> }> = [];
@@ -1165,27 +1151,27 @@ export class MapEditor {
       }
     }
     if (!results.length) {
-      this.message('warning', 'No queda ninguna zona: una distancia negativa solo encoge polígonos, y esta los hace desaparecer.');
+      this.message('warning', tr('core.buffer.empty'));
       return [];
     }
     if (!target) {
-      const name = `Zona de ${opts.distance.toLocaleString('es-ES')} m · ${sourceLayer.name}`;
+      const name = tr('core.buffer.layer', { distance: opts.distance, layer: sourceLayer.name });
       target = this.createLayer(name, 'Polygon', { fields: opts.dissolve ? [] : sourceLayer.fields.map((f) => ({ ...f })) });
     }
     const t = target;
     const byName = new Map(t.fields.map((f) => [foldName(f.name), f.name]));
     const props = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).flatMap(([k, v]) => (byName.has(foldName(k)) ? [[byName.get(foldName(k))!, v]] : [])));
     return this.applyEdit({
-      label: results.length === 1 ? 'Zona de influencia' : `Zona de influencia (${results.length})`,
+      label: tr('core.undo.buffer', { count: results.length }),
       add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
     });
   }
 
   /** Por qué no se pueden generar los ejes de la selección (o `null` si se puede). */
   getCenterlineAvailability(): string | null {
-    if (!this.selection.length) return 'Selecciona los polígonos de los que sacar el eje.';
+    if (!this.selection.length) return tr('core.centerline.select');
     const geoms = this.selection.map((r) => this.store.getFeature(r.layerId, r.featureId)?.geometry);
-    if (geoms.some((g) => !g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon'))) return 'Solo se pueden sacar ejes de polígonos.';
+    if (geoms.some((g) => !g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon'))) return tr('core.centerline.onlyPolygons');
     return null;
   }
 
@@ -1197,7 +1183,7 @@ export class MapEditor {
    * prolonga los extremos hasta el borde. Devuelve las entidades creadas, en una sola operación.
    */
   centerlineSelection(opts: { minBranch?: number | null; mainOnly?: boolean; extend?: boolean; merge?: boolean; targetLayerId?: string | null } = {}): FeatureRef[] {
-    const reason = this.getCenterlineAvailability() ?? (opts.minBranch != null && !(opts.minBranch >= 0) ? 'La longitud mínima de las ramas debe ser un número positivo.' : null);
+    const reason = this.getCenterlineAvailability() ?? (opts.minBranch != null && !(opts.minBranch >= 0) ? tr('core.centerline.badBranch') : null);
     if (reason) {
       this.message('warning', reason);
       return [];
@@ -1206,7 +1192,7 @@ export class MapEditor {
     const sourceLayer = this.store.getLayer(feats[0]!.ref.layerId)!;
     let target = opts.targetLayerId ? this.store.getLayer(opts.targetLayerId) : null;
     if (target && (!target.editable || !target.visible || (target.geometryKind !== 'LineString' && target.geometryKind !== 'Mixed'))) {
-      this.message('warning', `La capa «${target.name}» no admite líneas o está bloqueada.`);
+      this.message('warning', tr('core.centerline.badTarget', { layer: target.name }));
       return [];
     }
     // Con «merge», los polígonos que se tocan se unen antes (un eje conectado en cruces y T);
@@ -1232,19 +1218,19 @@ export class MapEditor {
       if (g) results.push({ geometry: g, properties: { ...u.properties } });
     }
     if (!results.length) {
-      this.message('warning', 'No ha salido ningún eje: los polígonos son demasiado pequeños o no tienen forma alargada.');
+      this.message('warning', tr('core.centerline.empty'));
       return [];
     }
-    if (!target) target = this.createLayer(`Ejes · ${sourceLayer.name}`, 'LineString', { fields: sourceLayer.fields.map((f) => ({ ...f })) });
+    if (!target) target = this.createLayer(tr('core.centerline.layer', { layer: sourceLayer.name }), 'LineString', { fields: sourceLayer.fields.map((f) => ({ ...f })) });
     const t = target;
     const byName = new Map(t.fields.map((f) => [foldName(f.name), f.name]));
     const props = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).flatMap(([k, v]) => (byName.has(foldName(k)) ? [[byName.get(foldName(k))!, v]] : [])));
     const skipped = units.length - results.length;
     const refs = this.applyEdit({
-      label: results.length === 1 ? 'Eje de polígono' : `Ejes de polígonos (${results.length})`,
+      label: tr('core.undo.centerline', { count: results.length }),
       add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
     });
-    if (skipped) this.message('warning', skipped === 1 ? 'De un polígono no ha salido eje (es demasiado pequeño).' : `De ${skipped} polígonos no ha salido eje (son demasiado pequeños).`);
+    if (skipped) this.message('warning', tr('core.centerline.skipped', { count: skipped }));
     return refs;
   }
 
@@ -1262,7 +1248,7 @@ export class MapEditor {
       return f?.geometry && f.status !== 'deleted' ? [{ layerId: r.layerId, geometry: structuredClone(f.geometry), properties: structuredClone(f.properties) }] : [];
     });
     if (!feats.length) {
-      this.message('warning', 'Selecciona las entidades que quieres copiar.');
+      this.message('warning', tr('core.copy.select'));
       return 0;
     }
     const layers = [...new Set(feats.map((f) => f.layerId))].map((id) => this.store.getLayer(id)!).filter(Boolean);
@@ -1279,7 +1265,7 @@ export class MapEditor {
     } catch {
       /* sin acceso al portapapeles del sistema: basta el del editor */
     }
-    this.message('info', feats.length === 1 ? 'Entidad copiada.' : `${feats.length} entidades copiadas.`);
+    this.message('info', tr('core.copy.done', { count: feats.length }));
     this.events.emit('clipboard-changed', { count: feats.length });
     return feats.length;
   }
@@ -1326,13 +1312,13 @@ export class MapEditor {
     const newFields = this.clipboard.fields.filter((f) => added.includes(f.name));
     const feats = this.clipboard.features.filter((f) => acceptsGeometry(layer.geometryKind, f.geometry)).map((f) => ({ geometry: this.finalizeGeometry(layer.id, structuredClone(f.geometry)), properties: mapProperties(f.properties, mapping, added) }));
     const refs: FeatureRef[] = [];
-    this.store.transact(feats.length === 1 ? 'Pegar entidad' : `Pegar ${feats.length} entidades`, (tx) => {
+    this.store.transact(tr('core.undo.paste', { count: feats.length }), (tx) => {
       if (newFields.length) tx.setFields(layer.id, [...layer.fields, ...newFields]);
       for (const f of feats) refs.push({ layerId: layer.id, featureId: tx.add(layer.id, f.geometry, f.properties) });
     });
     this.setSelection(refs);
-    const skipped = plan.rejected ? ` (${plan.rejected} no ${plan.rejected === 1 ? 'se ha pegado: su geometría no encaja' : 'se han pegado: su geometría no encaja'} en la capa)` : '';
-    this.message(plan.rejected ? 'warning' : 'info', `${refs.length === 1 ? 'Entidad pegada' : `${refs.length} entidades pegadas`} en «${layer.name}»${skipped}.`);
+    const skipped = plan.rejected ? ` ${tr('core.paste.rejected', { count: plan.rejected })}` : '';
+    this.message(plan.rejected ? 'warning' : 'info', `${tr('core.paste.done', { count: refs.length, layer: layer.name })}${skipped}.`);
     return refs;
   }
 
@@ -1386,7 +1372,7 @@ export class MapEditor {
     const layers = new Set([...(ops.update ?? []), ...(ops.add ?? []), ...(ops.remove ?? [])].map((x) => x.layerId));
     const locked = [...layers].map((id) => this.store.getLayer(id)).find((l) => !l || !l.editable || !l.visible);
     if (locked !== undefined) {
-      this.message('warning', locked ? `La capa «${locked.name}» está bloqueada u oculta.` : 'La capa no existe.');
+      this.message('warning', locked ? tr('core.layer.lockedOrHidden', { layer: locked.name }) : tr('core.layer.missing'));
       return [];
     }
     const updates = (ops.update ?? []).map((u) => ({ ...u, geometry: this.finalizeGeometry(u.layerId, u.geometry) }));
@@ -1431,7 +1417,7 @@ export class MapEditor {
     const feature = this.store.getFeature(layerId, featureId);
     if (!layer || !feature?.geometry || feature.status === 'deleted') return null;
     if (!layer.editable) {
-      this.message('warning', `La capa «${layer.name}» está bloqueada.`);
+      this.message('warning', tr('core.layer.locked', { layer: layer.name }));
       return null;
     }
     return { layer, geometry: feature.geometry };
@@ -1448,7 +1434,7 @@ export class MapEditor {
     const current = getVertex(target.geometry, path);
     if (!current) return false;
     if ([patch.x, patch.y, patch.z].some((v) => v !== undefined && !Number.isFinite(v))) {
-      this.message('warning', 'El valor no es un número válido.');
+      this.message('warning', tr('core.vertex.notNumber'));
       return false;
     }
     let next: Position;
@@ -1458,13 +1444,13 @@ export class MapEditor {
       if (patch.y !== undefined) next[1] = patch.y;
       next = [...transformPosition(next, crs, 'EPSG:4326')];
     } catch (err) {
-      this.message('warning', `No se pudo convertir desde ${crs}: ${err instanceof Error ? err.message : err}`);
+      this.message('warning', tr('core.vertex.crsError', { crs, error: err instanceof Error ? err.message : String(err) }));
       return false;
     }
     if (patch.z !== undefined) next[2] = patch.z;
     else if (current.length > 2) next[2] = current[2]!;
     if (!Number.isFinite(next[0]) || !Number.isFinite(next[1]) || Math.abs(next[1]!) > 90 || Math.abs(next[0]!) > 180) {
-      this.message('warning', 'Las coordenadas quedan fuera de rango.');
+      this.message('warning', tr('core.vertex.outOfRange'));
       return false;
     }
     // Sin cambio real (< 0,1 mm): no marcar la entidad como modificada
@@ -1472,7 +1458,7 @@ export class MapEditor {
     if (same) return true;
     setVertex(target.geometry, path, next);
     const geometry = this.finalizeGeometry(layerId, target.geometry);
-    this.store.transact('Editar vértice', (tx) => tx.setGeometry(layerId, featureId, geometry));
+    this.store.transact(tr('core.undo.editVertex'), (tx) => tx.setGeometry(layerId, featureId, geometry));
     return true;
   }
 
@@ -1481,11 +1467,11 @@ export class MapEditor {
     const target = this.editableFeature(layerId, featureId);
     if (!target) return false;
     if (!removeVertex(target.geometry, path)) {
-      this.message('warning', 'No se puede borrar: la geometría quedaría con muy pocos vértices.');
+      this.message('warning', tr('core.vertex.tooFew'));
       return false;
     }
     const geometry = this.finalizeGeometry(layerId, target.geometry);
-    this.store.transact('Borrar vértice', (tx) => tx.setGeometry(layerId, featureId, geometry));
+    this.store.transact(tr('core.undo.deleteVertex'), (tx) => tx.setGeometry(layerId, featureId, geometry));
     if (this.tool instanceof SelectTool) this.tool.focusVertex(null);
     return true;
   }
@@ -1496,12 +1482,12 @@ export class MapEditor {
     if (!target) return null;
     const segment = getSegments(target.geometry).find((s) => samePath(s.pathA, path));
     if (!segment) {
-      this.message('warning', 'No hay un segmento a continuación de este vértice.');
+      this.message('warning', tr('core.vertex.noNext'));
       return null;
     }
     insertVertex(target.geometry, segment.insertPath, lerpCoord(segment.a, segment.b, 0.5, true));
     const geometry = this.finalizeGeometry(layerId, target.geometry);
-    this.store.transact('Insertar vértice', (tx) => tx.setGeometry(layerId, featureId, geometry));
+    this.store.transact(tr('core.undo.insertVertex'), (tx) => tx.setGeometry(layerId, featureId, geometry));
     this.focusVertex(layerId, featureId, segment.insertPath);
     return segment.insertPath;
   }
@@ -1580,12 +1566,12 @@ export class MapEditor {
   async validate(opts: { scope?: ValidationScope; layerIds?: string[] } = {}): Promise<ValidationSummary> {
     const targets = this.validationTargets(opts);
     if (!targets.length) {
-      this.message('warning', opts.scope === 'selection' ? 'No hay entidades seleccionadas que validar.' : 'No hay capas que validar.');
+      this.message('warning', tr(opts.scope === 'selection' ? 'core.validation.noSelection' : 'core.validation.noLayers'));
       return this.getValidationSummary();
     }
     const summary = await this.runValidation(targets);
     const n = summary.errors + summary.warnings;
-    this.message(n ? 'warning' : 'info', n ? `Validación: ${summary.errors} error${summary.errors === 1 ? '' : 'es'} y ${summary.warnings} aviso${summary.warnings === 1 ? '' : 's'}.` : 'Validación: no hay incidencias.');
+    this.message(n ? 'warning' : 'info', n ? tr('core.validation.summary', { errors: tr('core.validation.errors', { count: summary.errors }), warnings: tr('core.validation.warnings', { count: summary.warnings }) }) : tr('core.validation.clean'));
     return summary;
   }
 
@@ -1608,7 +1594,7 @@ export class MapEditor {
   }
 
   private runValidation(targets: ValidationTarget[]): Promise<ValidationSummary> {
-    return this.withBusy('Validando geometrías…', async () => {
+    return this.withBusy(tr('core.busy.validating'), async () => {
       await this.validator.run(this.store, targets, () => new Promise((r) => setTimeout(r, 0)));
       this.focusedIssue = null;
       this.emitValidation();
@@ -1687,7 +1673,7 @@ export class MapEditor {
       if (next !== undefined) changes.push({ layerId: g.layerId, featureId: g.featureId, geometry: next, count: g.ids.size });
     }
     if (!changes.length) {
-      if (ids.length && !locked) this.message('warning', 'No se ha podido aplicar el arreglo automático.');
+      if (ids.length && !locked) this.message('warning', tr('core.validation.fixFailed'));
       return 0;
     }
     const count = changes.reduce((n, c) => n + c.count, 0);
@@ -1701,7 +1687,7 @@ export class MapEditor {
         else tx.setGeometry(c.layerId, c.featureId, c.geometry);
       }
     });
-    this.message('info', count === 1 ? 'Incidencia corregida.' : `${count} incidencias corregidas.`);
+    this.message('info', tr('core.validation.fixed', { count }));
     return count;
   }
 
@@ -1817,7 +1803,7 @@ export class MapEditor {
     const refs = this.selection.filter((r) => this.isEditable(r.layerId));
     if (!refs.length) return;
     this.setSelection([]);
-    this.store.transact(refs.length === 1 ? 'Borrar entidad' : `Borrar ${refs.length} entidades`, (tx) => {
+    this.store.transact(tr('core.undo.delete', { count: refs.length }), (tx) => {
       for (const r of refs) tx.delete(r.layerId, r.featureId);
     });
   }
@@ -1903,7 +1889,7 @@ export class MapEditor {
     const s = this.recoverable;
     this.recoverable = null;
     if (!s || !this.autosaver) return Promise.resolve();
-    return this.withBusy('Recuperando la sesión…', async () => this.restoreSessionNow(s));
+    return this.withBusy(tr('core.busy.restoring'), async () => this.restoreSessionNow(s));
   }
 
   private restoreSessionNow(s: SavedSession): void {
@@ -1944,7 +1930,7 @@ export class MapEditor {
     else this.fitLayers([...idMap.values()]);
     this.autosaver!.paused = false;
     void this.autosaver!.flush();
-    this.message('info', 'Sesión anterior recuperada.');
+    this.message('info', tr('core.session.restored'));
   }
 
   async discardSession(): Promise<void> {
@@ -2218,7 +2204,7 @@ export class MapEditor {
       e.preventDefault();
     } else if (e.key.toLowerCase() === 's') {
       this.setSnapping(!this.snapper.config.enabled);
-      this.message('info', this.snapper.config.enabled ? 'Snapping activado' : 'Snapping desactivado');
+      this.message('info', tr(this.snapper.config.enabled ? 'core.snap.on' : 'core.snap.off'));
       e.preventDefault();
     }
   }
@@ -2358,9 +2344,9 @@ export class MapEditor {
     const r = resolveGeometryZ(geometry, { hasZ: layer.source.hasZ, memory: layer.source.format === 'memory', defaultZ: layer.defaultZ });
     if (r.promote) {
       this.store.updateLayer(layerId, { source: { ...layer.source, hasZ: true } });
-      this.message('info', `La capa «${layer.name}» pasa a ser 3D porque se ha enganchado a elementos con cota.`);
+      this.message('info', tr('core.z.promoted', { layer: layer.name }));
     } else if (r.stripped) {
-      this.message('info', `La capa «${layer.name}» es 2D: no se guarda la cota del elemento al que se enganchó.`);
+      this.message('info', tr('core.z.stripped', { layer: layer.name }));
     }
     return r.geometry;
   }
@@ -2436,7 +2422,7 @@ export class MapEditor {
         validation: { config: this.getValidationConfig(), ignored: [...this.validator.ignored] },
       }),
       (savedAt) => this.events.emit('autosaved', { savedAt }),
-      (err) => this.message('error', `No se pudo guardar la sesión: ${err instanceof Error ? err.message : err}`),
+      (err) => this.message('error', tr('core.session.saveFailed', { error: err instanceof Error ? err.message : String(err) })),
       () => (this.store.getLayers().length ? this.currentView() : null),
     );
     // Recordar la vista al mover el mapa (guardado ligero, aparte de la sesión)

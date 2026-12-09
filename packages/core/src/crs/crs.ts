@@ -1,6 +1,7 @@
 import type { Geometry, Position } from 'geojson';
 import proj4 from 'proj4';
 import { mapCoords } from '../geom/coords.js';
+import { tr } from '../messages/index.js';
 
 /**
  * Definiciones proj4 de los CRS habituales en España. Se pueden añadir más con `registerCrs`.
@@ -26,8 +27,18 @@ for (const zone of [28, 29, 30, 31]) {
 for (const [code, def] of Object.entries(DEFS)) proj4.defs(code, def);
 
 export const KNOWN_CRS: Array<{ code: string; name: string }> = [
-  { code: 'EPSG:4326', name: 'WGS 84 (geográficas)' },
-  { code: 'EPSG:4258', name: 'ETRS89 (geográficas)' },
+  {
+    code: 'EPSG:4326',
+    get name() {
+      return tr('core.crs.wgs84');
+    },
+  },
+  {
+    code: 'EPSG:4258',
+    get name() {
+      return tr('core.crs.etrs89');
+    },
+  },
   { code: 'EPSG:3857', name: 'WGS 84 / Pseudo-Mercator' },
   { code: 'EPSG:25828', name: 'ETRS89 / UTM 28N' },
   { code: 'EPSG:25829', name: 'ETRS89 / UTM 29N' },
@@ -95,11 +106,11 @@ export function resolveCrs(codeOrWkt: string | null | undefined): string {
       proj4.defs(key, s);
       return key;
     } catch {
-      throw new Error('CRS no soportado (WKT no reconocido)');
+      throw new Error(tr('core.crs.unknownWkt'));
     }
   }
   const code = normalizeCrsCode(s);
-  if (!isCrsKnown(code)) throw new Error(`CRS no soportado: ${code}. Regístralo con registerCrs().`);
+  if (!isCrsKnown(code)) throw new Error(tr('core.crs.unknown', { code }));
   return code;
 }
 

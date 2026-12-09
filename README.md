@@ -390,7 +390,9 @@ La demo tiene un selector de idioma arriba a la derecha (se recuerda en el naveg
 
 Los textos se buscan por clave en diccionarios por idioma (`packages/web-component/src/i18n/es.ts` es la referencia y `en.ts` su traducción; TypeScript y una prueba comprueban que no falte ninguna clave ni parámetro). Los plurales usan las reglas de `Intl.PluralRules` de cada idioma y los números se formatean con `Intl`. Para añadir otro idioma o cambiar textos: `registerMessages('fr', { … })`.
 
-Pendiente: los mensajes que genera el núcleo (avisos, errores de lectura, motivos de herramientas desactivadas, instrucciones de las herramientas, nombres de mapas base y descripciones de la validación) siguen en español.
+Los mensajes que genera el núcleo (avisos, errores de lectura y de los servicios, motivos de las herramientas y acciones desactivadas, nombres de los mapas base, etiquetas del historial y formato de longitudes y áreas) tienen sus propios diccionarios en `packages/core/src/messages/` (`es.ts` y `en.ts`), con las mismas comprobaciones. Los avisos se generan en el idioma activo en ese momento: al cambiar de idioma, los ya mostrados no cambian.
+
+Pendiente: las instrucciones de las herramientas de geometría (barra inferior) y los textos de la validación siguen en español.
 
 ## Paneles
 

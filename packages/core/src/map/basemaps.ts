@@ -1,4 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
+import { tr } from '../messages/index.js';
 
 export interface RasterBasemapLayer {
   tiles: string[];
@@ -47,7 +48,9 @@ export function defaultBasemaps(opts: { osmTileUrl?: string } = {}): BasemapDef[
     },
     {
       id: 'openfreemap',
-      name: 'OpenFreeMap (vectorial)',
+      get name() {
+        return tr('core.basemap.openfreemap');
+      },
       group: 'OpenStreetMap',
       type: 'style',
       style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -61,14 +64,18 @@ export function defaultBasemaps(opts: { osmTileUrl?: string } = {}): BasemapDef[
     },
     {
       id: 'ign-pnoa',
-      name: 'PNOA Máxima Actualidad',
+      get name() {
+        return tr('core.basemap.ign-pnoa');
+      },
       group: 'IGN',
       type: 'raster',
       layers: [{ tiles: [ignWmts('pnoa-ma', 'OI.OrthoimageCoverage', 'image/jpeg')], maxzoom: 20, attribution: `${IGN_ATTR} · PNOA` }],
     },
     {
       id: 'ign-pnoa-hibrido',
-      name: 'PNOA + rótulos IGN',
+      get name() {
+        return tr('core.basemap.ign-pnoa-hibrido');
+      },
       group: 'IGN',
       type: 'raster',
       layers: [
@@ -78,22 +85,30 @@ export function defaultBasemaps(opts: { osmTileUrl?: string } = {}): BasemapDef[
     },
     {
       id: 'ign-mtn',
-      name: 'Mapa Topográfico (MTN)',
+      get name() {
+        return tr('core.basemap.ign-mtn');
+      },
       group: 'IGN',
       type: 'raster',
       layers: [{ tiles: [ignWmts('mapa-raster', 'MTN', 'image/jpeg')], maxzoom: 20, attribution: IGN_ATTR }],
     },
     {
       id: 'ign-vector',
-      name: 'Mapa Base IGN (vectorial)',
+      get name() {
+        return tr('core.basemap.ign-vector');
+      },
       group: 'IGN',
       type: 'style',
       style: 'https://vt-mapabase.idee.es/files/styles/mapaBase_scn_color1_CNIG.json',
     },
     {
       id: 'none',
-      name: 'Sin fondo',
-      group: 'Otros',
+      get name() {
+        return tr('core.basemap.none');
+      },
+      get group() {
+        return tr('core.basemap.group.other');
+      },
       type: 'raster',
       layers: [],
     },

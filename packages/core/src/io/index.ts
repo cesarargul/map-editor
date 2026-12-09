@@ -22,6 +22,7 @@ import {
   type WriterInput,
 } from './types.js';
 import { readGpx, readKml, writeGpx, writeKml } from './xml.js';
+import { tr } from '../messages/index.js';
 
 export * from './types.js';
 export { setXmlParser } from './xml.js';
@@ -40,7 +41,9 @@ export const EXPORT_FORMATS: Array<{ id: ExportFormat | 'dxf' | 'gml' | 'csv'; n
   { id: 'gpx', name: 'GPX', supportsCrs: false },
   { id: 'dxf', name: 'DXF (GDAL)', supportsCrs: true },
   { id: 'gml', name: 'GML (GDAL)', supportsCrs: true },
-  { id: 'csv', name: 'CSV con WKT (GDAL)', supportsCrs: true },
+  { id: 'csv', get name() {
+    return tr('core.format.csv');
+  }, supportsCrs: true },
 ];
 
 export interface ReadResult {
@@ -74,7 +77,7 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
     if (!shp) {
       // .dbf suelto: tabla sin geometría
       const dbf = group.get('dbf');
-      if (dbf) errors.push({ file: dbf.name, message: 'Falta el fichero .shp correspondiente.' });
+      if (dbf) errors.push({ file: dbf.name, message: tr('core.io.missingShp') });
       continue;
     }
     try {
@@ -159,7 +162,7 @@ async function readSingle(f: InputFile, config?: IoConfig): Promise<ImportedLaye
     }
     case 'gpkg': {
       const tables = await readGeoPackage(toBytes(f.data), config);
-      if (!tables.length) throw new Error('El GeoPackage no contiene tablas de entidades.');
+      if (!tables.length) throw new Error(tr('core.io.gpkgEmpty'));
       return tables.map((t) =>
         finalize(
           {
@@ -222,7 +225,7 @@ function finalize(layer: ImportedLayer, crsInput: string | null, allowGuess = tr
   let crs: string;
   if (crsInput) {
     crs = resolveCrs(crsInput);
-    if (crs.startsWith('WKT:')) layer.warnings.push('CRS definido por WKT sin código EPSG reconocido.');
+    if (crs.startsWith('WKT:')) layer.warnings.push(tr('core.io.wktCrs'));
   } else if (allowGuess) {
     const sample: Position[] = [];
     for (const f of layer.features) {
@@ -235,7 +238,7 @@ function finalize(layer: ImportedLayer, crsInput: string | null, allowGuess = tr
     crs = g.crs;
     if (g.guessed) {
       layer.source.crsGuessed = true;
-      layer.warnings.push(`El fichero no declara CRS; se ha supuesto ${crs}. Revísalo antes de exportar.`);
+      layer.warnings.push(tr('core.io.guessedCrs', { crs }));
     }
   } else crs = 'EPSG:4326';
 
@@ -263,7 +266,7 @@ export async function writeLayer(layer: LayerInfo, allFeatures: readonly Readonl
   const geographicOnly = format === 'kml' || format === 'gpx';
   let crs = normalizeCrsCode(options.crs ?? layer.source.crs ?? 'EPSG:4326');
   if (geographicOnly && crs !== 'EPSG:4326') {
-    if (options.crs) warnings.push(`${format.toUpperCase()} siempre usa WGS84: se ignora ${crs}.`);
+    if (options.crs) warnings.push(tr('core.io.wgs84Only', { format: format.toUpperCase(), crs }));
     crs = 'EPSG:4326';
   }
   const crsKey = resolveCrs(crs === layer.source.crs && layer.source.crsWkt && crs.startsWith('WKT:') ? layer.source.crsWkt : crs);
@@ -303,7 +306,7 @@ export async function writeLayer(layer: LayerInfo, allFeatures: readonly Readonl
     case 'flatgeobuf': {
       const fc = JSON.parse(toGeoJsonText(input, extra, false)) as FeatureCollection;
       if (fc.features.some((f) => !f.geometry)) {
-        warnings.push('FlatGeobuf no admite entidades sin geometría: se omiten.');
+        warnings.push(tr('core.io.fgbNoGeometry'));
         fc.features = fc.features.filter((f) => f.geometry);
       }
       const data = fgb.serialize(fc, epsgNumber(crs) ?? 0);
@@ -320,7 +323,7 @@ export async function writeLayer(layer: LayerInfo, allFeatures: readonly Readonl
     default: {
       const gdalFormat = format === 'gdal' ? String(layer.source.formatOptions?.['driverExt'] ?? '') : format;
       if (!GDAL_WRITE_DRIVERS[gdalFormat]) {
-        warnings.push(`No se puede escribir ${gdalFormat || format}: se exporta como GeoPackage.`);
+        warnings.push(tr('core.io.cannotWrite', { format: gdalFormat || format }));
         return writeLayer(layer, allFeatures, { ...options, format: 'gpkg' }, config).then((r) => ({ ...r, warnings: [...warnings, ...r.warnings] }));
       }
       const res = await writeWithGdal(toGeoJsonText(input, extra), crs, gdalFormat, base + suffix, config);

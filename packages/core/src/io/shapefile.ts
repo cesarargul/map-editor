@@ -2,6 +2,7 @@ import type { Geometry, Position } from 'geojson';
 import { geometryFamily, linearParts, pointInRing, signedArea } from '../geom/coords.js';
 import type { FieldDef } from '../types.js';
 import type { ImportedFeature, WriterInput } from './types.js';
+import { tr } from '../messages/index.js';
 
 /**
  * Lector y escritor propio de Shapefile (.shp/.shx/.dbf/.prj/.cpg) con soporte completo de Z
@@ -29,7 +30,7 @@ export interface ShapefileReadResult {
 export function readShapefile(parts: ShapefileParts): ShapefileReadResult {
   const warnings: string[] = [];
   const shp = new DataView(parts.shp.buffer, parts.shp.byteOffset, parts.shp.byteLength);
-  if (shp.getInt32(0, false) !== 9994) throw new Error('El fichero .shp no es válido');
+  if (shp.getInt32(0, false) !== 9994) throw new Error(tr('core.io.badShp'));
   const fileLength = shp.getInt32(24, false) * 2;
   const shapeType = shp.getInt32(32, true);
   const hasZ = [11, 13, 15, 18].includes(shapeType);
@@ -53,10 +54,10 @@ export function readShapefile(parts: ShapefileParts): ShapefileReadResult {
     fields = dbf.fields;
     encoding = dbf.encoding;
     if (dbf.rows.length !== geometries.length) {
-      warnings.push(`El .dbf tiene ${dbf.rows.length} registros y el .shp ${geometries.length} geometrías.`);
+      warnings.push(tr('core.io.dbfMismatch', { rows: dbf.rows.length, geometries: geometries.length }));
     }
   } else {
-    warnings.push('Falta el fichero .dbf: la capa no tendrá atributos.');
+    warnings.push(tr('core.io.missingDbf'));
   }
 
   const features: ImportedFeature[] = geometries.map((geometry, i) => ({ geometry, properties: rows[i] ?? {} }));
@@ -110,7 +111,7 @@ function readShape(dv: DataView, o: number, length: number): Geometry | null {
     }
     return assemblePolygon(rings);
   }
-  throw new Error(`Tipo de shape no soportado: ${type}`);
+  throw new Error(tr('core.io.shapeType', { type: String(type) }));
 }
 
 /** Agrupa anillos de Shapefile (exteriores horarios, huecos antihorarios) en (Multi)Polygon RFC 7946. */
@@ -259,7 +260,7 @@ export interface ShapefileOutput {
   warnings: string[];
 }
 
-const FAMILY_SUFFIX = { Point: 'puntos', LineString: 'lineas', Polygon: 'poligonos' } as const;
+const FAMILY_SUFFIX = { Point: 'core.io.suffix.Point', LineString: 'core.io.suffix.LineString', Polygon: 'core.io.suffix.Polygon' } as const;
 
 /**
  * Escribe la capa como uno o varios Shapefile (uno por tipo de geometría si la capa es mixta).
@@ -279,16 +280,16 @@ export function writeShapefile(input: WriterInput, prj: string | null, extraFiel
   groups.delete(null);
   if (groups.size === 0 && nulls.length) groups.set('Point', []);
   const multi = groups.size > 1;
-  if (multi) warnings.push('La capa mezcla tipos de geometría: se exporta un Shapefile por tipo.');
+  if (multi) warnings.push(tr('core.io.shpMixed'));
 
   const { names, renamed } = dbfFieldNames(input.fields.map((f) => f.name).concat(extraField ? [extraField.name] : []));
-  if (renamed.length) warnings.push(`Nombres de campo recortados a 10 caracteres: ${renamed.join(', ')}`);
+  if (renamed.length) warnings.push(tr('core.io.shpRenamed', { fields: renamed.join(', ') }));
 
   let first = true;
   for (const [family, indexes] of groups) {
     const idx = first ? [...indexes, ...nulls] : indexes;
     first = false;
-    const base = multi ? `${input.baseName}_${FAMILY_SUFFIX[family!]}` : input.baseName;
+    const base = multi ? `${input.baseName}_${tr(FAMILY_SUFFIX[family!])}` : input.baseName;
     const feats = idx.map((i) => input.features[i]!);
     const { shp, shx } = writeShp(family!, feats.map((f) => f.geometry), input.hasZ);
     files[`${base}.shp`] = shp;
@@ -302,7 +303,7 @@ export function writeShapefile(input: WriterInput, prj: string | null, extraFiel
     files[`${base}.cpg`] = 'UTF-8';
     if (prj) files[`${base}.prj`] = prj;
   }
-  if (!prj) warnings.push('No se conoce el WKT del CRS de salida: el Shapefile se exporta sin .prj.');
+  if (!prj) warnings.push(tr('core.io.shpNoPrj'));
   return { files, warnings };
 }
 
@@ -527,7 +528,7 @@ export function writeDbf(fields: FieldDef[], names: Map<string, string>, rows: A
         return { field, name, type: 'D', length: 8, decimals: 0 };
       default: {
         const maxLen = Math.max(1, ...rows.map((r) => (r[field.name] == null ? 0 : enc.encode(String(r[field.name])).byteLength)));
-        if (maxLen > 254) warnings.push(`El campo "${field.name}" tiene textos de más de 254 bytes: se recortan.`);
+        if (maxLen > 254) warnings.push(tr('core.io.shpLongText', { field: field.name }));
         return { field, name, type: 'C', length: Math.min(maxLen, 254), decimals: 0 };
       }
     }

@@ -3,6 +3,7 @@ import { getVertices, toMercator, translateMercator } from '../geom/coords.js';
 import type { FeatureRef } from '../types.js';
 import { sameRef } from './select.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 interface Drag {
   refs: FeatureRef[];
@@ -87,7 +88,7 @@ export class MoveTool implements Tool {
     if (!d) return;
     if (d.moved) {
       const n = d.refs.length;
-      this.ctx.store.transact(n === 1 ? 'Mover entidad' : `Mover ${n} entidades`, (tx) => {
+      this.ctx.store.transact(tr('core.undo.move', { count: n }), (tx) => {
         for (const r of d.refs) {
           const g = d.current.get(key(r));
           if (g) tx.setGeometry(r.layerId, r.featureId, g);

@@ -1,5 +1,6 @@
 import type { Geometry, Position } from 'geojson';
 import { getVertices, linearParts, type VertexPath } from './coords.js';
+import { tr } from '../messages/index.js';
 
 const EARTH_RADIUS = 6371008.8;
 
@@ -46,15 +47,15 @@ export interface VertexRow {
  * «Polígono 2 · Anillo exterior», «Línea 3». '' si la geometría solo tiene una parte.
  */
 export function partLabel(geometry: Geometry, prefix: number[]): string {
-  const ring = (r: number) => (r === 0 ? 'Anillo exterior' : `Anillo interior ${r}`);
+  const ring = (r: number) => (r === 0 ? tr('core.part.exterior') : tr('core.part.interior', { n: r }));
   switch (geometry.type) {
     case 'MultiLineString':
-      return geometry.coordinates.length > 1 ? `Línea ${prefix[0]! + 1}` : '';
+      return geometry.coordinates.length > 1 ? tr('core.part.line', { n: prefix[0]! + 1 }) : '';
     case 'Polygon':
       return geometry.coordinates.length > 1 ? ring(prefix[0]!) : '';
     case 'MultiPolygon': {
       const poly = geometry.coordinates[prefix[0]!]!;
-      if (geometry.coordinates.length > 1) return `Polígono ${prefix[0]! + 1} · ${ring(prefix[1]!)}`;
+      if (geometry.coordinates.length > 1) return tr('core.part.polygon', { n: prefix[0]! + 1, ring: ring(prefix[1]!) });
       return poly.length > 1 ? ring(prefix[1]!) : '';
     }
     default:

@@ -1,5 +1,6 @@
 import type { Geometry } from 'geojson';
 import type { EditorFeature, ExportFormat, FieldDef, LayerInfo, LayerSource } from '../types.js';
+import { tr } from '../messages/index.js';
 
 export interface InputFile {
   name: string;
@@ -67,7 +68,7 @@ export interface IoConfig {
 
 export class UnsupportedFormatError extends Error {
   constructor(public fileName: string) {
-    super(`Formato no soportado: ${fileName}`);
+    super(tr('core.io.unsupported', { file: fileName }));
   }
 }
 

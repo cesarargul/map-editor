@@ -4,6 +4,7 @@ import { dedupeConsecutive } from '../geom/coords.js';
 import type { FeatureRef } from '../types.js';
 import { activeLayerAvailability } from './common.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
 
 const isPolygon = (g: Geometry | null | undefined) => g?.type === 'Polygon' || g?.type === 'MultiPolygon';
 
@@ -61,7 +62,7 @@ export class CutPolygonTool implements Tool {
     if (!this.target()) {
       const hit = this.ctx.hitTest(e.point, 4).find((r) => this.ctx.isEditable(r.layerId) && isPolygon(this.ctx.store.getFeature(r.layerId, r.featureId)?.geometry));
       if (hit) this.ctx.setSelection([hit]);
-      else this.ctx.message('info', 'Toca el polígono que quieres cortar.');
+      else this.ctx.message('info', tr('core.cut.tapPolygon'));
       this.changed();
       return;
     }
@@ -99,7 +100,7 @@ export class CutPolygonTool implements Tool {
     if (!t || line.length < 2) return;
     const res = cutPolygon(t.geometry, line);
     if (!res) {
-      this.ctx.message('warning', 'La línea de corte debe atravesar el polígono de lado a lado.');
+      this.ctx.message('warning', tr('core.cut.across'));
       return;
     }
     // Polígono: un trozo por entidad. Multipolígono: una entidad por cada lado del corte.
@@ -108,7 +109,7 @@ export class CutPolygonTool implements Tool {
     const props = this.ctx.store.getFeature(t.layerId, t.featureId)?.properties ?? {};
     const [first, ...rest] = pieces;
     this.ctx.applyEdit({
-      label: `Cortar polígono en ${pieces.length}`,
+      label: tr('core.undo.cut', { count: pieces.length }),
       update: [{ layerId: t.layerId, featureId: t.featureId, geometry: first! }],
       add: rest.map((geometry) => ({ layerId: t.layerId, geometry, properties: { ...props } })),
     });

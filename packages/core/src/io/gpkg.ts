@@ -4,6 +4,7 @@ import type { FieldDef, FieldType } from '../types.js';
 import { epsgNumber } from '../crs/crs.js';
 import type { ImportedFeature, IoConfig, WriterInput } from './types.js';
 import { readWkb, writeWkb } from './wkb.js';
+import { tr } from '../messages/index.js';
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
 let sqlWasmUrl: string | undefined;
@@ -98,7 +99,7 @@ export async function readGeoPackage(bytes: Uint8Array, config?: IoConfig): Prom
 
 /** Decodifica una geometría GeoPackage (cabecera GP + WKB). */
 export function parseGpkgBlob(blob: Uint8Array) {
-  if (blob[0] !== 0x47 || blob[1] !== 0x50) throw new Error('Geometría GeoPackage no válida');
+  if (blob[0] !== 0x47 || blob[1] !== 0x50) throw new Error(tr('core.io.badGpkgGeometry'));
   const flags = blob[3]!;
   const empty = (flags >> 4) & 1;
   const envelope = (flags >> 1) & 0b111;

@@ -1,4 +1,5 @@
 import { parseXml } from '../io/xml.js';
+import { tr } from '../messages/index.js';
 
 export type WmsVersion = '1.3.0' | '1.1.1';
 
@@ -83,7 +84,7 @@ function parseLayer(el: Element, inherited: { crs: string[]; bbox: WmsLayer['bbo
   const name = text(el, 'Name') || null;
   return {
     name,
-    title: text(el, 'Title') || name || 'Sin título',
+    title: text(el, 'Title') || name || tr('core.untitled'),
     abstract: text(el, 'Abstract'),
     crs,
     bbox,
@@ -99,11 +100,11 @@ function parseLayer(el: Element, inherited: { crs: string[]; bbox: WmsLayer['bbo
 export function parseWmsCapabilities(xml: string): WmsCapabilities {
   const doc = parseXml(xml);
   const root = doc.documentElement;
-  if (!root || root.localName === 'parsererror' || find(doc, 'parsererror')) throw new Error('La respuesta no es un XML válido.');
+  if (!root || root.localName === 'parsererror' || find(doc, 'parsererror')) throw new Error(tr('core.service.badXml'));
   if (root.localName === 'ServiceExceptionReport' || root.localName === 'ExceptionReport') {
     throw new Error(`El servicio ha devuelto un error: ${(root.textContent ?? '').trim().slice(0, 200)}`);
   }
-  if (root.localName !== 'WMS_Capabilities' && root.localName !== 'WMT_MS_Capabilities') throw new Error('La respuesta no es un GetCapabilities de WMS.');
+  if (root.localName !== 'WMS_Capabilities' && root.localName !== 'WMT_MS_Capabilities') throw new Error(tr('core.wms.notCapabilities'));
   const version: WmsVersion = (root.getAttribute('version') ?? '').startsWith('1.1') ? '1.1.1' : '1.3.0';
   const service = child(root, 'Service');
   const capability = child(root, 'Capability');
