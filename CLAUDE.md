@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Working with the owner
 
-- Talk to the owner in **Spanish**. Code, comments, UI text, README and commit/PR text are in Spanish too.
+- Talk to the owner in **Spanish**. Code, comments, UI text (Spanish is the reference language; English translations alongside) and commit/PR text are in Spanish too. The README is in **English**, written for users of the editor (no development phases or internal details).
 - The owner usually tests on a **phone**: every UI change must work on a narrow touch screen (see `apps/demo/e2e/mobile.spec.ts`). The owner cannot approve permission prompts from the phone.
 - **One PR per delivery.** If two changes are requested, open two PRs (the second after the first is merged when they share the branch).
 - Commits and PRs must **not** include a `Claude-Session:` line nor "Generated with Claude Code". A `Co-Authored-By` trailer is fine.
@@ -35,7 +35,7 @@ pnpm e2e          # builds the demo and runs Playwright against `vite preview` (
 
 ## Architecture
 
-Monorepo (pnpm workspaces): `packages/core`, `packages/web-component`, `packages/angular`, `apps/demo`, `apps/angular-demo`, `proxy`, `connector`, `catalog`. Design notes and decisions: `docs/ANALISIS.md`. User-facing behaviour of every feature is documented in `README.md` (keep it updated with each feature).
+Monorepo (pnpm workspaces): `packages/core`, `packages/web-component`, `packages/angular`, `apps/demo`, `apps/angular-demo`, `proxy`, `connector`, `catalog`. Design notes and decisions: `docs/ANALISIS.md`. User-facing behaviour of every feature is documented in `README.md`, in English (keep it updated with each feature).
 
 ### `@map-editor/core` (headless)
 
