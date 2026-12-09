@@ -3,6 +3,7 @@ import { chooseInfoFormat, flattenWmsLayers, orderInfoFormats, webMercatorCode, 
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
 
 /** Servicios de ejemplo (IGN y Catastro). */
 export const WMS_EXAMPLES: Array<{ title: string; url: string }> = [
@@ -173,10 +174,10 @@ export class MeWmsDialog extends EditorConsumer {
   override render() {
     if (!this.editor) return nothing;
     const n = this.selected.size;
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Añadir servicio WMS" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.addWms')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Añadir servicio WMS</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('layers.addWms')}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <form
         @submit=${(e: Event) => {
@@ -188,14 +189,14 @@ export class MeWmsDialog extends EditorConsumer {
           type="url"
           inputmode="url"
           placeholder="https://servidor/wms"
-          aria-label="URL del servicio WMS"
+          aria-label=${t('service.url', { kind: 'WMS' })}
           .value=${this.url}
           @input=${(e: Event) => (this.url = (e.target as HTMLInputElement).value)}
         />
-        <button class="primary" type="submit" ?disabled=${!this.url.trim() || this.connecting}>${this.connecting ? 'Conectando…' : 'Conectar'}</button>
+        <button class="primary" type="submit" ?disabled=${!this.url.trim() || this.connecting}>${t(this.connecting ? 'service.connecting' : 'service.connect')}</button>
       </form>
       <div class="examples">
-        <span class="muted">Ejemplos:</span>
+        <span class="muted">${t('service.examples')}</span>
         ${WMS_EXAMPLES.map(
           (x) => html`<button
             class="outline"
@@ -210,8 +211,8 @@ export class MeWmsDialog extends EditorConsumer {
       </div>
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing} ${this.caps ? this.renderCapabilities(this.caps) : nothing}
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" ?disabled=${!n} @click=${this.add}>${icons.plus} Añadir ${n === 1 ? '1 capa' : `${n} capas`}</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" ?disabled=${!n} @click=${this.add}>${icons.plus} ${t('service.addLayers', { count: n })}</button>
       </footer>
     </div>`;
   }
@@ -222,20 +223,20 @@ export class MeWmsDialog extends EditorConsumer {
     const formats = c.formats.filter((f) => /png|jpe?g|gif|webp/i.test(f));
     return html`<p class="service">
         <strong>${c.title}</strong>
-        <small>WMS ${c.version}${this.useProxy ? ' · a través del proxy (el servicio no permite CORS)' : ''}${c.abstract ? ` · ${c.abstract.slice(0, 160)}` : ''}</small>
+        <small>WMS ${c.version}${this.useProxy ? ` · ${t('service.viaProxy')}` : ''}${c.abstract ? ` · ${c.abstract.slice(0, 160)}` : ''}</small>
       </p>
       <div class="opts">
-        <input type="search" placeholder="Filtrar capas" aria-label="Filtrar capas del servicio" .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} />
+        <input type="search" placeholder=${t('service.filter')} aria-label=${t('service.filter.label')} .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} />
         ${formats.length > 1
           ? html`<label
-              >Formato
-              <select aria-label="Formato de imagen" @change=${(e: Event) => (this.format = (e.target as HTMLSelectElement).value)}>
+              >${t('export.format')}
+              <select aria-label=${t('service.imageFormat')} @change=${(e: Event) => (this.format = (e.target as HTMLSelectElement).value)}>
                 ${formats.map((f) => html`<option value=${f} ?selected=${f === this.format}>${f}</option>`)}
               </select></label
             >`
           : nothing}
       </div>
-      <ul aria-label="Capas del servicio">
+      <ul aria-label=${t('service.layers')}>
         ${rows.map(({ layer, depth }) => this.renderLayer(layer, depth))}
       </ul>`;
   }
@@ -259,7 +260,7 @@ export class MeWmsDialog extends EditorConsumer {
             this.selected = s;
           }}
         />
-        <span>${l.title}<small>${name}${l.queryable && this.caps?.featureInfoUrl ? ' · consultable' : ''}${code ? '' : ' · no se puede mostrar: el servicio no la ofrece en Web Mercator (EPSG:3857)'}</small></span>
+        <span>${l.title}<small>${name}${l.queryable && this.caps?.featureInfoUrl ? ` · ${t('wms.queryable')}` : ''}${code ? '' : ` · ${t('wms.noMercator')}`}</small></span>
       </label>
     </li>`;
   }
@@ -276,7 +277,7 @@ export class MeWmsDialog extends EditorConsumer {
       this.useProxy = useProxy;
       const formats = capabilities.formats;
       this.format = formats.find((f) => f === 'image/png') ?? formats.find((f) => /png/i.test(f)) ?? formats[0] ?? 'image/png';
-      if (!flattenWmsLayers(capabilities.layers).some(({ layer }) => layer.name)) this.error = 'El servicio no tiene capas que se puedan pedir.';
+      if (!flattenWmsLayers(capabilities.layers).some(({ layer }) => layer.name)) this.error = t('wms.noLayers');
       // Desde el catálogo: la capa queda elegida y a la vista
       const pick = this.initialLayer;
       if (pick && flattenWmsLayers(capabilities.layers).some(({ layer }) => layer.name === pick && webMercatorCode(layer))) {

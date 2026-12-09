@@ -4,9 +4,11 @@ import { areaM2, formatArea, formatLength, getVertices, hasZ, lengthOf } from '@
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t, type UiKey } from '../i18n/index.js';
 
-const STATUS_LABEL = { original: 'Sin cambios', new: 'Nueva', modified: 'Modificada', deleted: 'Borrada' } as const;
-const TYPE_LABEL: Record<FieldType, string> = { string: 'Texto', integer: 'Entero', number: 'Decimal', boolean: 'Sí/No', date: 'Fecha' };
+const statusLabel = (s: EditorFeature['status']) => t(`status.${s}` as UiKey);
+const FIELD_TYPES: FieldType[] = ['string', 'integer', 'number', 'boolean', 'date'];
+const typeLabel = (type: FieldType) => t(`fieldType.${type}` as UiKey);
 
 export function parseValue(type: FieldType, raw: string | boolean): unknown {
   if (typeof raw === 'boolean') return raw;
@@ -125,11 +127,11 @@ export class MeAttributePanel extends EditorConsumer {
     const ed = this.editor;
     if (!ed) return html``;
     const sel = ed.getSelection();
-    if (sel.length === 0) return html`<div class="wrap muted">Selecciona una entidad para ver y editar sus atributos.</div>`;
+    if (sel.length === 0) return html`<div class="wrap muted">${t('attrs.empty')}</div>`;
     if (sel.length > 1) {
       return html`<div class="wrap ${this.collapsed ? 'collapsed' : ''}">
-        <header><h3>${sel.length} entidades seleccionadas</h3><span class="head-actions">${this.toggleButton()}${this.closeButton()}</span></header>
-        ${this.collapsed ? nothing : html`<button class="outline" @click=${() => ed.deleteSelected()}>${icons.trash} Borrar selección</button>`}
+        <header><h3>${t('attrs.multi', { count: sel.length })}</h3><span class="head-actions">${this.toggleButton()}${this.closeButton()}</span></header>
+        ${this.collapsed ? nothing : html`<button class="outline" @click=${() => ed.deleteSelected()}>${icons.trash} ${t('toolbar.delete')}</button>`}
       </div>`;
     }
     const ref = sel[0]!;
@@ -139,9 +141,9 @@ export class MeAttributePanel extends EditorConsumer {
     const editable = layer.editable;
     return html`<div class="wrap ${this.collapsed ? 'collapsed' : ''}">
       <header>
-        <h3>Atributos · ${layer.name}</h3>
+        <h3>${t('attrs.title')} · ${layer.name}</h3>
         <span class="head-actions">
-          <span class="badge ${f.status}" title="Estado">${f.status === 'original' ? nothing : STATUS_LABEL[f.status]}</span>
+          <span class="badge ${f.status}" title=${t('attrs.status')}>${f.status === 'original' ? nothing : statusLabel(f.status)}</span>
           ${this.toggleButton()}${this.closeButton()}
         </span>
       </header>
@@ -150,7 +152,7 @@ export class MeAttributePanel extends EditorConsumer {
         : html`${this.geometryInfo(f)}
             <form @submit=${(e: Event) => e.preventDefault()}>
               ${layer.fields.map(
-                (fd) => html`<label title="${fd.name} (${TYPE_LABEL[fd.type]})">${fd.name}</label>
+                (fd) => html`<label title="${fd.name} (${typeLabel(fd.type)})">${fd.name}</label>
                   ${fieldInput(fd, f.properties[fd.name], (v) => ed.setFeatureProperties(ref.layerId, ref.featureId, { [fd.name]: v }), !editable)}`,
               )}
             </form>
@@ -160,7 +162,7 @@ export class MeAttributePanel extends EditorConsumer {
 
   private toggleButton() {
     return this.dismissible
-      ? html`<button class="icon" title=${this.collapsed ? 'Mostrar atributos' : 'Ocultar atributos'} aria-label=${this.collapsed ? 'Mostrar atributos' : 'Ocultar atributos'} aria-expanded=${!this.collapsed} @click=${() => this.fire('me-toggle-attributes')}>
+      ? html`<button class="icon" title=${t(this.collapsed ? 'attrs.show' : 'attrs.hide')} aria-label=${t(this.collapsed ? 'attrs.show' : 'attrs.hide')} aria-expanded=${!this.collapsed} @click=${() => this.fire('me-toggle-attributes')}>
           ${this.collapsed ? icons.up : icons.down}
         </button>`
       : nothing;
@@ -168,12 +170,12 @@ export class MeAttributePanel extends EditorConsumer {
 
   private closeButton() {
     return this.dismissible
-      ? html`<button class="icon" title="Cerrar atributos" aria-label="Cerrar atributos" @click=${() => this.fire('me-close-attributes')}>${icons.close}</button>`
+      ? html`<button class="icon" title=${t('attrs.close')} aria-label=${t('attrs.close')} @click=${() => this.fire('me-close-attributes')}>${icons.close}</button>`
       : nothing;
   }
 
   private geometryInfo(f: EditorFeature) {
-    if (!f.geometry) return html`<p class="meta muted">Sin geometría</p>`;
+    if (!f.geometry) return html`<p class="meta muted">${t('attrs.noGeometry')}</p>`;
     const n = getVertices(f.geometry).length;
     const z = hasZ(f.geometry);
     const zs = z ? getVertices(f.geometry).map((v) => v.coord[2]!).filter(Number.isFinite) : [];
@@ -181,17 +183,17 @@ export class MeAttributePanel extends EditorConsumer {
     const area = areaM2(f.geometry);
     const length = lengthOf(f.geometry);
     const sizeText = area > 0 ? ` · ${formatArea(area)}` : length > 0 ? ` · ${formatLength(length)}` : '';
-    return html`<p class="meta muted">${f.geometry.type} · ${n} vértice${n === 1 ? '' : 's'}${sizeText}${zText}</p>`;
+    return html`<p class="meta muted">${f.geometry.type} · ${t('vertices.count', { count: n })}${sizeText}${zText}</p>`;
   }
 
   private renderAddField(layer: LayerInfo) {
     if (!this.addingField) {
-      return html`<div class="add"><button class="outline" @click=${() => (this.addingField = true)}>${icons.plus} Añadir campo</button></div>`;
+      return html`<div class="add"><button class="outline" @click=${() => (this.addingField = true)}>${icons.plus} ${t('attrs.addField')}</button></div>`;
     }
     return html`<div class="add">
-      <input placeholder="Nombre del campo" aria-label="Nombre del campo" />
-      <select aria-label="Tipo">
-        ${Object.entries(TYPE_LABEL).map(([k, v]) => html`<option value=${k}>${v}</option>`)}
+      <input placeholder=${t('attrs.fieldName')} aria-label=${t('attrs.fieldName')} />
+      <select aria-label=${t('attrs.fieldType')}>
+        ${FIELD_TYPES.map((k) => html`<option value=${k}>${typeLabel(k)}</option>`)}
       </select>
       <button
         class="primary"
@@ -200,7 +202,7 @@ export class MeAttributePanel extends EditorConsumer {
           const type = this.renderRoot.querySelector<HTMLSelectElement>('.add select')!.value as FieldType;
           if (!name) return;
           if (layer.fields.some((f) => f.name === name)) {
-            this.editor!.message('warning', `Ya existe el campo "${name}".`);
+            this.editor!.message('warning', t('attrs.fieldExists', { name }));
             return;
           }
           this.editor!.setLayerFields(layer.id, [...layer.fields, { name, type }]);
@@ -209,7 +211,7 @@ export class MeAttributePanel extends EditorConsumer {
       >
         Añadir
       </button>
-      <button @click=${() => (this.addingField = false)}>Cancelar</button>
+      <button @click=${() => (this.addingField = false)}>${t('common.cancel')}</button>
     </div>`;
   }
 }
@@ -310,7 +312,7 @@ export class MeAttributeTable extends EditorConsumer {
     const ed = this.editor;
     const layerId = ed?.getActiveLayerId();
     const layer = layerId ? ed!.getLayer(layerId) : null;
-    if (!ed || !layer) return html`<header><h3>Tabla de atributos</h3><span class="muted">No hay capa activa</span></header>`;
+    if (!ed || !layer) return html`<header><h3>${t('table.title')}</h3><span class="muted">${t('table.noLayer')}</span></header>`;
     const selected = new Set(ed.getSelection().filter((r) => r.layerId === layer.id).map((r) => r.featureId));
     let rows = ed.store.getFeatures(layer.id, { includeDeleted: this.filter === 'changes' });
     if (this.filter === 'selected') rows = rows.filter((f) => selected.has(f.id));
@@ -322,10 +324,10 @@ export class MeAttributeTable extends EditorConsumer {
       <header>
         <h3>${layer.name}</h3>
         <span class="muted">${rows.length} filas</span>
-        <select aria-label="Filtro" .value=${this.filter} @change=${(e: Event) => ((this.filter = (e.target as HTMLSelectElement).value as never), (this.page = 0))}>
-          <option value="all">Todas</option>
-          <option value="selected">Seleccionadas</option>
-          <option value="changes">Con cambios</option>
+        <select aria-label=${t('table.filter')} .value=${this.filter} @change=${(e: Event) => ((this.filter = (e.target as HTMLSelectElement).value as never), (this.page = 0))}>
+          <option value="all">${t('table.filter.all')}</option>
+          <option value="selected">${t('table.filter.selected')}</option>
+          <option value="changes">${t('table.filter.changes')}</option>
         </select>
         <span class="spacer"></span>
         ${pages > 1
@@ -333,14 +335,14 @@ export class MeAttributeTable extends EditorConsumer {
               <span>${page + 1} / ${pages}</span>
               <button ?disabled=${page >= pages - 1} @click=${() => (this.page = page + 1)}>›</button>`
           : nothing}
-        <button class="icon" title="Cerrar tabla" aria-label="Cerrar tabla" @click=${() => this.fire('me-close-table')}>${icons.close}</button>
+        <button class="icon" title=${t('table.close')} aria-label=${t('table.close')} @click=${() => this.fire('me-close-table')}>${icons.close}</button>
       </header>
       <div class="scroll">
         <table>
           <thead>
             <tr>
               <th></th>
-              ${layer.fields.map((f) => html`<th>${f.name} <small>${TYPE_LABEL[f.type]}</small></th>`)}
+              ${layer.fields.map((f) => html`<th>${f.name} <small>${typeLabel(f.type)}</small></th>`)}
             </tr>
           </thead>
           <tbody>
@@ -366,7 +368,7 @@ export class MeAttributeTable extends EditorConsumer {
       }}
       @dblclick=${() => this.zoomTo(f)}
     >
-      <td class="status">${f.status !== 'original' ? html`<span class="badge ${f.status}">${STATUS_LABEL[f.status]}</span>` : nothing}</td>
+      <td class="status">${f.status !== 'original' ? html`<span class="badge ${f.status}">${statusLabel(f.status)}</span>` : nothing}</td>
       ${layer.fields.map((fd) => {
         const key = `${f.id}:${fd.name}`;
         const v = f.properties[fd.name];
@@ -379,7 +381,7 @@ export class MeAttributeTable extends EditorConsumer {
           </td>`;
         }
         return html`<td title=${v == null ? '' : String(v)} @dblclick=${(e: Event) => (e.stopPropagation(), (this.editing = key))}>
-          ${v === true ? 'Sí' : v === false ? 'No' : v == null ? '' : String(v)}
+          ${v === true ? t('common.yes') : v === false ? t('common.no') : v == null ? '' : String(v)}
         </td>`;
       })}
     </tr>`;

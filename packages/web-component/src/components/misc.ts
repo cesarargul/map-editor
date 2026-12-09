@@ -1,9 +1,10 @@
 import { css, html, nothing } from 'lit';
-import type { Position, SnapResult, ToolId } from '@map-editor/core';
+import { getLocale, type Position, type SnapResult, type ToolId } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
-import { TOOL_HELP } from './toolbar.js';
+import { toolText } from './toolbar.js';
+import { t, type UiKey } from '../i18n/index.js';
 
 /** Selector de mapa base. */
 export class MeBasemapSwitcher extends EditorConsumer {
@@ -66,20 +67,13 @@ export class MeBasemapSwitcher extends EditorConsumer {
             )}
           </div>`
         : nothing}
-      <button class="trigger panel" aria-haspopup="menu" aria-expanded=${this.open} title="Mapa base" @click=${() => (this.open = !this.open)}>
-        ${icons.map} ${current?.name ?? 'Mapa base'}
+      <button class="trigger panel" aria-haspopup="menu" aria-expanded=${this.open} title=${t('basemap.title')} @click=${() => (this.open = !this.open)}>
+        ${icons.map} ${current?.name ?? t('basemap.title')}
       </button>
     `;
   }
 }
 
-const SNAP_TEXT: Record<SnapResult['type'], string> = {
-  vertex: 'vértice',
-  endpoint: 'extremo',
-  edge: 'arista',
-  midpoint: 'punto medio',
-  intersection: 'intersección',
-};
 
 const fmt = (n: number | undefined, d: number) => (n === undefined || !Number.isFinite(n) ? '—' : n.toFixed(d));
 
@@ -160,11 +154,11 @@ export class MeStatusBar extends EditorConsumer {
       <span>${c ? `${fmt(c[1], 6)}, ${fmt(c[0], 6)}` : '—'}${z !== undefined ? html` · Z ${fmt(z, 2)}` : nothing}</span>
       ${s
         ? s.zConflict
-          ? html`<span class="conflict" title="Las geometrías se cruzan en planta pero no a la misma cota">Cruce sin conexión 3D (Z ${fmt(zv?.[0], 2)} / ${fmt(zv?.[1], 2)})</span>`
-          : html`<span class="snap">⌖ ${SNAP_TEXT[s.type]} · ${ed.getLayer(s.layerId)?.name ?? ''}</span>`
+          ? html`<span class="conflict" title=${t('status.zConflict.title')}>${t('status.zConflict', { z1: fmt(zv?.[0], 2), z2: fmt(zv?.[1], 2) })}</span>`
+          : html`<span class="snap">⌖ ${t(`snap.${s.type}` as UiKey)} · ${ed.getLayer(s.layerId)?.name ?? ''}</span>`
         : nothing}
-      <span class="help muted">${TOOL_HELP[ed.getTool() as ToolId]}</span>
-      ${this.savedAt ? html`<span class="muted" title="Autoguardado en este navegador">Guardado ${new Date(this.savedAt).toLocaleTimeString()}</span>` : nothing}
+      <span class="help muted">${toolText(ed.getTool() as ToolId, 'help')}</span>
+      ${this.savedAt ? html`<span class="muted" title=${t('status.autosaved')}>${t('status.saved', { time: new Date(this.savedAt).toLocaleTimeString(getLocale()) })}</span>` : nothing}
     </div>`;
   }
 }
@@ -246,7 +240,7 @@ export class MeEditActions extends EditorConsumer {
   private numericForm() {
     return html`<form
       class="num"
-      title="Distancia en metros desde el último vértice y rumbo en grados desde el norte, en sentido horario. Sin rumbo, hacia el cursor (o siguiendo el último tramo)."
+      title=${t('numeric.title')}
       @submit=${(e: Event) => {
         e.preventDefault();
         const form = e.target as HTMLFormElement;
@@ -261,9 +255,9 @@ export class MeEditActions extends EditorConsumer {
         }
       }}
     >
-      <input class="len" type="text" inputmode="decimal" placeholder="Distancia (m)" aria-label="Distancia del siguiente tramo (m)" autocomplete="off" />
-      <input class="az" type="text" inputmode="decimal" placeholder="Rumbo (°)" aria-label="Rumbo (grados desde el norte)" autocomplete="off" />
-      <button class="outline" type="submit" title="Añadir el vértice a esa distancia (Intro)" aria-label="Añadir vértice a esa distancia">${icons.plus}</button>
+      <input class="len" type="text" inputmode="decimal" placeholder=${t('numeric.distance')} aria-label=${t('numeric.distance.label')} autocomplete="off" />
+      <input class="az" type="text" inputmode="decimal" placeholder=${t('numeric.bearing')} aria-label=${t('numeric.bearing.label')} autocomplete="off" />
+      <button class="outline" type="submit" title=${t('numeric.add.title')} aria-label=${t('numeric.add')}>${icons.plus}</button>
     </form>`;
   }
 
@@ -273,26 +267,26 @@ export class MeEditActions extends EditorConsumer {
     const s = ed.getEditState();
     const drawing = s.tool === 'draw-line' || s.tool === 'draw-polygon';
     if (drawing && s.sketchVertices > 0) {
-      return html`<div class="bar panel op" role="toolbar" aria-label="Acciones de dibujo">
+      return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.drawing')}>
         ${s.numericInput ? this.numericForm() : nothing}
-        <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ Terminar</button>
-        <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} Quitar vértice</button>
-        <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} Cancelar</button>
+        <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ ${t('actions.finish')}</button>
+        <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>
+        <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} ${t('common.cancel')}</button>
       </div>`;
     }
     // Herramientas de operación (dividir, cortar, rotar…): instrucción, Aplicar y Cancelar
     if (s.hint || s.canApply || s.canCancel) {
-      return html`<div class="bar panel op" role="toolbar" aria-label="Acciones de la operación">
+      return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.operation')}>
         ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
         ${s.numericInput ? this.numericForm() : nothing}
-        ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ ${s.applyLabel ?? 'Aplicar'}</button>` : nothing}
-        ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} Quitar vértice</button>` : nothing}
-        ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} Cancelar</button>` : nothing}
+        ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ ${s.applyLabel ?? t('common.apply')}</button>` : nothing}
+        ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>` : nothing}
+        ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} ${t('common.cancel')}</button>` : nothing}
       </div>`;
     }
     if (s.tool === 'select' && s.activeVertex) {
-      return html`<div class="bar panel" role="toolbar" aria-label="Acciones de vértice">
-        <button class="outline" @click=${() => ed.deleteActiveVertex()}>${icons.trash} Borrar vértice</button>
+      return html`<div class="bar panel" role="toolbar" aria-label=${t('actions.vertex')}>
+        <button class="outline" @click=${() => ed.deleteActiveVertex()}>${icons.trash} ${t('actions.deleteVertex')}</button>
       </div>`;
     }
     return nothing;

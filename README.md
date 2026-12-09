@@ -1,5 +1,7 @@
 # Map Editor
 
+**Español** · [English](README.en.md)
+
 Editor web de capas vectoriales sobre **MapLibre GL JS**, en **TypeScript**: arrastrar y soltar ficheros, editarlos con snapping configurable (con conectividad 3D por cota Z) y volver a descargarlos en su formato y sistema de referencia originales.
 
 Se distribuye en tres paquetes, para usarlo en Angular o en cualquier otra aplicación:
@@ -87,7 +89,7 @@ npm i @map-editor/web-component maplibre-gl
 </script>
 ```
 
-Atributos: `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (partes visibles: `toolbar layers attributes table basemaps status`) y `theme` (`light` | `dark`).
+Atributos: `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (partes visibles: `toolbar layers attributes table basemaps status`), `theme` (`light` | `dark`) y `lang` (idioma de la interfaz, ver [Idiomas](#idiomas)).
 Propiedades: `snapping`, `basemaps` y `editor` (solo lectura). También `whenReady` (promesa) y `loadFiles(files)`.
 Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change` y `editor-message`.
 
@@ -375,6 +377,20 @@ Las reglas solo miran la geometría, no lo que representa cada objeto:
 En el móvil el panel ocupa la parte inferior y se puede plegar. En la demo, *Geometrías con errores* carga un fichero de prueba.
 
 API: `editor.validate({ scope })`, `getIssues()`, `getValidationSummary()`, `focusIssue(id)`, `fixIssue(id)`, `fixIssues(ids)`, `setIssueIgnored(id)`, `setValidationConfig({ xyTolerance, zTolerance, … })`, `issueReport('csv' | 'geojson')`, `layerErrorCount(capa)` y el evento `validation-changed`. Las reglas también se pueden usar sin mapa: `checkGeometry(geometría, { config, hasZ })` y la clase `Validator`. En el Web Component y en Angular, la configuración inicial se pasa con la propiedad o entrada `validation`.
+
+## Idiomas
+
+La interfaz está en **español** e **inglés**. Sin indicar nada, usa el idioma del navegador si está traducido y, si no, el inglés. Para fijarlo:
+
+- Web Component: `<map-editor lang="en">` (se puede cambiar en caliente: `editor.lang = 'es'`).
+- Angular: entrada `lang` de `<me-map-editor>` o `provideMapEditor({ lang: 'en' })`.
+- Núcleo: `setLocale('en')`; `t(clave, parámetros)` traduce, `detectLocale()` elige el del navegador y el evento `i18nEvents.on('locale-changed', …)` avisa del cambio.
+
+La demo tiene un selector de idioma arriba a la derecha (se recuerda en el navegador).
+
+Los textos se buscan por clave en diccionarios por idioma (`packages/web-component/src/i18n/es.ts` es la referencia y `en.ts` su traducción; TypeScript y una prueba comprueban que no falte ninguna clave ni parámetro). Los plurales usan las reglas de `Intl.PluralRules` de cada idioma y los números se formatean con `Intl`. Para añadir otro idioma o cambiar textos: `registerMessages('fr', { … })`.
+
+Pendiente: los mensajes que genera el núcleo (avisos, errores de lectura, motivos de herramientas desactivadas, instrucciones de las herramientas, nombres de mapas base y descripciones de la validación) siguen en español.
 
 ## Paneles
 

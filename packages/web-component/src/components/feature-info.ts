@@ -1,8 +1,9 @@
 import { css, html, nothing } from 'lit';
-import type { CatastroInfo, CatastroProperty, FeatureInfoResult } from '@map-editor/core';
+import { formatNumber, type CatastroInfo, type CatastroProperty, type FeatureInfoResult } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
 
 export interface FeatureInfoState {
   lngLat: number[] | null;
@@ -15,7 +16,7 @@ export interface FeatureInfoState {
 /** Estilo base para el HTML del servicio (su propio CSS, si trae, va después y manda). */
 const BASE_STYLE = '<style>body{margin:6px;font:13px/1.4 system-ui,sans-serif;color:#1f2328;background:#fff}table{border-collapse:collapse}th,td{text-align:left;padding:2px 6px;border:1px solid #d0d7de}</style>';
 
-const m2 = (n: number | null | undefined) => (n === null || n === undefined ? '' : `${n.toLocaleString('es-ES')} m²`);
+const m2 = (n: number | null | undefined) => (n === null || n === undefined ? '' : `${formatNumber(n)} m²`);
 const rows = (pairs: Array<[string, unknown]>) => pairs.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => html`<tr><th>${k}</th><td>${v}</td></tr>`);
 
 const fmt = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
@@ -173,18 +174,18 @@ export class MeFeatureInfo extends EditorConsumer {
     const nothingQueryable = !info.loading && !info.results.length && !info.catastro;
     return html`<header>
         <h3>
-          Información
+          ${t('info.title')}
           <small>${lat!.toFixed(6)}, ${lng!.toFixed(6)}</small>
         </h3>
-        <button class="icon" aria-label="Cerrar la información" @click=${() => this.editor!.clearFeatureInfo()}>${icons.close}</button>
+        <button class="icon" aria-label=${t('info.close')} @click=${() => this.editor!.clearFeatureInfo()}>${icons.close}</button>
       </header>
-      <div class="body" role="region" aria-label="Resultados de la consulta" aria-live="polite">
-        ${info.loading ? html`<p class="muted" role="status">Consultando…</p>` : nothing}
-        ${nothingQueryable ? html`<p class="muted">No hay capas WMS ni WMTS visibles que se puedan consultar. Añade una o hazla visible en el panel de capas.</p>` : nothing}
+      <div class="body" role="region" aria-label=${t('info.results')} aria-live="polite">
+        ${info.loading ? html`<p class="muted" role="status">${t('info.loading')}</p>` : nothing}
+        ${nothingQueryable ? html`<p class="muted">${t('info.nothing')}</p>` : nothing}
         ${info.catastro ? this.renderCatastro(info.catastro) : nothing} ${withData.map((r) => this.renderResult(r))}
         ${empty.length && !info.loading
           ? html`<section class="empty-list">
-              <h4>Sin datos en este punto</h4>
+              <h4>${t('info.empty')}</h4>
               ${empty.map((r) => html`<p class="muted" data-layer=${r.layerId}>${r.title}${r.error ? html` · <span class="error">${r.error}</span>` : nothing}</p>`)}
             </section>`
           : nothing}
@@ -196,48 +197,48 @@ export class MeFeatureInfo extends EditorConsumer {
     const ed = this.editor!;
     const p = c.property;
     return html`<section class="catastro" data-catastro>
-      <h4>Catastro <small>datos no protegidos</small></h4>
-      ${c.rc ? html`<p>Referencia catastral: <span class="rc">${c.rc}</span></p>` : nothing}
+      <h4>${t('cadastre.title')} <small>${t('cadastre.public')}</small></h4>
+      ${c.rc ? html`<p>${t('cadastre.ref')}: <span class="rc">${c.rc}</span></p>` : nothing}
       ${c.candidates.length > 1
-        ? html`<select aria-label="Parcela" @change=${(e: Event) => void ed.selectCatastro((e.target as HTMLSelectElement).value)}>
-            ${c.candidates.map((k) => html`<option value=${k.rc} ?selected=${k.rc === c.rc}>${k.rc} · ${k.address}${k.distance !== undefined ? ` (a ${Math.round(k.distance)} m)` : ''}</option>`)}
+        ? html`<select aria-label=${t('cadastre.parcel')} @change=${(e: Event) => void ed.selectCatastro((e.target as HTMLSelectElement).value)}>
+            ${c.candidates.map((k) => html`<option value=${k.rc} ?selected=${k.rc === c.rc}>${k.rc} · ${k.address}${k.distance !== undefined ? ` (${t('cadastre.at', { m: Math.round(k.distance) })})` : ''}</option>`)}
           </select>`
         : c.candidates[0]?.distance !== undefined
-          ? html`<p class="muted">El punto no cae en ninguna parcela: la más cercana está a ${Math.round(c.candidates[0].distance)} m.</p>`
+          ? html`<p class="muted">${t('cadastre.nearest', { m: Math.round(c.candidates[0].distance) })}</p>`
           : nothing}
       ${c.links
         ? html`<div class="links">
-            <a href=${c.links.ficha} target="_blank" rel="noopener noreferrer" aria-label="Abrir la ficha en la Sede del Catastro (pestaña nueva)">Ficha en la Sede ↗</a>
-            <a href=${c.links.map} target="_blank" rel="noopener noreferrer" aria-label="Ver la parcela en la cartografía de la Sede (pestaña nueva)">Ver en el mapa de la Sede ↗</a>
-            <button class="outline" @click=${() => void ed.loadCatastroParcel(c.rc!).catch((err: unknown) => ed.message('error', `No se ha podido descargar la parcela: ${err instanceof Error ? err.message : String(err)}`))}>Cargar la parcela como capa</button>
+            <a href=${c.links.ficha} target="_blank" rel="noopener noreferrer" aria-label=${t('cadastre.sheet.label')}>${t('cadastre.sheet')} ↗</a>
+            <a href=${c.links.map} target="_blank" rel="noopener noreferrer" aria-label=${t('cadastre.map.label')}>${t('cadastre.map')} ↗</a>
+            <button class="outline" @click=${() => void ed.loadCatastroParcel(c.rc!).catch((err: unknown) => ed.message('error', t('cadastre.loadFailed', { error: err instanceof Error ? err.message : String(err) })))}>${t('cadastre.load')}</button>
           </div>`
         : nothing}
       ${c.list?.length
-        ? html`<p class="muted">${c.list.length} inmuebles en la parcela${p ? '' : ': elige uno para ver sus datos'}.</p>
-            <select aria-label="Inmueble" @change=${(e: Event) => void ed.selectCatastro((e.target as HTMLSelectElement).value)}>
-              <option value="" ?selected=${!p}>Elige un inmueble…</option>
+        ? html`<p class="muted">${t('cadastre.units', { count: c.list.length })}${p ? '' : `: ${t('cadastre.chooseUnit')}`}.</p>
+            <select aria-label=${t('cadastre.unit')} @change=${(e: Event) => void ed.selectCatastro((e.target as HTMLSelectElement).value)}>
+              <option value="" ?selected=${!p}>${t('cadastre.pickUnit')}</option>
               ${c.list.map((i) => html`<option value=${i.rc} ?selected=${p?.rc === i.rc}>${i.address || i.rc}</option>`)}
             </select>`
         : nothing}
       ${p ? this.renderProperty(p) : nothing}
       ${c.buildings?.map(
         (b, i) => html`<details ?open=${i === 0}>
-          <summary>Edificio${(c.buildings?.length ?? 0) > 1 ? ` ${i + 1}` : ''}</summary>
+          <summary>${t('cadastre.building')}${(c.buildings?.length ?? 0) > 1 ? ` ${i + 1}` : ''}</summary>
           <table>
             ${rows([
-              ['Uso', b.use],
-              ['Estado', b.condition],
-              ['Año de construcción', b.year],
-              ['Plantas sobre rasante', b.floorsAbove],
-              ['Plantas bajo rasante', b.floorsBelow],
-              ['Viviendas', b.dwellings],
-              ['Inmuebles', b.units],
-              ['Superficie construida', m2(b.area)],
+              [t('cadastre.use'), b.use],
+              [t('cadastre.condition'), b.condition],
+              [t('cadastre.year'), b.year],
+              [t('cadastre.floorsAbove'), b.floorsAbove],
+              [t('cadastre.floorsBelow'), b.floorsBelow],
+              [t('cadastre.dwellings'), b.dwellings],
+              [t('cadastre.unitsField'), b.units],
+              [t('cadastre.builtArea'), m2(b.area)],
             ])}
           </table>
         </details>`,
       )}
-      ${c.links ? html`<img src=${c.links.photo} alt=${`Fachada de la parcela ${c.rc}`} loading="lazy" referrerpolicy="no-referrer" @error=${(e: Event) => ((e.target as HTMLElement).hidden = true)} />` : nothing}
+      ${c.links ? html`<img src=${c.links.photo} alt=${t('cadastre.photo', { rc: c.rc ?? '' })} loading="lazy" referrerpolicy="no-referrer" @error=${(e: Event) => ((e.target as HTMLElement).hidden = true)} />` : nothing}
       ${c.errors.map((e) => html`<p class="error">${e}</p>`)}
     </section>`;
   }
@@ -245,18 +246,18 @@ export class MeFeatureInfo extends EditorConsumer {
   private renderProperty(p: CatastroProperty) {
     return html`<table>
         ${rows([
-          ['Inmueble', html`<span class="rc">${p.rc}</span>`],
-          ['Clase', p.kind],
-          ['Dirección', p.address],
-          ['Uso principal', p.use],
-          ['Superficie construida', m2(p.builtArea)],
-          ['Año de construcción', p.year],
-          ['Participación', p.share !== null ? `${p.share.toLocaleString('es-ES')} %` : null],
+          [t('cadastre.unit'), html`<span class="rc">${p.rc}</span>`],
+          [t('cadastre.class'), p.kind],
+          [t('cadastre.address'), p.address],
+          [t('cadastre.mainUse'), p.use],
+          [t('cadastre.builtArea'), m2(p.builtArea)],
+          [t('cadastre.year'), p.year],
+          [t('cadastre.share'), p.share !== null ? `${formatNumber(p.share)} %` : null],
         ])}
       </table>
       ${p.units.length
         ? html`<details>
-            <summary>Construcciones (${p.units.length})</summary>
+            <summary>${t('cadastre.constructions')} (${p.units.length})</summary>
             <table>
               ${p.units.map((u) => html`<tr><th>${u.use}${u.location ? html`<br /><small>${u.location}</small>` : nothing}</th><td>${m2(u.area)}</td></tr>`)}
             </table>
@@ -264,9 +265,9 @@ export class MeFeatureInfo extends EditorConsumer {
         : nothing}
       ${p.crops.length
         ? html`<details open>
-            <summary>Cultivos (${p.crops.length})</summary>
+            <summary>${t('cadastre.crops')} (${p.crops.length})</summary>
             <table>
-              ${p.crops.map((k) => html`<tr><th>${k.id ? `${k.id} · ` : ''}${k.crop}${k.intensity ? html`<br /><small>Intensidad ${k.intensity}</small>` : nothing}</th><td>${m2(k.area)}</td></tr>`)}
+              ${p.crops.map((k) => html`<tr><th>${k.id ? `${k.id} · ` : ''}${k.crop}${k.intensity ? html`<br /><small>${t('cadastre.intensity')} ${k.intensity}</small>` : nothing}</th><td>${m2(k.area)}</td></tr>`)}
             </table>
           </details>`
         : nothing}`;
@@ -281,7 +282,7 @@ export class MeFeatureInfo extends EditorConsumer {
           ${Object.entries(f.properties).map(([k, v]) => html`<tr><th>${k}</th><td>${fmt(v)}</td></tr>`)}
         </table>`,
       )}
-      ${r.html !== undefined ? html`<iframe sandbox="" referrerpolicy="no-referrer" title=${`Información de ${r.title}`} .srcdoc=${BASE_STYLE + r.html}></iframe>` : nothing}
+      ${r.html !== undefined ? html`<iframe sandbox="" referrerpolicy="no-referrer" title=${t('info.of', { title: r.title })} .srcdoc=${BASE_STYLE + r.html}></iframe>` : nothing}
       ${r.text !== undefined ? html`<pre>${r.text}</pre>` : nothing}
     </section>`;
   }

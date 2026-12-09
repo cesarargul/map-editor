@@ -64,6 +64,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   /** Tolerancias XY/Z y reglas de la validación (reactiva). */
   readonly validation = input<Partial<ValidationConfig>>();
   readonly theme = input<'light' | 'dark'>();
+  /** Idioma de la interfaz (`es`, `en`…); sin valor, el de la configuración o el del navegador (reactivo). */
+  readonly lang = input<string>();
   readonly workerUrl = input<string>();
   readonly sqlWasmUrl = input<string>();
   readonly gdalPath = input<string>();
@@ -104,6 +106,10 @@ export class MapEditorComponent implements OnInit, OnDestroy {
       if (this.el && validation) untracked(() => (this.el!.validation = validation));
     });
     effect(() => {
+      const lang = this.lang() ?? this.config.lang;
+      if (this.el) untracked(() => (this.el!.lang = lang ?? ''));
+    });
+    effect(() => {
       const theme = this.theme();
       if (!this.el) return;
       if (theme) this.el.setAttribute('theme', theme);
@@ -133,6 +139,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
     if (c.basemaps) el.basemaps = c.basemaps;
     const theme = this.theme();
     if (theme) el.setAttribute('theme', theme);
+    const lang = this.lang() ?? c.lang;
+    if (lang) el.lang = lang;
 
     const on = <T>(name: string, fn: (detail: T) => void) => {
       const h = (e: Event) => fn((e as CustomEvent<T>).detail);

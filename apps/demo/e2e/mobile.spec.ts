@@ -342,6 +342,33 @@ test('móvil: estilo de las capas según su tipo (color, grosor, trazo y tamaño
   expect(res.radius).toContain('10');
 });
 
+test('móvil: interfaz en inglés con el selector de idioma y cambio en caliente', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('#lang').selectOption('en');
+  await expect(page.locator('map-editor')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('header [data-text=samples]')).toHaveText('Sample data:');
+  await page.locator('map-editor button[aria-label="Panels"]').tap();
+  const panel = page.locator('me-layer-panel');
+  await expect(panel.locator('h3')).toHaveText('Layers');
+  await expect(panel.locator('.empty')).toContainText('Drop GeoJSON');
+  // Plurales y números con formato inglés
+  await page.evaluate(() => {
+    const l = window.editor.createLayer('Points', 'Point');
+    window.editor.store.transact('x', (tx) => {
+      for (let i = 0; i < 1200; i++) tx.add(l.id, { type: 'Point', coordinates: [-3.7 + i * 1e-4, 40.4] }, {});
+    });
+  });
+  await expect(panel.locator('li small').first()).toContainText('Points · 1,200');
+  await expect(page.locator('me-toolbar button[aria-label="Validate geometries"]')).toHaveCount(1);
+  // Se recuerda al recargar y se puede volver al español sin recargar
+  await page.reload();
+  await page.waitForSelector('body[data-ready=true]');
+  await expect(page.locator('#lang')).toHaveValue('en');
+  await page.locator('#lang').selectOption('es');
+  await expect(page.locator('me-toolbar button[aria-label="Validar geometrías"]')).toHaveCount(1);
+});
+
 test('móvil: tabla de vértices con selector de parte visible', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');

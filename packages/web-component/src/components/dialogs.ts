@@ -4,6 +4,7 @@ import { ALL_SNAP_TYPES, defaultExportFormat, EXPORT_FORMATS, KNOWN_CRS } from '
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t, type UiKey } from '../i18n/index.js';
 
 const dialogStyles = css`
   :host {
@@ -52,13 +53,7 @@ const dialogStyles = css`
   }
 `;
 
-const SNAP_LABEL: Record<SnapType, string> = {
-  vertex: 'Vértice',
-  endpoint: 'Extremo',
-  edge: 'Arista',
-  midpoint: 'Punto medio',
-  intersection: 'Intersección',
-};
+const snapLabel = (type: SnapType) => t(`snapType.${type}` as UiKey);
 
 /** Diálogo de exportación: formato, CRS y alcance (todo o solo cambios). */
 export class MeExportDialog extends EditorConsumer {
@@ -79,37 +74,36 @@ export class MeExportDialog extends EditorConsumer {
     if (!ed || !layer) return nothing;
     const ch = ed.store.changeSummary(layer.id);
     const original = defaultExportFormat(layer.source.format);
-    const tag = layer.source.format === 'memory' || layer.source.format === 'ogcapi' ? ' (recomendado)' : ' (original)';
-    const crsOptions = KNOWN_CRS.some((c) => c.code === layer.source.crs) ? KNOWN_CRS : [{ code: layer.source.crs, name: 'CRS original' }, ...KNOWN_CRS];
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Descargar capa" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    const tag = ` (${t(layer.source.format === 'memory' || layer.source.format === 'ogcapi' ? 'export.recommended' : 'export.original')})`;
+    const crsOptions = KNOWN_CRS.some((c) => c.code === layer.source.crs) ? KNOWN_CRS : [{ code: layer.source.crs, name: t('export.originalCrs') }, ...KNOWN_CRS];
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.downloadLayer')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Descargar «${layer.name}»</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('export.title', { name: layer.name })}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <div class="grid">
-        <label for="fmt">Formato</label>
+        <label for="fmt">${t('export.format')}</label>
         <select id="fmt">
           ${EXPORT_FORMATS.map((f) => html`<option value=${f.id} ?selected=${f.id === original}>${f.name}${f.id === original ? tag : ''}</option>`)}
         </select>
-        <label for="crs">Sistema de referencia</label>
+        <label for="crs">${t('export.crs')}</label>
         <select id="crs">
-          ${crsOptions.map((c) => html`<option value=${c.code} ?selected=${c.code === layer.source.crs}>${c.code} · ${c.name}${c.code === layer.source.crs ? ' (original)' : ''}</option>`)}
+          ${crsOptions.map((c) => html`<option value=${c.code} ?selected=${c.code === layer.source.crs}>${c.code} · ${c.name}${c.code === layer.source.crs ? ` (${t('export.original')})` : ''}</option>`)}
         </select>
-        <label for="scope">Contenido</label>
+        <label for="scope">${t('export.scope')}</label>
         <select id="scope">
-          <option value="all">Capa completa (estado actual)</option>
-          <option value="changes">Solo cambios (+${ch.new} ~${ch.modified} −${ch.deleted})</option>
+          <option value="all">${t('export.scope.all')}</option>
+          <option value="changes">${t('export.scope.changes')} (+${ch.new} ~${ch.modified} −${ch.deleted})</option>
         </select>
-        <label for="name">Nombre del fichero</label>
+        <label for="name">${t('export.fileName')}</label>
         <input id="name" .value=${layer.source.fileName ?? layer.name} />
       </div>
       <p class="hint muted">
-        ${layer.source.hasZ ? 'La capa es 3D: se conserva la Z. ' : ''}${layer.source.crsGuessed ? 'Atención: el CRS de origen se dedujo automáticamente. ' : ''}KML y GPX
-        siempre se exportan en WGS84. «Solo cambios» añade el atributo <code>_cambio</code>.
+        ${layer.source.hasZ ? t('export.hint.z') + ' ' : ''}${layer.source.crsGuessed ? t('export.hint.crsGuessed') + ' ' : ''}${t('export.hint')} <code>_cambio</code>.
       </p>
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" ?disabled=${this.busy} @click=${this.download}>${icons.download} ${this.busy ? 'Generando…' : 'Descargar'}</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" ?disabled=${this.busy} @click=${this.download}>${icons.download} ${t(this.busy ? 'export.generating' : 'layers.download')}</button>
       </footer>
     </div>`;
   }
@@ -121,7 +115,7 @@ export class MeExportDialog extends EditorConsumer {
     this.busy = true;
     try {
       const errors = await this.editor!.layerErrorCount(this.layerId);
-      if (errors && !confirm(`La capa tiene ${errors} error${errors === 1 ? '' : 'es'} de geometría (mira el panel de validación). ¿Descargarla igualmente?`)) return;
+      if (errors && !confirm(t('export.confirmErrors', { count: errors }))) return;
       await this.editor!.downloadLayer(this.layerId, {
         format: q<HTMLSelectElement>('#fmt').value as ExportFormat,
         crs: q<HTMLSelectElement>('#crs').value,
@@ -130,7 +124,7 @@ export class MeExportDialog extends EditorConsumer {
       });
       this.close();
     } catch (err) {
-      this.editor!.message('error', `No se pudo exportar: ${err instanceof Error ? err.message : err}`);
+      this.editor!.message('error', t('export.failed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {
       this.busy = false;
     }
@@ -218,22 +212,22 @@ export class MeSnapSettings extends EditorConsumer {
       update({ rules: { ...d.rules, [src]: [...set] } });
     };
     const typesOf = (id: string) => new Set(d.targets[id]?.types ?? d.defaultTypes);
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Configurar snapping" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('toolbar.snapSettings')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
         <h2>Snapping</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <div class="grid">
-        <label for="en">Activado</label>
+        <label for="en">${t('snapCfg.enabled')}</label>
         <input id="en" type="checkbox" .checked=${d.enabled} @change=${(e: Event) => update({ enabled: (e.target as HTMLInputElement).checked })} />
-        <label for="tol">Tolerancia</label>
+        <label for="tol">${t('snapCfg.tolerance')}</label>
         <span><input id="tol" type="range" min="2" max="30" .value=${String(d.tolerancePx)} @input=${(e: Event) => update({ tolerancePx: Number((e.target as HTMLInputElement).value) })} /> ${d.tolerancePx} px</span>
-        <label for="vis">Solo capas visibles</label>
+        <label for="vis">${t('snapCfg.visibleOnly')}</label>
         <input id="vis" type="checkbox" .checked=${d.visibleOnly} @change=${(e: Event) => update({ visibleOnly: (e.target as HTMLInputElement).checked })} />
       </div>
 
       <fieldset>
-        <legend>Tipos de snap por defecto</legend>
+        <legend>${t('snapCfg.defaultTypes')}</legend>
         <div class="types">
           ${ALL_SNAP_TYPES.map(
             (t) => html`<label
@@ -242,14 +236,14 @@ export class MeSnapSettings extends EditorConsumer {
                 .checked=${d.defaultTypes.includes(t)}
                 @change=${(e: Event) => update({ defaultTypes: (e.target as HTMLInputElement).checked ? [...d.defaultTypes, t] : d.defaultTypes.filter((x) => x !== t) })}
               />
-              ${SNAP_LABEL[t]}</label
+              ${snapLabel(t)}</label
             >`,
           )}
         </div>
       </fieldset>
 
       <fieldset>
-        <legend>Entre qué capas (fila: capa que editas · columna: capa a la que se engancha)</legend>
+        <legend>${t('snapCfg.matrix')}</legend>
         ${layers.length
           ? html`<div class="matrix">
               <table>
@@ -274,18 +268,18 @@ export class MeSnapSettings extends EditorConsumer {
                 </tbody>
               </table>
             </div>`
-          : html`<p class="muted">Carga o crea capas para configurar la matriz.</p>`}
+          : html`<p class="muted">${t('snapCfg.noLayers')}</p>`}
       </fieldset>
 
       ${layers.length
         ? html`<fieldset>
-            <legend>Tipos de snap permitidos hacia cada capa</legend>
+            <legend>${t('snapCfg.layerTypes')}</legend>
             <div class="matrix">
               <table>
                 <thead>
                   <tr>
                     <th></th>
-                    ${ALL_SNAP_TYPES.map((t) => html`<th>${SNAP_LABEL[t]}</th>`)}
+                    ${ALL_SNAP_TYPES.map((st) => html`<th>${snapLabel(st)}</th>`)}
                   </tr>
                 </thead>
                 <tbody>
@@ -297,7 +291,7 @@ export class MeSnapSettings extends EditorConsumer {
                         (t) => html`<td>
                           <input
                             type="checkbox"
-                            aria-label="${l.name}: ${SNAP_LABEL[t]}"
+                            aria-label="${l.name}: ${snapLabel(t)}"
                             .checked=${ts.has(t)}
                             @change=${(e: Event) => {
                               const next = new Set(ts);
@@ -319,17 +313,17 @@ export class MeSnapSettings extends EditorConsumer {
       <fieldset>
         <legend>3D</legend>
         <div class="grid">
-          <label for="iz">Heredar la Z</label>
+          <label for="iz">${t('snapCfg.inheritZ')}</label>
           <input id="iz" type="checkbox" .checked=${d.inheritZ} @change=${(e: Event) => update({ inheritZ: (e.target as HTMLInputElement).checked })} />
-          <label for="zt">Tolerancia Z</label>
-          <span><input id="zt" type="number" step="0.001" min="0" .value=${String(d.zTolerance)} @change=${(e: Event) => update({ zTolerance: Number((e.target as HTMLInputElement).value) || 0 })} /> unidades del dato</span>
+          <label for="zt">${t('snapCfg.zTolerance')}</label>
+          <span><input id="zt" type="number" step="0.001" min="0" .value=${String(d.zTolerance)} @change=${(e: Event) => update({ zTolerance: Number((e.target as HTMLInputElement).value) || 0 })} /> ${t('snapCfg.dataUnits')}</span>
         </div>
-        <p class="hint muted">Dos elementos que se cruzan en planta solo se consideran conectados si su Z coincide dentro de la tolerancia. Los cruces sin conexión se marcan en rojo al acercar el cursor.</p>
+        <p class="hint muted">${t('snapCfg.zHint')}</p>
       </fieldset>
 
       <footer>
-        <button class="outline" @click=${() => (this.draft = this.editor!.getSnapConfig())}>Descartar cambios</button>
-        <button class="primary" @click=${this.apply}>Aplicar</button>
+        <button class="outline" @click=${() => (this.draft = this.editor!.getSnapConfig())}>${t('snapCfg.discard')}</button>
+        <button class="primary" @click=${this.apply}>${t('common.apply')}</button>
       </footer>
     </div>`;
   }
@@ -408,42 +402,42 @@ export class MePasteDialog extends EditorConsumer {
     if (!this.editor || !p) return nothing;
     const used = new Set(Object.values(this.mapping).filter(Boolean));
     const unmatched = p.sourceFields.map((f) => f.name).filter((n) => !used.has(n));
-    const n = p.count === 1 ? '1 entidad' : `${p.count} entidades`;
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Pegar entidades" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    const n = t('features', { count: p.count });
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('paste.label')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Pegar ${n} en «${p.targetLayerName}»</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('paste.title', { features: n, layer: p.targetLayerName })}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
-      <p class="hint muted">Los campos no coinciden: elige de qué campo copiado toma su valor cada campo de la capa.${p.rejected ? ` ${p.rejected} entidad${p.rejected === 1 ? '' : 'es'} no se pegará${p.rejected === 1 ? '' : 'n'}: su geometría no encaja en la capa.` : ''}</p>
+      <p class="hint muted">${t('paste.hint')}${p.rejected ? ` ${t('paste.rejected', { count: p.rejected })}` : ''}</p>
       ${p.targetFields.length
         ? html`<table>
             <thead>
-              <tr><th>Campo de «${p.targetLayerName}»</th><th>Toma el valor de</th></tr>
+              <tr><th>${t('paste.targetField', { layer: p.targetLayerName })}</th><th>${t('paste.sourceField')}</th></tr>
             </thead>
             <tbody>
               ${p.targetFields.map(
-                (t) => html`<tr>
-                  <td>${t.name}</td>
+                (tf) => html`<tr>
+                  <td>${tf.name}</td>
                   <td>
                     <select
-                      aria-label=${`Origen de ${t.name}`}
+                      aria-label=${t('paste.sourceOf', { name: tf.name })}
                       @change=${(e: Event) => {
                         const v = (e.target as HTMLSelectElement).value;
-                        this.mapping = { ...this.mapping, [t.name]: v || null };
+                        this.mapping = { ...this.mapping, [tf.name]: v || null };
                       }}
                     >
-                      <option value="" ?selected=${!this.mapping[t.name]}>— vacío —</option>
-                      ${p.sourceFields.map((s) => html`<option value=${s.name} ?selected=${this.mapping[t.name] === s.name}>${s.name}</option>`)}
+                      <option value="" ?selected=${!this.mapping[tf.name]}>— ${t('paste.empty')} —</option>
+                      ${p.sourceFields.map((s) => html`<option value=${s.name} ?selected=${this.mapping[tf.name] === s.name}>${s.name}</option>`)}
                     </select>
                   </td>
                 </tr>`,
               )}
             </tbody>
           </table>`
-        : html`<p class="hint">La capa «${p.targetLayerName}» no tiene campos.</p>`}
+        : html`<p class="hint">${t('paste.noFields', { layer: p.targetLayerName })}</p>`}
       ${unmatched.length
         ? html`<fieldset>
-            <legend>Campos copiados sin destino: añadirlos a la capa</legend>
+            <legend>${t('paste.addFields')}</legend>
             <div class="adds">
               ${unmatched.map(
                 (name) => html`<label
@@ -461,12 +455,12 @@ export class MePasteDialog extends EditorConsumer {
                 >`,
               )}
             </div>
-            <p class="hint muted">Los que no marques se pierden al pegar.</p>
+            <p class="hint muted">${t('paste.addFields.hint')}</p>
           </fieldset>`
         : nothing}
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" @click=${this.paste}>${icons.paste} Pegar ${n}</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" @click=${this.paste}>${icons.paste} ${t('paste.button', { features: n })}</button>
       </footer>
     </div>`;
   }
@@ -510,10 +504,10 @@ export class MeDistanceDialog extends EditorConsumer {
     const n = ed.getSelection().length;
     const offset = this.kind === 'offset';
     const polygonLayers = ed.getLayers().filter((l) => l.editable && l.visible && (l.geometryKind === 'Polygon' || l.geometryKind === 'Mixed'));
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${offset ? 'Desplazar en paralelo' : 'Zona de influencia'} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t(offset ? 'offset.title' : 'buffer.title')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>${offset ? 'Desplazar en paralelo' : 'Zona de influencia'} · ${n === 1 ? '1 entidad' : `${n} entidades`}</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t(offset ? 'offset.title' : 'buffer.title')} · ${t('features', { count: n })}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <form
         class="grid"
@@ -522,25 +516,25 @@ export class MeDistanceDialog extends EditorConsumer {
           this.apply();
         }}
       >
-        <label for="dist">Distancia (m)</label>
-        <input id="dist" type="text" inputmode="decimal" autocomplete="off" placeholder=${offset ? 'p. ej. 5 o -5' : 'p. ej. 10'} />
+        <label for="dist">${t('numeric.distance')}</label>
+        <input id="dist" type="text" inputmode="decimal" autocomplete="off" placeholder=${t(offset ? 'offset.placeholder' : 'buffer.placeholder')} />
         ${offset
-          ? html`<span></span><p class="hint muted">Positiva: a la izquierda según el sentido de la línea. Negativa: a la derecha.</p>
-              <label class="check"><input id="keep" type="checkbox" checked /> Conservar las originales (crear copias)</label>`
-          : html`<span></span><p class="hint muted">En polígonos, una distancia negativa los encoge.</p>
-              <label for="target">Guardar en</label>
+          ? html`<span></span><p class="hint muted">${t('offset.hint')}</p>
+              <label class="check"><input id="keep" type="checkbox" checked /> ${t('offset.keep')}</label>`
+          : html`<span></span><p class="hint muted">${t('buffer.hint')}</p>
+              <label for="target">${t('dialog.saveIn')}</label>
               <select id="target">
-                <option value="">Capa nueva</option>
+                <option value="">${t('dialog.newLayer')}</option>
                 ${polygonLayers.map((l) => html`<option value=${l.id}>${l.name}</option>`)}
               </select>
-              <label for="seg">Segmentos de curva</label>
+              <label for="seg">${t('buffer.segments')}</label>
               <input id="seg" type="text" inputmode="numeric" value="32" />
-              <label class="check"><input id="dissolve" type="checkbox" /> Fundir en un solo polígono (sin atributos)</label>`}
+              <label class="check"><input id="dissolve" type="checkbox" /> ${t('buffer.dissolve')}</label>`}
         <button type="submit" hidden></button>
       </form>
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" @click=${() => this.apply()}>${offset ? 'Desplazar' : 'Crear zona'}</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" @click=${() => this.apply()}>${t(offset ? 'offset.apply' : 'buffer.apply')}</button>
       </footer>
     </div>`;
   }
@@ -555,7 +549,7 @@ export class MeDistanceDialog extends EditorConsumer {
     const q = <T extends HTMLElement>(s: string) => this.renderRoot.querySelector<T>(s);
     const distance = Number.parseFloat((q<HTMLInputElement>('#dist')?.value ?? '').replace(',', '.'));
     if (!Number.isFinite(distance) || distance === 0) {
-      this.editor!.message('warning', 'Indica una distancia en metros distinta de 0.');
+      this.editor!.message('warning', t('offset.invalid'));
       return;
     }
     const done =
@@ -593,10 +587,10 @@ export class MeCenterlineDialog extends EditorConsumer {
     if (!ed) return nothing;
     const n = ed.getSelection().length;
     const lineLayers = ed.getLayers().filter((l) => l.editable && l.visible && (l.geometryKind === 'LineString' || l.geometryKind === 'Mixed'));
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Ejes de polígonos" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('centerline.title')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Ejes de polígonos · ${n === 1 ? '1 polígono' : `${n} polígonos`}</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('centerline.title')} · ${t('polygons', { count: n })}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <form
         class="grid"
@@ -605,22 +599,22 @@ export class MeCenterlineDialog extends EditorConsumer {
           this.apply();
         }}
       >
-        <label for="target">Guardar en</label>
+        <label for="target">${t('dialog.saveIn')}</label>
         <select id="target">
-          <option value="">Capa nueva</option>
+          <option value="">${t('dialog.newLayer')}</option>
           ${lineLayers.map((l) => html`<option value=${l.id}>${l.name}</option>`)}
         </select>
-        <label for="branch">Quitar ramas de menos de (m)</label>
-        <input id="branch" type="text" inputmode="decimal" autocomplete="off" placeholder="Automático" />
-        <span></span><p class="hint muted">Las ramas sueltas más cortas se quitan. En automático, 1,5 veces el ancho medio del polígono: quita las que van hacia las esquinas y deja los cruces con otras calles.</p>
-        ${n > 1 ? html`<label class="check"><input id="merge" type="checkbox" checked /> Unir los polígonos que se tocan (ejes conectados en cruces y T)</label>` : nothing}
-        <label class="check"><input id="main" type="checkbox" /> Solo el eje principal (el más largo, sin ramificaciones)</label>
-        <label class="check"><input id="extend" type="checkbox" checked /> Prolongar los extremos hasta el borde</label>
+        <label for="branch">${t('centerline.branch')}</label>
+        <input id="branch" type="text" inputmode="decimal" autocomplete="off" placeholder=${t('centerline.auto')} />
+        <span></span><p class="hint muted">${t('centerline.branch.hint')}</p>
+        ${n > 1 ? html`<label class="check"><input id="merge" type="checkbox" checked /> ${t('centerline.merge')}</label>` : nothing}
+        <label class="check"><input id="main" type="checkbox" /> ${t('centerline.main')}</label>
+        <label class="check"><input id="extend" type="checkbox" checked /> ${t('centerline.extend')}</label>
         <button type="submit" hidden></button>
       </form>
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" @click=${() => this.apply()}>Crear ejes</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" @click=${() => this.apply()}>${t('centerline.apply')}</button>
       </footer>
     </div>`;
   }
@@ -636,7 +630,7 @@ export class MeCenterlineDialog extends EditorConsumer {
     const raw = q<HTMLInputElement>('#branch').value.trim().replace(',', '.');
     const minBranch = raw ? Number.parseFloat(raw) : null;
     if (minBranch !== null && !(minBranch >= 0)) {
-      this.editor!.message('warning', 'Indica la longitud mínima de las ramas en metros, o déjala vacía.');
+      this.editor!.message('warning', t('centerline.invalid'));
       return;
     }
     const done = this.editor!.centerlineSelection({

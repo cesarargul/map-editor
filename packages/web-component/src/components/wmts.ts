@@ -3,6 +3,7 @@ import { chooseInfoFormat, layerMercatorGrid, wmtsInfoTemplate, wmtsTemplate, ty
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
 
 /** Servicios WMTS de ejemplo (IGN). */
 export const WMTS_EXAMPLES: Array<{ title: string; url: string }> = [
@@ -165,10 +166,10 @@ export class MeWmtsDialog extends EditorConsumer {
   override render() {
     if (!this.editor) return nothing;
     const n = this.selected.size;
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Añadir servicio WMTS" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.addWmts')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Añadir servicio WMTS</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('layers.addWmts')}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
       <form
         @submit=${(e: Event) => {
@@ -176,11 +177,11 @@ export class MeWmtsDialog extends EditorConsumer {
           void this.connect();
         }}
       >
-        <input type="url" inputmode="url" placeholder="https://servidor/wmts" aria-label="URL del servicio WMTS" .value=${this.url} @input=${(e: Event) => (this.url = (e.target as HTMLInputElement).value)} />
-        <button class="primary" type="submit" ?disabled=${!this.url.trim() || this.connecting}>${this.connecting ? 'Conectando…' : 'Conectar'}</button>
+        <input type="url" inputmode="url" placeholder="https://servidor/wmts" aria-label=${t('service.url', { kind: 'WMTS' })} .value=${this.url} @input=${(e: Event) => (this.url = (e.target as HTMLInputElement).value)} />
+        <button class="primary" type="submit" ?disabled=${!this.url.trim() || this.connecting}>${t(this.connecting ? 'service.connecting' : 'service.connect')}</button>
       </form>
       <div class="examples">
-        <span class="muted">Ejemplos:</span>
+        <span class="muted">${t('service.examples')}</span>
         ${WMTS_EXAMPLES.map(
           (x) => html`<button
             class="outline"
@@ -195,8 +196,8 @@ export class MeWmtsDialog extends EditorConsumer {
       </div>
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing} ${this.caps ? this.renderCapabilities(this.caps) : nothing}
       <footer>
-        <button class="outline" @click=${this.close}>Cancelar</button>
-        <button class="primary" ?disabled=${!n} @click=${this.add}>${icons.plus} Añadir ${n === 1 ? '1 capa' : `${n} capas`}</button>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" ?disabled=${!n} @click=${this.add}>${icons.plus} ${t('service.addLayers', { count: n })}</button>
       </footer>
     </div>`;
   }
@@ -207,21 +208,21 @@ export class MeWmtsDialog extends EditorConsumer {
     const formats = [...new Set(c.layers.flatMap((l) => l.formats))].filter((f) => /png|jpe?g|gif|webp/i.test(f));
     return html`<p class="service">
         <strong>${c.title}</strong>
-        <small>WMTS · ${c.layers.length} capas${this.useProxy ? ' · a través del proxy (el servicio no permite CORS)' : ''}${c.abstract ? ` · ${c.abstract.slice(0, 160)}` : ''}</small>
+        <small>WMTS · ${t('wmts.layerCount', { count: c.layers.length })}${this.useProxy ? ` · ${t('service.viaProxy')}` : ''}${c.abstract ? ` · ${c.abstract.slice(0, 160)}` : ''}</small>
       </p>
       <div class="opts">
-        <input type="search" placeholder="Filtrar capas" aria-label="Filtrar capas del servicio" .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} />
+        <input type="search" placeholder=${t('service.filter')} aria-label=${t('service.filter.label')} .value=${this.filter} @input=${(e: Event) => (this.filter = (e.target as HTMLInputElement).value)} />
         ${formats.length > 1
           ? html`<label
-              >Formato
-              <select aria-label="Formato de imagen" @change=${(e: Event) => (this.format = (e.target as HTMLSelectElement).value)}>
-                <option value="" ?selected=${!this.format}>El de cada capa</option>
+              >${t('export.format')}
+              <select aria-label=${t('service.imageFormat')} @change=${(e: Event) => (this.format = (e.target as HTMLSelectElement).value)}>
+                <option value="" ?selected=${!this.format}>${t('wmts.eachLayerFormat')}</option>
                 ${formats.map((f) => html`<option value=${f} ?selected=${f === this.format}>${f}</option>`)}
               </select></label
             >`
           : nothing}
       </div>
-      <ul aria-label="Capas del servicio">
+      <ul aria-label=${t('service.layers')}>
         ${rows.map((l) => this.renderLayer(c, l))}
       </ul>`;
   }
@@ -245,7 +246,7 @@ export class MeWmtsDialog extends EditorConsumer {
         />
         <span
           >${l.title}<small
-            >${id}${ok ? ` · ${l.formats.join(', ')}` : ` · no se puede mostrar: el servicio no la ofrece en la rejilla de Web Mercator (${l.tileMatrixSets.join(', ') || 'sin rejillas'})`}</small
+            >${id}${ok ? ` · ${l.formats.join(', ')}` : ` · ${t('wmts.noMercator', { grids: l.tileMatrixSets.join(', ') || t('wmts.noGrids') })}`}</small
           ></span
         >
       </label>
@@ -263,8 +264,8 @@ export class MeWmtsDialog extends EditorConsumer {
       this.caps = capabilities;
       this.useProxy = useProxy;
       this.format = '';
-      if (!capabilities.layers.length) this.error = 'El servicio no tiene capas.';
-      else if (!capabilities.layers.some((l) => layerMercatorGrid(capabilities, l))) this.error = 'Ninguna capa del servicio está en la rejilla de Web Mercator (EPSG:3857), la única que puede mostrar el mapa.';
+      if (!capabilities.layers.length) this.error = t('wmts.noLayers');
+      else if (!capabilities.layers.some((l) => layerMercatorGrid(capabilities, l))) this.error = t('wmts.noMercatorLayers');
       // Desde el catálogo: la capa queda elegida y a la vista
       const pick = this.initialLayer;
       if (pick && capabilities.layers.some((l) => l.identifier === pick && layerMercatorGrid(capabilities, l))) {

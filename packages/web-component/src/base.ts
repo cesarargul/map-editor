@@ -1,5 +1,5 @@
 import { LitElement } from 'lit';
-import type { EditorEvents, MapEditor } from '@map-editor/core';
+import { i18nEvents, type EditorEvents, type MapEditor } from '@map-editor/core';
 
 /**
  * Base para los componentes de interfaz: reciben el editor por propiedad,
@@ -26,14 +26,20 @@ export abstract class EditorConsumer extends LitElement {
     if (changed.has('editor') && this.editor !== this.bound) this.rebind();
   }
 
+  private offLocale: (() => void) | null = null;
+
   override connectedCallback(): void {
     super.connectedCallback();
     if (this.editor && !this.bound) this.rebind();
+    // Repintar al cambiar de idioma
+    this.offLocale ??= i18nEvents.on('locale-changed', () => this.requestUpdate());
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.unbind();
+    this.offLocale?.();
+    this.offLocale = null;
   }
 
   private rebind(): void {

@@ -3,6 +3,7 @@ import { CONNECTOR_MIN_VERSION, connectorDownloads, DEFAULT_CONNECTOR_URL, detec
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
 
 const URL_KEY = 'map-editor:conector:url';
 const SOURCE_URL = 'https://github.com/cesarargul/map-editor/tree/main/connector';
@@ -242,7 +243,7 @@ export class MePostgisDialog extends EditorConsumer {
       return;
     }
     saveUrl(this.client.baseUrl);
-    if (versionBefore(s.version, CONNECTOR_MIN_VERSION)) this.error = `El conector (versión ${s.version}) es antiguo: descarga la versión ${CONNECTOR_MIN_VERSION} o posterior.`;
+    if (versionBefore(s.version, CONNECTOR_MIN_VERSION)) this.error = t('pg.old', { version: s.version, min: CONNECTOR_MIN_VERSION });
     if (s.mode === 'personal' && !this.client.token) {
       this.step = 'pair';
       return;
@@ -267,17 +268,17 @@ export class MePostgisDialog extends EditorConsumer {
 
   override render() {
     if (!this.editor) return nothing;
-    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label="Base de datos PostGIS" @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.postgis')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Base de datos (PostGIS)</h2>
-        <button class="icon" aria-label="Cerrar" @click=${this.close}>${icons.close}</button>
+        <h2>${t('pg.title')}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
-      ${this.step === 'checking' ? html`<p class="muted" role="status">Buscando el conector en ${this.baseUrl}…</p>` : nothing} ${this.step === 'missing' ? this.renderMissing() : nothing}
+      ${this.step === 'checking' ? html`<p class="muted" role="status">${t('pg.checking', { url: this.baseUrl })}</p>` : nothing} ${this.step === 'missing' ? this.renderMissing() : nothing}
       ${this.step === 'pair' ? this.renderPair() : nothing} ${this.step === 'connections' ? this.renderConnections() : nothing}
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
       <footer>
-        <span class="muted">${this.status ? html`<small>Conector ${this.status.version} · modo ${this.status.mode} · ${this.client.baseUrl}</small>` : nothing}</span>
-        <button class="outline" @click=${this.close}>Cerrar</button>
+        <span class="muted">${this.status ? html`<small>${t('pg.status', { version: this.status.version, mode: this.status.mode })} · ${this.client.baseUrl}</small>` : nothing}</span>
+        <button class="outline" @click=${this.close}>${t('common.close')}</button>
       </footer>
     </div>`;
   }
@@ -287,37 +288,37 @@ export class MePostgisDialog extends EditorConsumer {
     const downloads = connectorDownloads();
     const local = this.baseUrl === DEFAULT_CONNECTOR_URL;
     return html`<p>
-        El navegador no puede conectarse directamente a PostgreSQL. Hace falta el <strong>conector PostGIS</strong>, un pequeño programa que ofrece tus tablas al editor
-        ${local ? html`y que no se ha encontrado en este equipo.` : html`y que no responde en <code>${this.baseUrl}</code>.`}
+        ${t('pg.missing.before')} <strong>${t('pg.connector')}</strong>${t('pg.missing.after')}
+        ${local ? t('pg.missing.local') : html`${t('pg.missing.remote')} <code>${this.baseUrl}</code>.`}
       </p>
       ${mobile
-        ? html`<p class="muted">Desde el móvil no se puede ejecutar el conector. Usa el editor en un ordenador con el conector instalado, o escribe abajo la dirección del conector de tu equipo de trabajo (modo equipo, con HTTPS).</p>`
-        : html`<h3>1. Descárgalo y ábrelo</h3>
+        ? html`<p class="muted">${t('pg.mobile')}</p>`
+        : html`<h3>${t('pg.step1')}</h3>
             <div class="downloads">
               ${downloads.map((d) => html`<a href=${d.url} class=${d.os === this.os ? 'mine' : ''} download>${icons.download} ${d.label}</a>`)}
             </div>
             <details>
-              <summary>Avisos al abrirlo (los ejecutables aún no están firmados)</summary>
-              <p>Windows: si SmartScreen lo bloquea, pulsa «Más información» → «Ejecutar de todas formas».</p>
-              <p>macOS: dale permiso con <code>chmod +x map-editor-pg-macos-*</code> y <code>xattr -d com.apple.quarantine map-editor-pg-macos-*</code>, o clic derecho → Abrir.</p>
-              <p>Linux: <code>chmod +x map-editor-pg-linux-*</code> y ejecútalo.</p>
+              <summary>${t('pg.warnings')}</summary>
+              <p>${t('pg.windows')}</p>
+              <p>${t('pg.macos.before')} <code>chmod +x map-editor-pg-macos-*</code> ${t('pg.and')} <code>xattr -d com.apple.quarantine map-editor-pg-macos-*</code>${t('pg.macos.after')}</p>
+              <p>Linux: <code>chmod +x map-editor-pg-linux-*</code> ${t('pg.linux.after')}</p>
             </details>
             <details>
-              <summary>Otras formas: Node.js o Docker</summary>
+              <summary>${t('pg.other')}</summary>
               <pre>npx map-editor-pg</pre>
               <pre>docker run --rm -p 127.0.0.1:47800:47800 ghcr.io/cesarargul/map-editor-pg</pre>
-              <p>Código fuente e instrucciones del modo equipo: <a href=${SOURCE_URL} target="_blank" rel="noopener">connector/</a>.</p>
+              <p>${t('pg.source')} <a href=${SOURCE_URL} target="_blank" rel="noopener">connector/</a>.</p>
             </details>
-            <h3>2. Déjalo abierto y comprueba de nuevo</h3>`}
+            <h3>${t('pg.step2')}</h3>`}
       <div class="row">
-        <input type="url" inputmode="url" aria-label="Dirección del conector" .value=${this.baseUrl} @input=${(e: Event) => (this.baseUrl = (e.target as HTMLInputElement).value.trim())} @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && void this.check()} />
-        <button class="primary" @click=${() => void this.check()}>Comprobar de nuevo</button>
+        <input type="url" inputmode="url" aria-label=${t('pg.address')} .value=${this.baseUrl} @input=${(e: Event) => (this.baseUrl = (e.target as HTMLInputElement).value.trim())} @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && void this.check()} />
+        <button class="primary" @click=${() => void this.check()}>${t('pg.recheck')}</button>
       </div>
-      <small>Por defecto, el conector de este equipo (${DEFAULT_CONNECTOR_URL}). Para un conector compartido en red, escribe su dirección (p. ej. https://conector.mi-empresa.es).</small>`;
+      <small>${t('pg.address.hint', { url: DEFAULT_CONNECTOR_URL })}</small>`;
   }
 
   private renderPair() {
-    return html`<p>El conector está en marcha. Para que solo tus navegadores puedan usarlo, escribe el <strong>código de emparejamiento</strong> que muestra su ventana (solo se pide una vez en cada navegador).</p>
+    return html`<p>${t('pg.pair.before')} <strong>${t('pg.pair.code')}</strong> ${t('pg.pair.after')}</p>
       <form
         @submit=${async (e: Event) => {
           e.preventDefault();
@@ -328,51 +329,51 @@ export class MePostgisDialog extends EditorConsumer {
           });
         }}
       >
-        <input class="code" name="codigo" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" aria-label="Código de emparejamiento" required />
-        <button class="primary" type="submit" ?disabled=${this.working}>Emparejar</button>
+        <input class="code" name="codigo" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" aria-label=${t('pg.pair.codeLabel')} required />
+        <button class="primary" type="submit" ?disabled=${this.working}>${t('pg.pair')}</button>
       </form>`;
   }
 
   private renderConnections() {
     const sel = this.connections.find((c) => c.id === this.selected);
     return html`${this.connections.length
-        ? html`<ul aria-label="Conexiones">
+        ? html`<ul aria-label=${t('pg.connections')}>
             ${this.connections.map(
               (c) => html`<li>
                 <label>
                   <input type="radio" name="conexion" .checked=${c.id === this.selected} @change=${() => (this.selected = c.id)} />
-                  <span>${c.name}<small>${c.host}:${c.port}/${c.database}${c.ssl ? ' · SSL' : ''}${c.fixed ? ' · definida por el administrador' : ''}</small></span>
+                  <span>${c.name}<small>${c.host}:${c.port}/${c.database}${c.ssl ? ' · SSL' : ''}${c.fixed ? ` · ${t('pg.fixed')}` : ''}</small></span>
                 </label>
-                ${this.editable && !c.fixed ? html`<button class="icon" aria-label=${`Borrar la conexión ${c.name}`} title="Borrar" @click=${() => this.removeConnection(c)}>${icons.trash}</button>` : nothing}
+                ${this.editable && !c.fixed ? html`<button class="icon" aria-label=${t('pg.delete.label', { name: c.name })} title=${t('pg.delete')} @click=${() => this.removeConnection(c)}>${icons.trash}</button>` : nothing}
               </li>`,
             )}
           </ul>`
-        : html`<p class="muted">${this.editable ? 'Aún no hay conexiones: añade la primera.' : 'El conector no tiene conexiones definidas. Pide a quien lo administra que las añada.'}</p>`}
-      ${this.editable && !this.adding ? html`<div><button class="outline" @click=${() => (this.adding = true)}>${icons.plus} Añadir conexión</button></div>` : nothing}
+        : html`<p class="muted">${t(this.editable ? 'pg.noConnections' : 'pg.noConnections.fixed')}</p>`}
+      ${this.editable && !this.adding ? html`<div><button class="outline" @click=${() => (this.adding = true)}>${icons.plus} ${t('pg.add')}</button></div>` : nothing}
       ${this.adding ? this.renderAdd() : nothing}
       ${sel && !this.adding
-        ? html`<h3>Iniciar sesión en «${sel.name}»</h3>
+        ? html`<h3>${t('pg.login', { name: sel.name })}</h3>
             <form @submit=${(e: Event) => this.login(e, sel)}>
-              <label>Usuario <input name="usuario" autocomplete="username" required /></label>
-              <label>Contraseña <input name="contrasena" type="password" autocomplete="current-password" /></label>
-              <button class="primary" type="submit" ?disabled=${this.working}>${this.working ? 'Conectando…' : 'Conectar'}</button>
+              <label>${t('pg.user')} <input name="usuario" autocomplete="username" required /></label>
+              <label>${t('pg.password')} <input name="contrasena" type="password" autocomplete="current-password" /></label>
+              <button class="primary" type="submit" ?disabled=${this.working}>${t(this.working ? 'service.connecting' : 'service.connect')}</button>
             </form>
-            <small>Se usan tus permisos de PostgreSQL: verás las tablas con geometría que puedas leer. La contraseña no se guarda en el navegador.</small>`
+            <small>${t('pg.login.hint')}</small>`
         : nothing}`;
   }
 
   private renderAdd() {
-    return html`<h3>Nueva conexión</h3>
+    return html`<h3>${t('pg.new')}</h3>
       <form @submit=${this.add}>
-        <label>Nombre <input name="nombre" placeholder="Opcional" /></label>
-        <label>Servidor <input name="host" value="localhost" required autocapitalize="off" /></label>
-        <label style="flex: 0 1 90px">Puerto <input name="puerto" type="number" min="1" max="65535" value="5432" required /></label>
-        <label>Base de datos <input name="baseDeDatos" required autocapitalize="off" /></label>
+        <label>${t('pg.name')} <input name="nombre" placeholder=${t('pg.optional')} /></label>
+        <label>${t('pg.server')} <input name="host" value="localhost" required autocapitalize="off" /></label>
+        <label style="flex: 0 1 90px">${t('pg.port')} <input name="puerto" type="number" min="1" max="65535" value="5432" required /></label>
+        <label>${t('pg.database')} <input name="baseDeDatos" required autocapitalize="off" /></label>
         <label class="check"><input name="ssl" type="checkbox" /> SSL</label>
-        <button class="primary" type="submit" ?disabled=${this.working}>Guardar</button>
-        ${this.connections.length ? html`<button class="outline" type="button" @click=${() => (this.adding = false)}>Cancelar</button>` : nothing}
+        <button class="primary" type="submit" ?disabled=${this.working}>${t('common.save')}</button>
+        ${this.connections.length ? html`<button class="outline" type="button" @click=${() => (this.adding = false)}>${t('common.cancel')}</button>` : nothing}
       </form>
-      <small>El servidor es el que ve el conector: «localhost» si PostgreSQL está en el mismo equipo que el conector.</small>`;
+      <small>${t('pg.server.hint')}</small>`;
   }
 
   private add = async (e: Event) => {
@@ -388,7 +389,7 @@ export class MePostgisDialog extends EditorConsumer {
   };
 
   private async removeConnection(c: ConnectorConnection): Promise<void> {
-    if (!confirm(`¿Borrar la conexión «${c.name}»?`)) return;
+    if (!confirm(t('pg.delete.confirm', { name: c.name }))) return;
     await this.run(async () => {
       await this.client.removeConnection(c.id);
       await this.loadConnections();
@@ -420,4 +421,4 @@ export class MePostgisDialog extends EditorConsumer {
   private close = () => this.fire('me-close-dialog');
 }
 
-const message = (err: unknown) => (err instanceof Error ? (err.name === 'TypeError' ? 'No se puede contactar con el conector. ¿Sigue abierto?' : err.message) : String(err));
+const message = (err: unknown) => (err instanceof Error ? (err.name === 'TypeError' ? t('pg.unreachable') : err.message) : String(err));

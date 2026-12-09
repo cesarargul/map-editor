@@ -1,16 +1,17 @@
 import { css, html, nothing, svg } from 'lit';
 import type { GeometryKind, LayerInfo, LayerStyle, LineDash } from '@map-editor/core';
-import { SUPPORTED_EXTENSIONS } from '@map-editor/core';
+import { formatNumber, SUPPORTED_EXTENSIONS } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
+import { t, type UiKey } from '../i18n/index.js';
 
 /** Texto comparable: minúsculas y sin tildes (para filtrar «via» y encontrar «Vía»). */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-const KIND_LABEL: Record<GeometryKind, string> = { Point: 'Puntos', LineString: 'Líneas', Polygon: 'Polígonos', Mixed: 'Mixta' };
+const kindLabel = (k: GeometryKind) => t(`layers.kind.${k}` as UiKey);
 
-const DASH_LABEL: Record<LineDash, string> = { solid: 'Continuo', dashed: 'Discontinuo', dotted: 'Punteado', dashdot: 'Raya y punto' };
+const DASHES: LineDash[] = ['solid', 'dashed', 'dotted', 'dashdot'];
 /** Mismo patrón que en el mapa (múltiplos del grosor, con extremos redondeados). */
 const DASH: Record<LineDash, number[]> = { solid: [], dashed: [2, 3], dotted: [0, 2], dashdot: [3, 3, 0, 3] };
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -267,29 +268,29 @@ export class MeLayerPanel extends EditorConsumer {
     const shown = q ? layers.filter((l) => fold(l.name).includes(q)) : layers;
     return html`
       <header>
-        <h3>Capas${q ? ` (${shown.length} de ${layers.length})` : ''}</h3>
+        <h3>${q ? t('layers.titleFiltered', { shown: shown.length, total: layers.length }) : t('layers.title')}</h3>
         <!-- Un botón por cada forma de añadir capas -->
         <div class="tools">
-          <button class="icon" title="Nueva capa" aria-label="Nueva capa" @click=${() => (this.creating = !this.creating)}>${icons.plus}</button>
-          <button class="icon" title="Abrir archivos" aria-label="Abrir archivos" @click=${() => this.renderRoot.querySelector<HTMLInputElement>('input[type=file]')!.click()}>${icons.upload}</button>
-          <button class="icon" title="Añadir servicio WMS" aria-label="Añadir servicio WMS" @click=${() => this.fire('me-open-wms')}>${icons.globe}</button>
-          <button class="icon" title="Añadir servicio WMTS" aria-label="Añadir servicio WMTS" @click=${() => this.fire('me-open-wmts')}>${icons.tiles}</button>
-          <button class="icon" title="Servicio OGC API Features" aria-label="Servicio OGC API Features" @click=${() => this.fire('me-open-ogc')}>${icons.cloud}</button>
-          <button class="icon" title="Base de datos PostGIS" aria-label="Base de datos PostGIS" @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
-          <button class="icon" title="Catálogo de servicios" aria-label="Catálogo de servicios" @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
+          <button class="icon" title=${t('layers.new')} aria-label=${t('layers.new')} @click=${() => (this.creating = !this.creating)}>${icons.plus}</button>
+          <button class="icon" title=${t('layers.open')} aria-label=${t('layers.open')} @click=${() => this.renderRoot.querySelector<HTMLInputElement>('input[type=file]')!.click()}>${icons.upload}</button>
+          <button class="icon" title=${t('layers.addWms')} aria-label=${t('layers.addWms')} @click=${() => this.fire('me-open-wms')}>${icons.globe}</button>
+          <button class="icon" title=${t('layers.addWmts')} aria-label=${t('layers.addWmts')} @click=${() => this.fire('me-open-wmts')}>${icons.tiles}</button>
+          <button class="icon" title=${t('layers.ogc')} aria-label=${t('layers.ogc')} @click=${() => this.fire('me-open-ogc')}>${icons.cloud}</button>
+          <button class="icon" title=${t('layers.postgis')} aria-label=${t('layers.postgis')} @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
+          <button class="icon" title=${t('layers.catalog')} aria-label=${t('layers.catalog')} @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
         </div>
         <input type="file" multiple accept=${SUPPORTED_EXTENSIONS.map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
       ${this.creating
         ? html`<div class="create">
             ${(['Point', 'LineString', 'Polygon'] as const).map(
-              (k) => html`<button class="outline" @click=${() => this.create(k)}>${KIND_LABEL[k]}</button>`,
+              (k) => html`<button class="outline" @click=${() => this.create(k)}>${kindLabel(k)}</button>`,
             )}
           </div>`
         : nothing}
       ${layers.length ? this.renderFilter() : nothing}
       <div class="scroll">
-        ${layers.length && !shown.length ? html`<p class="empty muted">Ninguna capa coincide con «${this.filter.trim()}».</p>` : nothing}
+        ${layers.length && !shown.length ? html`<p class="empty muted">${t('layers.noMatch', { filter: this.filter.trim() })}</p>` : nothing}
       ${shown.length
         ? html`<ul>
             ${shown.map((l) => {
@@ -299,7 +300,7 @@ export class MeLayerPanel extends EditorConsumer {
           </ul>`
         : layers.length
           ? nothing
-          : html`<p class="empty muted">Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o usa los botones de arriba: nueva capa, abrir archivos, servicio WMS o WMTS, OGC API Features, base de datos PostGIS o catálogo de servicios.</p>`}
+          : html`<p class="empty muted">${t('layers.empty')}</p>`}
         ${this.renderDefaultZ(layers.find((l) => l.id === active))} ${this.renderRasters(q)}
       </div>
     `;
@@ -311,20 +312,20 @@ export class MeLayerPanel extends EditorConsumer {
     const all = ed.getRasterLayers().slice().reverse();
     const rasters = q ? all.filter((r) => fold(r.title).includes(q)) : all;
     if (!rasters.length) return nothing;
-    return html`<h4 class="sub">Servicios WMS / WMTS</h4>
+    return html`<h4 class="sub">${t('layers.rasters')}</h4>
       <ul class="rasters">
         ${rasters.map(
           (r) => {
             // «WMS» o «WMTS» en textos y etiquetas
             const k = r.kind.toUpperCase();
             return html`<li data-raster=${r.id} data-kind=${r.kind}>
-            <button class="icon" title=${r.visible ? 'Ocultar' : 'Mostrar'} aria-label=${r.visible ? `Ocultar capa ${k}` : `Mostrar capa ${k}`} @click=${() => ed.updateRasterLayer(r.id, { visible: !r.visible })}>
+            <button class="icon" title=${t(r.visible ? 'layers.hide' : 'layers.show')} aria-label=${t(r.visible ? 'layers.raster.hide' : 'layers.raster.show', { kind: k })} @click=${() => ed.updateRasterLayer(r.id, { visible: !r.visible })}>
               ${r.visible ? icons.eye : icons.eyeOff}
             </button>
             <span class="wms-icon" aria-hidden="true">${r.kind === 'wmts' ? icons.tiles : icons.globe}</span>
             <div class="name" title=${`${r.title} · ${r.serviceTitle ?? ''}`}>
               ${r.title}
-              <small>${k} · ${r.serviceTitle ?? new URL(r.kind === 'wms' ? r.url : r.template).hostname}${r.useProxy ? ' · a través del proxy' : ''}</small>
+              <small>${k} · ${r.serviceTitle ?? new URL(r.kind === 'wms' ? r.url : r.template).hostname}${r.useProxy ? ` · ${t('layers.raster.proxy')}` : ''}</small>
             </div>
             <div class="actions">
               <input
@@ -333,16 +334,16 @@ export class MeLayerPanel extends EditorConsumer {
                 max="1"
                 step="0.05"
                 .value=${String(r.opacity)}
-                title=${`Opacidad ${Math.round(r.opacity * 100)} %`}
-                aria-label=${`Opacidad de la capa ${k}`}
+                title=${t('layers.raster.opacityValue', { value: Math.round(r.opacity * 100) })}
+                aria-label=${t('layers.raster.opacity', { kind: k })}
                 @input=${(e: Event) => ed.updateRasterLayer(r.id, { opacity: Number((e.target as HTMLInputElement).value) })}
               />
-              <button title="Subir" aria-label=${`Subir capa ${k}`} ?disabled=${all.indexOf(r) === 0} @click=${() => ed.moveRasterLayer(r.id, 1)}>${icons.up}</button>
-              <button title="Bajar" aria-label=${`Bajar capa ${k}`} ?disabled=${all.indexOf(r) === all.length - 1} @click=${() => ed.moveRasterLayer(r.id, -1)}>${icons.down}</button>
-              ${r.bbox ? html`<button title="Zoom a la capa" aria-label=${`Zoom a la capa ${k}`} @click=${() => ed.zoomToRasterLayer(r.id)}>${icons.zoom}</button>` : nothing}
-              <button title="Quitar capa" aria-label=${`Quitar capa ${k}`} @click=${() => ed.removeRasterLayer(r.id)}>${icons.close}</button>
+              <button title=${t('layers.up')} aria-label=${t('layers.raster.up', { kind: k })} ?disabled=${all.indexOf(r) === 0} @click=${() => ed.moveRasterLayer(r.id, 1)}>${icons.up}</button>
+              <button title=${t('layers.down')} aria-label=${t('layers.raster.down', { kind: k })} ?disabled=${all.indexOf(r) === all.length - 1} @click=${() => ed.moveRasterLayer(r.id, -1)}>${icons.down}</button>
+              ${r.bbox ? html`<button title=${t('layers.zoom')} aria-label=${t('layers.raster.zoom', { kind: k })} @click=${() => ed.zoomToRasterLayer(r.id)}>${icons.zoom}</button>` : nothing}
+              <button title=${t('layers.remove')} aria-label=${t('layers.raster.remove', { kind: k })} @click=${() => ed.removeRasterLayer(r.id)}>${icons.close}</button>
             </div>
-            ${r.legendUrl && r.visible ? html`<img class="legend" src=${r.legendUrl} alt=${`Leyenda de ${r.title}`} loading="lazy" />` : nothing}
+            ${r.legendUrl && r.visible ? html`<img class="legend" src=${r.legendUrl} alt=${t('layers.raster.legend', { title: r.title })} loading="lazy" />` : nothing}
           </li>`;
           },
         )}
@@ -354,8 +355,8 @@ export class MeLayerPanel extends EditorConsumer {
     return html`<div class="filter" role="search">
       <input
         type="search"
-        placeholder="Filtrar capas por nombre"
-        aria-label="Filtrar capas por nombre"
+        placeholder=${t('layers.filter')}
+        aria-label=${t('layers.filter')}
         enterkeyhint="search"
         autocomplete="off"
         .value=${this.filter}
@@ -370,8 +371,8 @@ export class MeLayerPanel extends EditorConsumer {
       ${this.filter
         ? html`<button
             class="icon clear"
-            title="Limpiar el filtro"
-            aria-label="Limpiar el filtro"
+            title=${t('layers.filter.clear')}
+            aria-label=${t('layers.filter.clear')}
             @click=${() => {
               this.filter = '';
               this.renderRoot.querySelector<HTMLInputElement>('.filter input')?.focus();
@@ -386,12 +387,12 @@ export class MeLayerPanel extends EditorConsumer {
   /** Cota de los vértices nuevos que no se enganchan a nada (solo en la capa activa si es 3D). */
   private renderDefaultZ(layer: LayerInfo | undefined) {
     if (!layer?.source.hasZ || !layer.editable) return nothing;
-    return html`<label class="defz" title="Z de los vértices nuevos que no se enganchan a ningún elemento con cota">
-      Z por defecto
+    return html`<label class="defz" title=${t('layers.defaultZ.title')}>
+      ${t('layers.defaultZ')}
       <input
         type="number"
         step="any"
-        aria-label="Z por defecto de los vértices nuevos"
+        aria-label=${t('layers.defaultZ.label')}
         .value=${String(layer.defaultZ)}
         @change=${(e: Event) => {
           const v = Number((e.target as HTMLInputElement).value);
@@ -408,13 +409,13 @@ export class MeLayerPanel extends EditorConsumer {
     const pending = ch.new + ch.modified + ch.deleted;
     const crs = l.source.crs + (l.source.crsGuessed ? ' (supuesto)' : '');
     return html`<li class=${active ? 'active' : ''}>
-      <button class="icon" title=${l.visible ? 'Ocultar' : 'Mostrar'} aria-label=${l.visible ? 'Ocultar capa' : 'Mostrar capa'} @click=${() => ed.setLayerVisible(l.id, !l.visible)}>
+      <button class="icon" title=${t(l.visible ? 'layers.hide' : 'layers.show')} aria-label=${t(l.visible ? 'layers.hideLayer' : 'layers.showLayer')} @click=${() => ed.setLayerVisible(l.id, !l.visible)}>
         ${l.visible ? icons.eye : icons.eyeOff}
       </button>
       <button
         class="symbol"
-        title="Estilo de la capa"
-        aria-label="Estilo de la capa"
+        title=${t('layers.style')}
+        aria-label=${t('layers.style')}
         aria-expanded=${this.styling === l.id ? 'true' : 'false'}
         @click=${() => this.toggleStyle(l.id)}
       >
@@ -436,33 +437,33 @@ export class MeLayerPanel extends EditorConsumer {
             />`
           : html`${l.name}`}
         <small>
-          ${KIND_LABEL[l.geometryKind]} · ${count} ${l.source.hasZ ? '· 3D' : ''} · ${l.source.crs}
-          ${l.source.format === 'ogcapi' ? html`· <span title=${`Colección «${String(l.source.formatOptions?.['collection'] ?? '')}» de ${String(l.source.formatOptions?.['service'] ?? '')}`}>OGC API</span>` : nothing}
-          ${ch.new ? html`<span class="badge new" title="Nuevas">+${ch.new}</span>` : nothing}
-          ${ch.modified ? html`<span class="badge modified" title="Modificadas">~${ch.modified}</span>` : nothing}
-          ${ch.deleted ? html`<span class="badge deleted" title="Borradas">−${ch.deleted}</span>` : nothing}
+          ${kindLabel(l.geometryKind)} · ${formatNumber(count)} ${l.source.hasZ ? '· 3D' : ''} · ${l.source.crs}
+          ${l.source.format === 'ogcapi' ? html`· <span title=${t('layers.ogcCollection', { collection: String(l.source.formatOptions?.['collection'] ?? ''), service: String(l.source.formatOptions?.['service'] ?? '') })}>OGC API</span>` : nothing}
+          ${ch.new ? html`<span class="badge new" title=${t('layers.badge.new')}>+${ch.new}</span>` : nothing}
+          ${ch.modified ? html`<span class="badge modified" title=${t('layers.badge.modified')}>~${ch.modified}</span>` : nothing}
+          ${ch.deleted ? html`<span class="badge deleted" title=${t('layers.badge.deleted')}>−${ch.deleted}</span>` : nothing}
         </small>
       </div>
       <div class="actions">
-        <button title="Subir" aria-label="Subir capa" ?disabled=${top} @click=${() => this.move(l.id, 1)}>${icons.up}</button>
-        <button title="Bajar" aria-label="Bajar capa" ?disabled=${bottom} @click=${() => this.move(l.id, -1)}>${icons.down}</button>
-        <button title="Zoom a la capa" aria-label="Zoom a la capa" @click=${() => ed.zoomToLayer(l.id)}>${icons.zoom}</button>
-        <button title=${l.editable ? 'Bloquear edición' : 'Permitir edición'} aria-label="Bloquear edición" @click=${() => ed.updateLayer(l.id, { editable: !l.editable })}>
+        <button title=${t('layers.up')} aria-label=${t('layers.upLayer')} ?disabled=${top} @click=${() => this.move(l.id, 1)}>${icons.up}</button>
+        <button title=${t('layers.down')} aria-label=${t('layers.downLayer')} ?disabled=${bottom} @click=${() => this.move(l.id, -1)}>${icons.down}</button>
+        <button title=${t('layers.zoom')} aria-label=${t('layers.zoom')} @click=${() => ed.zoomToLayer(l.id)}>${icons.zoom}</button>
+        <button title=${t(l.editable ? 'layers.lock' : 'layers.unlock')} aria-label=${t('layers.lock')} @click=${() => ed.updateLayer(l.id, { editable: !l.editable })}>
           ${l.editable ? icons.unlock : icons.lock}
         </button>
         ${ed.canSaveToSource(l.id)
           ? html`<button
               class="save"
-              title=${pending ? `Guardar ${pending} cambio${pending === 1 ? '' : 's'} en la base de datos` : 'Sin cambios que guardar en la base de datos'}
-              aria-label="Guardar en la base de datos"
+              title=${pending ? t('layers.save.pending', { count: pending }) : t('layers.save.none')}
+              aria-label=${t('layers.save')}
               ?disabled=${!pending}
               @click=${() => this.saveToSource(l)}
             >
               ${icons.save}
             </button>`
           : nothing}
-        <button title="Descargar" aria-label="Descargar capa" @click=${() => this.fire('me-open-export', { layerId: l.id })}>${icons.download}</button>
-        <button title="Quitar capa" aria-label="Quitar capa" @click=${() => this.removeLayer(l)}>${icons.close}</button>
+        <button title=${t('layers.download')} aria-label=${t('layers.downloadLayer')} @click=${() => this.fire('me-open-export', { layerId: l.id })}>${icons.download}</button>
+        <button title=${t('layers.remove')} aria-label=${t('layers.remove')} @click=${() => this.removeLayer(l)}>${icons.close}</button>
       </div>
       ${this.styling === l.id ? this.renderStyle(l) : nothing}
     </li>`;
@@ -487,27 +488,27 @@ export class MeLayerPanel extends EditorConsumer {
       html`<label
         ><span>${label}</span><input type="range" aria-label=${label} min=${min} max=${max} step=${step} .value=${String(v)} @input=${(e: Event) => on(num(e))} /><output>${fmt(v)}</output></label
       >`;
-    const opacityLabel = { Point: 'Opacidad', LineString: 'Opacidad', Polygon: 'Opacidad del contorno', Mixed: 'Opacidad de líneas y puntos' }[kind];
-    return html`<div class="style" role="group" aria-label=${`Estilo de ${l.name}`}>
-      ${color(kind === 'Polygon' ? 'Relleno' : 'Color', st.color, (color) => set({ color }))}
-      ${poly ? range('Opacidad del relleno', st.fillOpacity, 0, 1, 0.05, pct, (fillOpacity) => set({ fillOpacity })) : nothing}
-      ${poly ? color('Contorno', st.strokeColor ?? st.color, (strokeColor) => set({ strokeColor })) : nothing}
+    const opacityLabel = t(`style.opacity.${kind}` as UiKey);
+    return html`<div class="style" role="group" aria-label=${t('style.of', { name: l.name })}>
+      ${color(t(kind === 'Polygon' ? 'style.fill' : 'style.color'), st.color, (color) => set({ color }))}
+      ${poly ? range(t('style.fillOpacity'), st.fillOpacity, 0, 1, 0.05, pct, (fillOpacity) => set({ fillOpacity })) : nothing}
+      ${poly ? color(t('style.stroke'), st.strokeColor ?? st.color, (strokeColor) => set({ strokeColor })) : nothing}
       ${poly || lines
-        ? html`${range(lines ? 'Grosor de línea' : 'Grosor del contorno', st.lineWidth, lines ? 0.5 : 0, 12, 0.5, px, (lineWidth) => set({ lineWidth }))}
+        ? html`${range(t(lines ? 'style.lineWidth' : 'style.strokeWidth'), st.lineWidth, lines ? 0.5 : 0, 12, 0.5, px, (lineWidth) => set({ lineWidth }))}
             <label
-              ><span>Trazo</span
-              ><select aria-label="Trazo" @change=${(e: Event) => set({ lineDash: value(e) as LineDash })}>
-                ${(Object.keys(DASH_LABEL) as LineDash[]).map((d) => html`<option value=${d} ?selected=${st.lineDash === d}>${DASH_LABEL[d]}</option>`)}
+              ><span>${t('style.dash')}</span
+              ><select aria-label=${t('style.dash')} @change=${(e: Event) => set({ lineDash: value(e) as LineDash })}>
+                ${DASHES.map((d) => html`<option value=${d} ?selected=${st.lineDash === d}>${t(`style.dash.${d}` as UiKey)}</option>`)}
               </select><span></span
             ></label>`
         : nothing}
       ${range(opacityLabel, st.opacity, 0.05, 1, 0.05, pct, (opacity) => set({ opacity }))}
       ${points
-        ? html`${range('Tamaño del punto', st.pointRadius * 2, 2, 40, 1, px, (d) => set({ pointRadius: d / 2 }))}
-          ${color('Borde del punto', st.pointStrokeColor, (pointStrokeColor) => set({ pointStrokeColor }))}
-          ${range('Grosor del borde', st.pointStrokeWidth, 0, 6, 0.5, px, (pointStrokeWidth) => set({ pointStrokeWidth }))}`
+        ? html`${range(t('style.pointSize'), st.pointRadius * 2, 2, 40, 1, px, (d) => set({ pointRadius: d / 2 }))}
+          ${color(t('style.pointStroke'), st.pointStrokeColor, (pointStrokeColor) => set({ pointStrokeColor }))}
+          ${range(t('style.pointStrokeWidth'), st.pointStrokeWidth, 0, 6, 0.5, px, (pointStrokeWidth) => set({ pointStrokeWidth }))}`
         : nothing}
-      <button class="outline close" @click=${() => (this.styling = null)}>Cerrar</button>
+      <button class="outline close" @click=${() => (this.styling = null)}>${t('common.close')}</button>
     </div>`;
   }
 
@@ -527,9 +528,8 @@ export class MeLayerPanel extends EditorConsumer {
   };
 
   private create(kind: Exclude<GeometryKind, 'Mixed'>) {
-    const name = { Point: 'Puntos', LineString: 'Líneas', Polygon: 'Polígonos' }[kind];
     const n = (this.editor?.getLayers().length ?? 0) + 1;
-    this.editor?.createLayer(`${name} ${n}`, kind);
+    this.editor?.createLayer(`${kindLabel(kind)} ${n}`, kind);
     this.editor?.setTool(kind === 'Point' ? 'draw-point' : kind === 'LineString' ? 'draw-line' : 'draw-polygon');
     this.creating = false;
   }
@@ -547,8 +547,8 @@ export class MeLayerPanel extends EditorConsumer {
   private async saveToSource(l: LayerInfo) {
     const ed = this.editor!;
     const ch = ed.store.changeSummary(l.id);
-    const parts = [ch.new && `${ch.new} nueva${ch.new === 1 ? '' : 's'}`, ch.modified && `${ch.modified} modificada${ch.modified === 1 ? '' : 's'}`, ch.deleted && `${ch.deleted} borrada${ch.deleted === 1 ? '' : 's'}`].filter(Boolean);
-    if (!confirm(`¿Guardar en la base de datos los cambios de «${l.name}» (${parts.join(', ')})?\n\nDespués no se podrán deshacer desde el editor.`)) return;
+    const parts = [ch.new && t('changes.new', { count: ch.new }), ch.modified && t('changes.modified', { count: ch.modified }), ch.deleted && t('changes.deleted', { count: ch.deleted })].filter(Boolean);
+    if (!confirm(t('layers.save.confirm', { name: l.name, changes: parts.join(', ') }))) return;
     try {
       await ed.saveToSource(l.id);
     } catch (err) {
@@ -559,7 +559,7 @@ export class MeLayerPanel extends EditorConsumer {
   private removeLayer(l: LayerInfo) {
     const ch = this.editor!.store.changeSummary(l.id);
     const pending = ch.new + ch.modified + ch.deleted;
-    if (pending && !confirm(`La capa "${l.name}" tiene ${pending} cambios sin ${this.editor!.canSaveToSource(l.id) ? 'guardar' : 'descargar'}. ¿Quitarla igualmente?`)) return;
+    if (pending && !confirm(t(this.editor!.canSaveToSource(l.id) ? 'layers.remove.unsaved' : 'layers.remove.undownloaded', { name: l.name, count: pending }))) return;
     this.editor!.removeLayer(l.id);
   }
 }
