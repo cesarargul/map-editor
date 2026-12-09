@@ -45,6 +45,33 @@ import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
 import { i18nEvents } from './i18n.js';
 
+/** Colocación de las capas cargadas: por tipo de geometría o en el orden de carga. */
+export type LayerOrderMode = 'geometry' | 'load';
+
+/** Altura de cada tipo de geometría en el orden automático (las de mayor valor, encima). */
+const ORDER_RANK: Record<GeometryKind, number> = { Polygon: 0, Mixed: 1, LineString: 2, Point: 3 };
+
+/**
+ * Orden de dibujo tras añadir capas (la primera, abajo). Cada capa nueva se coloca encima de la más
+ * alta que ya hay de su tipo o de uno inferior (polígonos < mixtas < líneas < puntos), sin mover el
+ * resto: si se han reordenado a mano, se respeta.
+ */
+export function orderByGeometry(layers: ReadonlyArray<Pick<LayerInfo, 'id' | 'geometryKind'>>, added: readonly string[]): string[] {
+  const fresh = new Set(added);
+  const kind = new Map(layers.map((l) => [l.id, l.geometryKind]));
+  const order = layers.filter((l) => !fresh.has(l.id)).map((l) => l.id);
+  for (const id of added) {
+    const k = kind.get(id);
+    if (!k) continue;
+    let at = 0;
+    order.forEach((o, i) => {
+      if (ORDER_RANK[kind.get(o)!] <= ORDER_RANK[k]) at = i + 1;
+    });
+    order.splice(at, 0, id);
+  }
+  return order;
+}
+
 export interface MapEditorOptions {
   container: HTMLElement | string;
   /** Mapa base inicial (por defecto `osm`). */
@@ -74,6 +101,12 @@ export interface MapEditorOptions {
   wmsProxy?: string;
   /** Cuándo usar el proxy: `auto` (si la conexión directa falla; por defecto), `always` o `never`. */
   wmsProxyMode?: 'auto' | 'always' | 'never';
+  /**
+   * Dónde se colocan las capas cargadas (ficheros, colecciones OGC, tablas PostGIS): `geometry` (por
+   * defecto) pone los polígonos abajo, encima las mixtas y las líneas, y arriba los puntos; `load`, en
+   * el orden de carga (la última, arriba). No mueve las capas que ya estaban.
+   */
+  layerOrder?: LayerOrderMode;
   /**
    * URL del worker de MapLibre (`maplibre-gl/dist/maplibre-gl-worker.mjs`). Necesaria cuando la
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
@@ -201,6 +234,7 @@ export class MapEditor {
     this.snapper = new Snapper(normalizeSnapConfig(options.snapping));
     this.wmsProxy = options.wmsProxy?.trim() || null;
     this.wmsProxyMode = options.wmsProxyMode ?? 'auto';
+    if (options.layerOrder) this.setLayerOrderMode(options.layerOrder);
     this.validator = new Validator(normalizeValidationConfig(options.validation));
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
@@ -336,6 +370,25 @@ export class MapEditor {
     this.store.reorderLayers(order);
   }
 
+  private layerOrder: LayerOrderMode = 'geometry';
+
+  /** Dónde se colocan las capas que se carguen a partir de ahora (ver `MapEditorOptions.layerOrder`). */
+  setLayerOrderMode(mode: LayerOrderMode): void {
+    this.layerOrder = mode === 'load' ? 'load' : 'geometry';
+  }
+
+  getLayerOrderMode(): LayerOrderMode {
+    return this.layerOrder;
+  }
+
+  /** Coloca las capas recién cargadas según el modo de orden. */
+  private placeLoaded(ids: string[]): void {
+    if (this.layerOrder !== 'geometry' || !ids.length) return;
+    const layers = this.store.getLayers();
+    const order = orderByGeometry(layers, ids);
+    if (order.some((id, i) => id !== layers[i]?.id)) this.store.reorderLayers(order);
+  }
+
   getActiveLayerId(): string | null {
     return this.activeLayer;
   }
@@ -400,6 +453,7 @@ export class MapEditor {
       added.push(info);
       for (const w of l.warnings) this.message('warning', `${l.name}: ${w}`);
     }
+    this.placeLoaded(added.map((l) => l.id));
     for (const e of errors) this.message('error', `${e.file}: ${e.message}`);
     if (added.length) {
       this.setActiveLayer(added.at(-1)!.id);
@@ -1047,6 +1101,7 @@ export class MapEditor {
         features: imported.features.map((f) => (f.id !== undefined && versions.has(String(f.id)) ? { ...f, version: versions.get(String(f.id))! } : f)),
         ...(imported.fields ? { fields: imported.fields } : {}),
       });
+      this.placeLoaded([info.id]);
       this.setActiveLayer(info.id);
       const n = this.store.featureCount(info.id);
       if (res.truncated) this.message('warning', res.matched != null ? tr('core.ogc.truncated', { title: collection.title, count: n, matched: res.matched }) : tr('core.ogc.truncatedMore', { title: collection.title, count: n }));

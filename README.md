@@ -53,7 +53,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -93,7 +93,7 @@ export class Works {
 }
 ```
 
-The component also has the inputs `lang`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
+The component also has the inputs `lang`, `layerOrder`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
 
 ### Headless core (your own interface)
 
@@ -246,6 +246,7 @@ The book-and-magnifier button opens a search box for public WMS and WMTS layers,
 
 ## Layers panel and styles
 
+- **Automatic drawing order:** loaded layers (files, OGC API Features collections, PostGIS tables) are placed by geometry type, so nothing gets hidden under a polygon: polygons at the bottom, then mixed layers and lines, and points on top. Each new layer goes above the highest existing layer of its type (or a lower one); layers already on the map are never moved, so a manual order is kept. To keep the plain loading order (last loaded on top), use `layer-order="load"` (Angular: `layerOrder`; core: `layerOrder` option or `editor.setLayerOrderMode('load')`). The helper `orderByGeometry(layers, addedIds)` computes the order without a map.
 - A filter box above the list filters layers by name as you type, ignoring case and accents.
 - Each layer shows its **symbol** like a legend: a point, a line or a rectangle with its colours, width and dash. Tapping it opens the style editor; changes are shown immediately and saved with the session.
 

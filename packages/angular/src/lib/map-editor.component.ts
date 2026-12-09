@@ -12,7 +12,7 @@ import {
   type OnInit,
 } from '@angular/core';
 import '@map-editor/web-component';
-import type { EditorEvents, FeatureRef, LayerInfo, MapEditor, MapEditorElement, SnapConfig, ValidationConfig } from '@map-editor/web-component';
+import type { EditorEvents, FeatureRef, LayerInfo, LayerOrderMode, MapEditor, MapEditorElement, SnapConfig, ValidationConfig } from '@map-editor/web-component';
 import { MAP_EDITOR_CONFIG } from './config';
 
 /**
@@ -73,6 +73,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   /** Proxy CORS para servicios WMS y cuándo usarlo (`auto`, `always`, `never`). */
   readonly wmsProxy = input<string>();
   readonly wmsProxyMode = input<'auto' | 'always' | 'never'>();
+  /** Dónde se colocan las capas cargadas: `geometry` (polígonos abajo, puntos arriba; por defecto) o `load`. */
+  readonly layerOrder = input<LayerOrderMode>();
 
   // --- Salidas --------------------------------------------------------------------------------
   readonly ready = output<MapEditor>();
@@ -106,6 +108,10 @@ export class MapEditorComponent implements OnInit, OnDestroy {
       if (this.el && validation) untracked(() => (this.el!.validation = validation));
     });
     effect(() => {
+      const order = this.layerOrder() ?? this.config.layerOrder;
+      if (this.el && order) untracked(() => (this.el!.layerOrder = order));
+    });
+    effect(() => {
       const lang = this.lang() ?? this.config.lang;
       if (this.el) untracked(() => (this.el!.lang = lang ?? ''));
     });
@@ -132,6 +138,7 @@ export class MapEditorComponent implements OnInit, OnDestroy {
     el.workerUrl = this.workerUrl() ?? c.workerUrl ?? '';
     el.wmsProxy = this.wmsProxy() ?? c.wmsProxy ?? '';
     el.wmsProxyMode = this.wmsProxyMode() ?? c.wmsProxyMode ?? 'auto';
+    el.layerOrder = this.layerOrder() ?? c.layerOrder ?? 'geometry';
     const snapping = this.snapping() ?? c.snapping;
     if (snapping) el.snapping = snapping;
     const validation = this.validation() ?? c.validation;

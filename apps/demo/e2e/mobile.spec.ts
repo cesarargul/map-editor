@@ -743,3 +743,31 @@ test('móvil: con servicios WMS, el panel de capas hace scroll hasta la última 
   await expect(page.locator('me-layer-panel li[data-raster]')).toBeInViewport();
   await expect(page.locator('me-layer-panel li').filter({ hasText: 'Capa 1' })).toBeInViewport();
 });
+
+test('móvil: las capas cargadas se ordenan por tipo (polígonos abajo, puntos arriba)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  // Se cargan en el orden «malo»: puntos, líneas y polígonos
+  for (const [sample, n] of [['hidrantes.gpkg', 1], ['red_abastecimiento.geojson', 2], ['parcelas.zip', 3]] as const) {
+    await page.tap(`[data-sample="${sample}"]`);
+    await page.waitForFunction((n) => window.editor.getLayers().length === n, n);
+  }
+  const kinds = () => page.evaluate(() => window.editor.getLayers().map((l) => l.geometryKind));
+  expect(await kinds()).toEqual(['Polygon', 'LineString', 'Point']);
+  // El panel las lista de arriba abajo: puntos, líneas, polígonos
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const names = (await page.locator('me-layer-panel li .name').evaluateAll((els) => els.map((e) => e.getAttribute('title') ?? ''))).map((t) => t.split(' · ')[0]);
+  const order = await page.evaluate(() => window.editor.getLayers().map((l) => l.name).reverse());
+  expect(names.slice(0, 3)).toEqual(order);
+  // Con layer-order="load" se respeta el orden de carga
+  await page.evaluate(() => {
+    for (const l of window.editor.getLayers()) window.editor.removeLayer(l.id);
+    document.querySelector('map-editor')!.setAttribute('layer-order', 'load');
+  });
+  for (const [sample, n] of [['hidrantes.gpkg', 1], ['parcelas.zip', 2]] as const) {
+    await page.tap(`[data-sample="${sample}"]`);
+    await page.waitForFunction((n) => window.editor.getLayers().length === n, n);
+  }
+  expect(await kinds()).toEqual(['Point', 'Polygon']);
+});
+
