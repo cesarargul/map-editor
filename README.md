@@ -1,5 +1,7 @@
 # Map Editor
 
+**Español** · [English](README.en.md)
+
 Editor web de capas vectoriales sobre **MapLibre GL JS**, en **TypeScript**: arrastrar y soltar ficheros, editarlos con snapping configurable (con conectividad 3D por cota Z) y volver a descargarlos en su formato y sistema de referencia originales.
 
 Se distribuye en tres paquetes, para usarlo en Angular o en cualquier otra aplicación:
