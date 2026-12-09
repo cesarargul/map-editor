@@ -771,3 +771,104 @@ test('móvil: las capas cargadas se ordenan por tipo (polígonos abajo, puntos a
   expect(await kinds()).toEqual(['Point', 'Polygon']);
 });
 
+
+test('móvil: buscador de lugares (CartoCiudad, NGBE, Nominatim, coordenadas y referencia catastral)', async ({ page }) => {
+  const json = (body: unknown) => ({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const calls = { candidates: [] as string[], nominatim: 0 };
+  await page.context().route('https://www.cartociudad.es/geocoder/api/geocoder/**', (r) => {
+    const u = new URL(r.request().url());
+    if (u.pathname.endsWith('/candidates')) {
+      const ngbe = u.searchParams.get('no_process') !== 'ngbe';
+      calls.candidates.push(ngbe ? 'ngbe' : 'cartociudad');
+      return r.fulfill(
+        json(
+          ngbe
+            ? [{ id: '9', type: 'ngbe', address: 'Peña Mayor', muni: 'Nava', province: 'Asturias', lat: 43.3, lng: -5.5 }]
+            : [
+                { id: '280790529087', type: 'portal', address: 'MAYOR', tip_via: 'CALLE', portalNumber: 5, muni: 'Madrid', province: 'Madrid', poblacion: 'Madrid', postalCode: '28013', lat: 40.4155, lng: -3.7074 },
+                { id: '123', type: 'callejero', address: 'CALLE MAYOR', tip_via: 'CALLE', muni: 'Alcalá de Henares', province: 'Madrid', poblacion: 'Alcalá de Henares' },
+              ],
+        ),
+      );
+    }
+    return r.fulfill(json({ id: '123', type: 'callejero', geom: 'MULTILINESTRING((-3.37 40.48, -3.365 40.482, -3.36 40.483))' }));
+  });
+  await page.context().route('https://nominatim.openstreetmap.org/**', (r) => {
+    calls.nominatim++;
+    return r.fulfill(json([{ osm_type: 'way', osm_id: 1, lat: '38.71', lon: '-9.14', name: 'Rua Augusta', addresstype: 'road', display_name: 'Rua Augusta, Lisboa, Portugal', boundingbox: ['38.70', '38.72', '-9.15', '-9.13'] }]));
+  });
+  await page.context().route('https://ovc.catastro.meh.es/**', (r) =>
+    r.fulfill({
+      status: 200,
+      headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/xml' },
+      body: `<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:cp="http://inspire.ec.europa.eu/schemas/cp/4.0"><wfs:member><cp:CadastralParcel>
+        <cp:areaValue uom="m2">640</cp:areaValue><cp:geometry><gml:MultiSurface><gml:surfaceMember><gml:Surface><gml:patches><gml:PolygonPatch><gml:exterior><gml:LinearRing>
+        <gml:posList>40.4168 -3.7038 40.4168 -3.7030 40.4174 -3.7030 40.4174 -3.7038 40.4168 -3.7038</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch></gml:patches></gml:Surface></gml:surfaceMember></gml:MultiSurface></cp:geometry>
+        <cp:label>23</cp:label><cp:nationalCadastralReference>9872023VH5797S</cp:nationalCadastralReference></cp:CadastralParcel></wfs:member></wfs:FeatureCollection>`,
+    }),
+  );
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  // Capa de puntos con un campo «nombre», para añadir el lugar encontrado
+  const layerId = await page.evaluate(() => window.editor.createLayer('Lugares', 'Point', { fields: [{ name: 'nombre', type: 'string' }] }).id);
+
+  const search = page.locator('me-search');
+  await search.getByRole('button', { name: 'Buscar un lugar' }).tap();
+  const input = search.getByRole('searchbox');
+  await expect(input).toBeFocused();
+  const vp = page.viewportSize()!.width;
+  const box = (await search.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(vp);
+
+  // Al escribir: CartoCiudad y el NGBE, agrupados; Nominatim no (solo al pulsar Intro)
+  await input.fill('calle mayor');
+  await expect(search.locator('.group')).toHaveText(['CartoCiudad', 'Nomenclátor (NGBE)']);
+  await expect(search.locator('li')).toHaveCount(3);
+  await expect(search.locator('li').first()).toContainText('Calle Mayor 5');
+  await expect(search.locator('li').first()).toContainText('Portal o punto kilométrico · 28013 Madrid');
+  await expect(search).toContainText('Pulsa Intro para buscar también en OpenStreetMap.');
+  expect(calls.candidates.sort()).toEqual(['cartociudad', 'ngbe']);
+  expect(calls.nominatim).toBe(0);
+
+  // Una calle: se pide su geometría, se dibuja y se encuadra
+  await search.locator('li button', { hasText: 'Alcalá de Henares' }).tap();
+  await expect(search.locator('.card')).toContainText('Calle Mayor');
+  await expect.poll(() => page.evaluate(() => window.editor.getSearchResult()?.geometry?.type)).toBe('MultiLineString');
+  await expect.poll(() => page.evaluate(() => window.editor.map.getCenter().lng)).toBeCloseTo(-3.365, 2);
+
+  // Un portal: se añade como punto a la capa activa, con su nombre
+  await input.tap();
+  await search.locator('li button', { hasText: 'Calle Mayor 5' }).tap();
+  await search.getByRole('button', { name: 'Añadir como punto' }).tap();
+  const added = await page.evaluate((id) => window.editor.store.getFeatures(id).map((f) => ({ props: f.properties, coords: (f.geometry as GeoJSON.Point).coordinates })), layerId);
+  expect(added).toEqual([{ props: { nombre: 'Calle Mayor 5' }, coords: [-3.7074, 40.4155] }]);
+
+  // Intro: también OpenStreetMap
+  await input.fill('rua augusta lisboa');
+  await input.press('Enter');
+  await expect(search.locator('.group', { hasText: 'OpenStreetMap' })).toBeVisible();
+  expect(calls.nominatim).toBe(1);
+
+  // Coordenadas UTM: sin consultar servicios; con un solo resultado, Intro va directamente a él
+  const before = calls.candidates.length;
+  await input.fill('30T 440291 4474254');
+  await input.press('Enter');
+  await expect(search.locator('.card')).toContainText('UTM 30T 440291 4474254');
+  await expect.poll(() => page.evaluate(() => window.editor.getSearchResult()?.point?.map((v) => Math.round(v * 1000) / 1000))).toEqual([-3.704, 40.417]);
+  expect(calls.candidates.length).toBe(before);
+
+  // Referencia catastral: se dibuja la parcela y se puede añadir a la capa del Catastro
+  await input.fill('9872023VH5797S');
+  await input.press('Enter');
+  await expect(search.locator('.card')).toContainText('9872023VH5797S');
+  await expect.poll(() => page.evaluate(() => window.editor.getSearchResult()?.geometry?.type)).toBe('Polygon');
+  await search.getByRole('button', { name: 'Añadir parcela' }).tap();
+  await expect.poll(() => page.evaluate(() => window.editor.getLayers().find((l) => l.name === 'Parcelas del Catastro') && window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Parcelas del Catastro')!.id).length)).toBe(1);
+
+  // Quitar del mapa y cerrar
+  await search.getByRole('button', { name: 'Quitar del mapa' }).tap();
+  expect(await page.evaluate(() => window.editor.getSearchResult())).toBeNull();
+  await search.getByRole('button', { name: 'Cerrar el buscador' }).tap();
+  await expect(search.getByRole('button', { name: 'Buscar un lugar' })).toBeVisible();
+});

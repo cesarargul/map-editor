@@ -43,7 +43,8 @@ import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, Laye
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
-import { i18nEvents } from './i18n.js';
+import { getLocale, i18nEvents } from './i18n.js';
+import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
 
 /** Colocación de las capas cargadas: por tipo de geometría o en el orden de carga. */
 export type LayerOrderMode = 'geometry' | 'load';
@@ -107,6 +108,8 @@ export interface MapEditorOptions {
    * el orden de carga (la última, arriba). No mueve las capas que ya estaban.
    */
   layerOrder?: LayerOrderMode;
+  /** Buscador de lugares: servicios que consulta (por defecto los tres) y sus direcciones. */
+  search?: SearchOptions;
   /**
    * URL del worker de MapLibre (`maplibre-gl/dist/maplibre-gl-worker.mjs`). Necesaria cuando la
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
@@ -120,6 +123,21 @@ export function setMapLibreWorkerUrl(url: string): void {
 }
 
 export type MessageLevel = 'info' | 'warning' | 'error';
+
+export interface SearchOptions {
+  /** Servicios que consulta el buscador (por defecto `cartociudad`, `ngbe` y `nominatim`). */
+  providers?: SearchProvider[];
+  /** Dirección del geocodificador de CartoCiudad (por defecto el del IGN). */
+  cartociudadUrl?: string;
+  /** Dirección de Nominatim (por defecto la de OpenStreetMap; puede ser un servidor propio). */
+  nominatimUrl?: string;
+}
+
+/** Resultados de una búsqueda, con los errores de los servicios que han fallado. */
+export interface SearchResponse {
+  results: SearchResult[];
+  errors: Array<{ source: SearchProvider; message: string }>;
+}
 
 /** Qué se valida: la capa activa, las capas visibles, todas o las entidades seleccionadas. */
 export type ValidationScope = 'active' | 'visible' | 'all' | 'selection';
@@ -166,6 +184,8 @@ export interface EditorEvents extends Record<string, unknown> {
    * luego con los resultados de cada capa. `lngLat` es `null` cuando se cierra la consulta.
    */
   'feature-info': { lngLat: Position | null; loading: boolean; results: FeatureInfoResult[]; catastro?: CatastroInfo | null };
+  /** Lugar mostrado en el mapa con el buscador (`null` al quitarlo). */
+  'search-result-changed': { result: SearchResult | null };
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -176,6 +196,18 @@ const DRAW_KIND: Partial<Record<ToolId, Exclude<GeometryKind, 'Mixed'>>> = {
   'draw-line': 'LineString',
   'draw-polygon': 'Polygon',
 };
+
+/** Tipos de CartoCiudad que son un punto: no hace falta pedir su geometría. */
+const POINT_PLACES = new Set(['portal', 'toponimo', 'topónimo', 'ngbe', 'expendeduria', 'expendeduría', 'punto_recarga_electrica']);
+
+/** JSON de una respuesta de texto (con un mensaje claro si no lo es). */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(tr('core.service.notJson'));
+  }
+}
 
 const toolName = (id: ToolId) => tr(`core.tool.${id}` as CoreKey);
 const kindName = (k: Exclude<GeometryKind, 'Mixed'>) => tr(`core.kind.${k}` as CoreKey);
@@ -235,6 +267,7 @@ export class MapEditor {
     this.wmsProxy = options.wmsProxy?.trim() || null;
     this.wmsProxyMode = options.wmsProxyMode ?? 'auto';
     if (options.layerOrder) this.setLayerOrderMode(options.layerOrder);
+    this.setSearchOptions(options.search ?? {});
     this.validator = new Validator(normalizeValidationConfig(options.validation));
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
@@ -744,10 +777,10 @@ export class MapEditor {
   private infoState: { lngLat: Position; results: FeatureInfoResult[]; catastro: CatastroInfo | null } | null = null;
 
   /** Texto de un servicio sin CORS: directo y, si el navegador lo bloquea, a través del proxy. */
-  private async fetchText(url: string): Promise<string> {
+  private async fetchText(url: string, signal?: AbortSignal): Promise<string> {
     const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
     const get = async (via: boolean) => {
-      const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url);
+      const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url, signal ? { signal } : undefined);
       if (!res.ok) {
         const msg = catastroErrorText(await res.text().catch(() => ''));
         throw new Error(msg ?? tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
@@ -843,6 +876,173 @@ export class MapEditor {
       this.message('info', tr(existing ? 'core.catastro.parcelExists' : 'core.catastro.parcelAdded', { rc: parcelRc(rc), layer: name }));
       return ref;
     });
+  }
+
+  // --- Buscador de lugares ------------------------------------------------------------------------
+
+  private searchOptions: Required<SearchOptions> = { providers: [...SEARCH_PROVIDERS], cartociudadUrl: CARTOCIUDAD_URL, nominatimUrl: NOMINATIM_URL };
+  private searchResult: SearchResult | null = null;
+  private searchSeq = 0;
+  /** Última petición a Nominatim (su política de uso pide como mucho una por segundo). */
+  private nominatimAt = 0;
+
+  /** Cambia los servicios que consulta el buscador o sus direcciones. */
+  setSearchOptions(opts: SearchOptions): void {
+    const providers = (opts.providers ?? this.searchOptions.providers).filter((p) => (SEARCH_PROVIDERS as readonly string[]).includes(p));
+    this.searchOptions = {
+      providers: [...new Set(providers)],
+      cartociudadUrl: opts.cartociudadUrl?.trim() || this.searchOptions.cartociudadUrl,
+      nominatimUrl: opts.nominatimUrl?.trim() || this.searchOptions.nominatimUrl,
+    };
+  }
+
+  getSearchOptions(): Required<SearchOptions> {
+    return { ...this.searchOptions, providers: [...this.searchOptions.providers] };
+  }
+
+  /**
+   * Busca un lugar. Las coordenadas y las referencias catastrales se reconocen en el propio texto;
+   * después se consultan CartoCiudad y el NGBE y, solo con `complete` (al pulsar Intro, no al
+   * escribir), Nominatim. Los servicios que fallan no impiden ver los resultados de los demás.
+   */
+  async searchPlaces(text: string, opts: { complete?: boolean; signal?: AbortSignal } = {}): Promise<SearchResponse> {
+    const q = text.trim();
+    const local: SearchResult[] = [...parseCoordinates(q)];
+    const rc = parseCadastralReference(q);
+    if (rc) local.push(rc);
+    const response: SearchResponse = { results: local, errors: [] };
+    // Las coordenadas no se buscan en los servicios; una referencia catastral, tampoco
+    if (local.length || q.length < 3) return response;
+    const { providers, cartociudadUrl, nominatimUrl } = this.searchOptions;
+    const tasks: Array<{ source: SearchProvider; run: Promise<SearchResult[]> }> = [];
+    for (const p of ['cartociudad', 'ngbe'] as const) {
+      if (providers.includes(p)) tasks.push({ source: p, run: this.fetchText(cartociudadCandidatesUrl(q, p, p === 'ngbe' ? 6 : 10, cartociudadUrl), opts.signal).then((t) => parseCartociudadCandidates(parseJson(t), p)) });
+    }
+    if (opts.complete && providers.includes('nominatim')) tasks.push({ source: 'nominatim', run: this.nominatim(q, nominatimUrl, opts.signal) });
+    const settled = await Promise.allSettled(tasks.map((t) => t.run));
+    settled.forEach((r, i) => {
+      if (r.status === 'fulfilled') response.results.push(...r.value);
+      else if (!(r.reason instanceof DOMException && r.reason.name === 'AbortError')) response.errors.push({ source: tasks[i]!.source, message: r.reason instanceof Error ? r.reason.message : String(r.reason) });
+    });
+    return response;
+  }
+
+  private async nominatim(q: string, base: string, signal?: AbortSignal): Promise<SearchResult[]> {
+    const wait = this.nominatimAt + 1000 - Date.now();
+    this.nominatimAt = Date.now() + Math.max(0, wait);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    signal?.throwIfAborted();
+    const lang = getLocale();
+    const res = await fetch(nominatimSearchUrl(q, lang, 8, base), { headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) }).catch((err: unknown) => {
+      if (err instanceof TypeError) throw new Error(tr('core.search.unreachable'));
+      throw err;
+    });
+    if (!res.ok) throw new Error(tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
+    return parseNominatim(parseJson(await res.text()));
+  }
+
+  /**
+   * Muestra un resultado del buscador en el mapa (marca y, si la tiene, su geometría) y lo encuadra.
+   * Las calles, municipios y referencias catastrales se completan antes con su geometría. Devuelve
+   * el resultado completado, o `null` si no se ha podido situar.
+   */
+  async showSearchResult(result: SearchResult): Promise<SearchResult | null> {
+    const seq = ++this.searchSeq;
+    let r = result;
+    if (this.needsGeometry(result)) {
+      try {
+        r = await this.withBusy(tr('core.busy.locating'), () => this.completeSearchResult(result));
+      } catch (err) {
+        if (!result.point) {
+          if (seq === this.searchSeq) this.message('warning', tr('core.search.locateError', { name: result.name, error: err instanceof Error ? err.message : String(err) }));
+          return null;
+        }
+      }
+    }
+    {
+      if (seq !== this.searchSeq) return null;
+      const point = r.point ?? (r.geometry ? representativePoint(r.geometry) : undefined);
+      if (!point) {
+        this.message('warning', tr('core.search.noLocation', { name: r.name }));
+        return null;
+      }
+      r = { ...r, point };
+      this.setSearchResult(r);
+      const b = r.geometry && r.geometry.type !== 'Point' ? geometryBbox(r.geometry) : r.bbox && r.source === 'nominatim' && r.bbox[0] !== r.bbox[2] ? r.bbox : undefined;
+      if (b && (b[0] !== b[2] || b[1] !== b[3])) this.map.fitBounds(b, { padding: 60, maxZoom: 18, duration: 600 });
+      else this.map.easeTo({ center: [point[0]!, point[1]!], zoom: Math.max(this.map.getZoom(), 17), duration: 600 });
+      return r;
+    }
+  }
+
+  /** Si hay que pedir la geometría del resultado: calles, municipios, parcelas catastrales… (los portales y puntos de interés ya traen su posición). */
+  private needsGeometry(r: SearchResult): boolean {
+    if (r.geometry) return false;
+    if (r.source === 'cadastre') return !!r.rc;
+    if (r.source !== 'cartociudad' && r.source !== 'ngbe') return false;
+    if (!r.ref) return false;
+    return !(r.point && POINT_PLACES.has(r.ref.type.toLowerCase()));
+  }
+
+  /** Pide la geometría de un resultado que no la trae. */
+  private async completeSearchResult(r: SearchResult): Promise<SearchResult> {
+    if (r.source === 'cadastre' && r.rc) {
+      const parcel = parseParcel(await this.fetchText(parcelWfsUrl(r.rc)));
+      if (!parcel?.geometry) throw new Error(tr('core.catastro.noGeometry', { rc: parcelRc(r.rc) }));
+      return { ...r, geometry: parcel.geometry, point: representativePoint(parcel.geometry) ?? r.point! };
+    }
+    if (r.ref) {
+      const url = cartociudadFindUrl(r, this.searchOptions.cartociudadUrl);
+      if (url) return parseCartociudadFind(parseJson(await this.fetchText(url)), r);
+    }
+    return r;
+  }
+
+  private setSearchResult(r: SearchResult | null): void {
+    this.searchResult = r;
+    const features: Feature[] = [];
+    if (r?.geometry && r.geometry.type !== 'Point') features.push({ type: 'Feature', geometry: r.geometry, properties: { kind: 'search-geometry' } });
+    if (r?.point) features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: r.point }, properties: { kind: 'search-point' } });
+    this.renderer.setSearch(features);
+    this.events.emit('search-result-changed', { result: r });
+  }
+
+  /** Lugar mostrado con el buscador (o `null`). */
+  getSearchResult(): SearchResult | null {
+    return this.searchResult;
+  }
+
+  /** Quita del mapa el lugar encontrado. */
+  clearSearchResult(): void {
+    this.searchSeq++;
+    if (this.searchResult) this.setSearchResult(null);
+  }
+
+  /** Por qué no se puede añadir el lugar encontrado como punto a la capa activa (`null` si se puede). */
+  getAddSearchPointAvailability(): string | null {
+    if (!this.searchResult?.point) return tr('core.search.nothing');
+    return this.isToolAvailable('draw-point') ? null : this.toolUnavailableReason('draw-point');
+  }
+
+  /**
+   * Añade el lugar encontrado como punto a la capa activa (de puntos o mixta). Si la capa tiene un
+   * campo de texto para el nombre (`nombre`, `name`, `etiqueta`, `label`, `toponimo`…), lo rellena.
+   */
+  addSearchResultAsPoint(): FeatureRef | null {
+    const r = this.searchResult;
+    const reason = this.getAddSearchPointAvailability();
+    if (reason || !r?.point) {
+      this.message('warning', reason ?? tr('core.search.nothing'));
+      return null;
+    }
+    const layer = this.store.getLayer(this.activeLayer!)!;
+    const field = layer.fields.find((f) => f.type === 'string' && /^(nombre|name|etiqueta|label|toponimo|topónimo|direccion|dirección|address)$/i.test(f.name));
+    const coords: Position = layer.source.hasZ ? [r.point[0]!, r.point[1]!, layer.defaultZ] : [r.point[0]!, r.point[1]!];
+    const id = this.store.transact(tr('core.undo.addPlace'), (tx) => tx.add(layer.id, { type: 'Point', coordinates: coords }, field ? { [field.name]: r.name } : {}));
+    const ref = { layerId: layer.id, featureId: id };
+    this.setSelection([ref]);
+    this.message('info', tr('core.search.pointAdded', { name: r.name, layer: layer.name }));
+    return ref;
   }
 
   /** Cierra la consulta de información (quita la marca del mapa). */
