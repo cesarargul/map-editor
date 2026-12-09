@@ -219,11 +219,11 @@ export class ContinueLineTool implements Tool {
     const t = this.target;
     const hint = !t
       ? this.candidate()
-        ? 'Toca el extremo desde el que continuar la línea'
-        : 'Toca la línea que quieres continuar'
+        ? tr('core.hint.continue.end')
+        : tr('core.hint.continue.line')
       : this.added.length
-        ? 'Sigue tocando para añadir vértices; termina con Aplicar'
-        : 'Toca el mapa para añadir vértices a la línea';
+        ? tr('core.hint.continue.more')
+        : tr('core.hint.continue.add');
     return { hint, canApply: !!t && this.added.length > 0, canCancel: !!t, sketchVertices: this.added.length };
   }
 

@@ -143,7 +143,7 @@ export class CutPolygonTool implements Tool {
   editState() {
     const t = this.target();
     const n = this.line.length;
-    const hint = !t ? 'Toca el polígono que quieres cortar' : n === 0 ? 'Dibuja una línea que atraviese el polígono: toca fuera, a un lado' : n === 1 ? 'Toca al otro lado del polígono' : 'Termina con Aplicar (o sigue añadiendo vértices)';
+    const hint = tr(!t ? 'core.hint.cut.polygon' : n === 0 ? 'core.hint.cut.start' : n === 1 ? 'core.hint.cut.other' : 'core.hint.cut.finish');
     return { hint, canApply: !!t && n >= 2, canCancel: n > 0, sketchVertices: n };
   }
 

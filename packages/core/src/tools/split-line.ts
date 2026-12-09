@@ -112,6 +112,6 @@ export class SplitLineTool implements Tool {
   }
 
   editState() {
-    return { hint: 'Toca una línea donde quieras dividirla' };
+    return { hint: tr('core.hint.split') };
   }
 }

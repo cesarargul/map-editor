@@ -2,6 +2,8 @@ import type { Geometry, Position } from 'geojson';
 import { fillMissingZ, pointInRing, removeVertex } from '../geom/coords.js';
 import { adjacent, fromLocal, intersectSegments, localArea, localFrame, planDistance, sweepPairs, toLocal, vertexAngle, zDiffers, type LocalFrame, type Seg } from './planar.js';
 import { isRuleEnabled, RULE_INFO, type RuleId, type ValidationConfig } from './types.js';
+import { tr } from '../messages/index.js';
+import { formatNumber } from '../i18n.js';
 
 /** Incidencia de una geometría, sin capa ni entidad. */
 export interface GeometryIssue {
@@ -24,7 +26,7 @@ export interface CheckContext {
 /** Máximo de cruces que se notifican por entidad y regla (para no inundar la lista). */
 const MAX_HITS = 20;
 
-const fmt = (v: number, unit: string) => `${v < 0.01 ? v.toExponential(1) : v.toLocaleString('es-ES', { maximumFractionDigits: 3 })} ${unit}`;
+const fmt = (v: number, unit: string) => `${v < 0.01 ? v.toExponential(1) : formatNumber(v, { maximumFractionDigits: 3 })} ${unit}`;
 
 interface Kept {
   /** Índice en la secuencia original. */
@@ -92,7 +94,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
   };
 
   if (!g || isEmptyGeometry(g)) {
-    push('empty-geometry', null, 'La entidad no tiene geometría.');
+    push('empty-geometry', null, tr('core.issue.empty'));
     return out;
   }
   if (g.type === 'GeometryCollection') return out;
@@ -101,13 +103,13 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
   const bad = all.filter((c) => !validXY(c));
   if (bad.length) {
     const firstGood = all.find(validXY) ?? null;
-    push('invalid-coordinates', firstGood, `${bad.length} coordenada${bad.length === 1 ? '' : 's'} no válida${bad.length === 1 ? '' : 's'} (no numérica o fuera de rango).`);
+    push('invalid-coordinates', firstGood, tr('core.issue.invalidCoords', { count: bad.length }));
     return out;
   }
 
   if (ctx.hasZ) {
     const noZ = all.filter((c) => !hasValidZ(c));
-    if (noZ.length) push('missing-z', noZ[0]!, `${noZ.length} vértice${noZ.length === 1 ? '' : 's'} sin cota en una capa 3D.`);
+    if (noZ.length) push('missing-z', noZ[0]!, tr('core.issue.missingZ', { count: noZ.length }));
   }
   if (g.type === 'Point' || g.type === 'MultiPoint') return out;
 
@@ -118,8 +120,8 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
   const dedupe = (coords: Position[], prefix: number[], cyclic: boolean): Kept[] => {
     const kept: Kept[] = [];
     const report = (i: number, prev: Position, c: Position) => {
-      if (zDiffers(prev, c, cfg.zTolerance)) push('stacked-vertex', c, `Coincide en planta con el vértice anterior pero con distinta cota (ΔZ ${fmt(Math.abs(c[2]! - prev[2]!), 'm')}).`, { path: [...prefix, i] });
-      else push('duplicate-vertex', c, 'Vértice repetido: coincide con el anterior.', { path: [...prefix, i] });
+      if (zDiffers(prev, c, cfg.zTolerance)) push('stacked-vertex', c, tr('core.issue.stacked', { dz: fmt(Math.abs(c[2]! - prev[2]!), 'm') }), { path: [...prefix, i] });
+      else push('duplicate-vertex', c, tr('core.issue.duplicateVertex'), { path: [...prefix, i] });
     };
     coords.forEach((c, i) => {
       const prev = kept[kept.length - 1];
@@ -140,7 +142,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
       const b = kept[k]!;
       const c = kept[(k + 1) % n]!;
       const ang = vertexAngle(a.l, b.l, c.l);
-      if (ang < cfg.spikeAngle) push('spike', b.p, `Pico: el trazado vuelve sobre sí mismo (${ang.toLocaleString('es-ES', { maximumFractionDigits: 2 })}°).`, { path: [...prefix, b.i] });
+      if (ang < cfg.spikeAngle) push('spike', b.p, tr('core.issue.spike', { angle: formatNumber(ang, { maximumFractionDigits: 2 }) }), { path: [...prefix, b.i] });
     }
   };
 
@@ -161,12 +163,12 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
     parts.forEach(({ prefix, coords }, pi) => {
       const kept = dedupe(coords, prefix, false);
       if (kept.length < 2) {
-        push('too-few-vertices', coords[0] ?? all[0]!, 'La línea tiene menos de 2 vértices distintos.', { part: prefix });
+        push('too-few-vertices', coords[0] ?? all[0]!, tr('core.issue.lineFew'), { part: prefix });
         return;
       }
       let length = 0;
       for (let k = 1; k < kept.length; k++) length += Math.hypot(kept[k]!.l[0] - kept[k - 1]!.l[0], kept[k]!.l[1] - kept[k - 1]!.l[1]);
-      if (length < cfg.minLength) push('tiny-geometry', kept[0]!.p, `Línea de ${fmt(length, 'm')} (mínimo ${fmt(cfg.minLength, 'm')}).`, { part: prefix });
+      if (length < cfg.minLength) push('tiny-geometry', kept[0]!.p, tr('core.issue.tinyLine', { length: fmt(length, 'm'), min: fmt(cfg.minLength, 'm') }), { part: prefix });
       spikes(kept, prefix, false);
       const closedLine = kept.length > 2 && planDistance(frame, kept[0]!.p, kept[kept.length - 1]!.p) <= tol;
       const segs = segsOf(kept, pi, false).map((s) => ({ ...s, closed: closedLine }));
@@ -178,7 +180,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
         const key = hitKey(hit.x, hit.y, tol);
         if (seen.has(key)) return;
         seen.add(key);
-        pushHit('line-self-intersection', fromLocal(frame, hit.x, hit.y), hit.kind === 'overlap' ? 'La línea pasa dos veces por el mismo tramo.' : 'La línea se cruza consigo misma.', prefix);
+        pushHit('line-self-intersection', fromLocal(frame, hit.x, hit.y), tr(hit.kind === 'overlap' ? 'core.issue.lineOverlap' : 'core.issue.lineCross'), prefix);
       });
     });
     return out;
@@ -202,30 +204,30 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
       const part = [...prefix, r];
       const meta: RingMeta = { poly: pi, r, part, coords: ring, ok: false, deferred: [] };
       const gid = metas.push(meta) - 1;
-      const kind = r === 0 ? 'El contorno' : 'El hueco';
+      const kind = tr(r === 0 ? 'core.issue.ring.outer' : 'core.issue.ring.hole');
       if (ring.length === 0) {
-        push('too-few-vertices', all[0]!, `${kind} no tiene vértices.`, { part });
+        push('too-few-vertices', all[0]!, tr('core.issue.ringEmpty', { ring: kind }), { part });
         return;
       }
       const first = ring[0]!;
       const last = ring[ring.length - 1]!;
       const exact = ring.length > 1 && first[0] === last[0] && first[1] === last[1];
-      if (!exact) push('unclosed-ring', last, `${kind} no está cerrado: el último vértice no coincide con el primero.`, { part });
-      else if (zDiffers(first, last, cfg.zTolerance)) push('unclosed-ring', last, `${kind} cierra con distinta cota que su vértice inicial.`, { part });
+      if (!exact) push('unclosed-ring', last, tr('core.issue.unclosed', { ring: kind }), { part });
+      else if (zDiffers(first, last, cfg.zTolerance)) push('unclosed-ring', last, tr('core.issue.unclosedZ', { ring: kind }), { part });
       // Sin cerrar pero con el último vértice casi encima del primero: no contarlo además como repetido
       const nearlyClosed = !exact && ring.length > 1 && planDistance(frame, first, last) <= tol;
       const open = exact || nearlyClosed ? ring.slice(0, -1) : ring;
       const kept = dedupe(open, part, true);
       if (kept.length < 3) {
-        push('too-few-vertices', first, `${kind} tiene menos de 3 vértices distintos.`, { part });
+        push('too-few-vertices', first, tr('core.issue.ringFew', { ring: kind }), { part });
         return;
       }
       meta.ok = true;
       const area = localArea(kept.map((k) => k.l));
       meta.deferred.push(() => {
-        if (Math.abs(area) < cfg.minArea) push('tiny-geometry', first, `${r === 0 ? 'Polígono' : 'Hueco'} de ${fmt(Math.abs(area), 'm²')} (mínimo ${fmt(cfg.minArea, 'm²')}).`, { part });
+        if (Math.abs(area) < cfg.minArea) push('tiny-geometry', first, tr(r === 0 ? 'core.issue.tinyPolygon' : 'core.issue.tinyHole', { area: fmt(Math.abs(area), 'm²'), min: fmt(cfg.minArea, 'm²') }), { part });
         if (area !== 0 && area > 0 !== (r === 0)) {
-          push('ring-orientation', first, r === 0 ? 'El contorno exterior va en sentido horario (debe ser antihorario).' : 'El hueco va en sentido antihorario (debe ser horario).', { part });
+          push('ring-orientation', first, tr(r === 0 ? 'core.issue.outerCw' : 'core.issue.holeCcw'), { part });
         }
       });
       spikes(kept, part, true);
@@ -248,7 +250,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
       const key = `s${a.ring}:${hitKey(hit.x, hit.y, tol)}`;
       if (seen.has(key)) return;
       seen.add(key);
-      pushHit('ring-self-intersection', fromLocal(frame, hit.x, hit.y), `${ma.r === 0 ? 'El contorno' : 'Un hueco'} se ${hit.kind === 'cross' ? 'cruza' : 'toca'} consigo mismo.`, ma.part);
+      pushHit('ring-self-intersection', fromLocal(frame, hit.x, hit.y), tr(hit.kind === 'cross' ? 'core.issue.ringCross' : 'core.issue.ringTouch', { ring: tr(ma.r === 0 ? 'core.issue.ring.outer' : 'core.issue.ring.aHole') }), ma.part);
       return;
     }
     if (hit.kind === 'touch') return; // tocarse en un punto es válido
@@ -256,7 +258,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
     const key = `c${pair(a.ring, b.ring)}:${hitKey(hit.x, hit.y, tol)}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const msg = ma.poly === mb.poly ? (hit.kind === 'overlap' ? 'Dos anillos del polígono comparten un tramo.' : 'Un hueco se cruza con otro anillo del polígono.') : 'Dos partes del multipolígono se cruzan.';
+    const msg = tr(ma.poly === mb.poly ? (hit.kind === 'overlap' ? 'core.issue.ringsShare' : 'core.issue.holeCrosses') : 'core.issue.partsCross');
     pushHit('rings-cross', fromLocal(frame, hit.x, hit.y), msg, ma.part);
   });
 
@@ -280,7 +282,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
       const mh = metas[h]!;
       if (!mh.ok || crossed.has(pair(ext, h))) continue;
       if (!mostlyInside(mh.coords, metas[ext]!.coords)) {
-        push('hole-outside', mh.coords[0]!, 'El hueco está fuera del contorno exterior.', { part: mh.part });
+        push('hole-outside', mh.coords[0]!, tr('core.issue.holeOutside'), { part: mh.part });
         continue;
       }
       for (let o = 1; o < rings.length; o++) {
@@ -289,7 +291,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
         const mo = metas[ho]!;
         if (!mo.ok || crossed.has(pair(h, ho))) continue;
         if (mostlyInside(mh.coords, mo.coords) && !(o > r && mostlyInside(mo.coords, mh.coords))) {
-          push('hole-outside', mh.coords[0]!, 'El hueco está dentro de otro hueco.', { part: mh.part });
+          push('hole-outside', mh.coords[0]!, tr('core.issue.holeInHole'), { part: mh.part });
           break;
         }
       }
@@ -315,7 +317,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
         if (q < p && mostlyInside(metas[ep]!.coords, mq.coords)) continue;
         const inHole = polys[p]!.rings.some((_, r) => r > 0 && metas[gidOf(p, r)]?.ok && mostlyInside(mq.coords, metas[gidOf(p, r)]!.coords));
         if (inHole) continue; // isla dentro de un hueco: válido
-        push('parts-overlap', mq.coords[0]!, 'Esta parte del multipolígono está dentro de otra.', { part: [q] });
+        push('parts-overlap', mq.coords[0]!, tr('core.issue.partInside'), { part: [q] });
         break;
       }
     });

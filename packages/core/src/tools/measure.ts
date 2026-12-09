@@ -1,6 +1,8 @@
 import type { Feature, Position } from 'geojson';
 import { formatArea, formatLength, measurePath } from '../geom/measure.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
+import { tr } from '../messages/index.js';
+import { formatNumber } from '../i18n.js';
 
 /**
  * Medir: toca puntos (con snap; la Z la aporta el enganche) para medir la longitud en planta y en 3D
@@ -116,15 +118,15 @@ export class MeasureTool implements Tool {
 
   editState() {
     const m = this.measurement();
-    let hint = 'Toca para medir distancias; con 3 o más puntos, también el área';
+    let hint = tr('core.hint.measure');
     if (m) {
-      const parts = [`Longitud ${formatLength(m.length)}`];
+      const parts = [tr('core.hint.measure.length', { value: formatLength(m.length) })];
       if (m.length3d !== null && Math.abs(m.length3d - m.length) > 0.005) parts.push(`3D ${formatLength(m.length3d)}`);
-      if (m.dz !== null && Math.abs(m.dz) > 0.005) parts.push(`ΔZ ${m.dz > 0 ? '+' : ''}${m.dz.toLocaleString('es-ES', { maximumFractionDigits: 2, minimumFractionDigits: 2 })} m`);
-      if (m.area !== null) parts.push(`Área ${formatArea(m.area)}`, `perímetro ${formatLength(m.perimeter!)}`);
+      if (m.dz !== null && Math.abs(m.dz) > 0.005) parts.push(`ΔZ ${m.dz > 0 ? '+' : ''}${formatNumber(m.dz, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} m`);
+      if (m.area !== null) parts.push(tr('core.hint.measure.area', { value: formatArea(m.area) }), tr('core.hint.measure.perimeter', { value: formatLength(m.perimeter!) }));
       hint = parts.join(' · ');
     }
-    return { hint, canApply: !this.done && this.points.length >= 2, applyLabel: 'Terminar', canCancel: this.points.length > 0, sketchVertices: this.done ? 0 : this.points.length };
+    return { hint, canApply: !this.done && this.points.length >= 2, applyLabel: tr('core.hint.finish'), canCancel: this.points.length > 0, sketchVertices: this.done ? 0 : this.points.length };
   }
 
   private changed(): void {

@@ -114,7 +114,14 @@ describe('textos del núcleo: claves e idioma', () => {
       expect(formatLength(1234.5)).toBe('1.235 km');
       expect(formatArea(12345)).toBe('1.2345 ha (12,345 m²)');
       expect(defaultBasemaps().find((b) => b.id === 'none')!.name).toBe('No basemap');
+      const { checkGeometry } = await import('../src/quality/rules.js');
+      const { RULE_INFO, DEFAULT_VALIDATION_CONFIG } = await import('../src/quality/types.js');
+      const open = { type: 'Polygon' as const, coordinates: [[[0, 0], [0.001, 0], [0.001, 0.001], [0, 0.001]]] };
+      expect(checkGeometry(open, { config: DEFAULT_VALIDATION_CONFIG, hasZ: false }).map((i) => i.message)).toContain('The outline is not closed: the last vertex does not match the first.');
+      expect(RULE_INFO['unclosed-ring'].label).toBe('Unclosed ring');
+      expect(RULE_INFO['unclosed-ring'].fixLabel).toBe('Close the ring');
       setLocale('es');
+      expect(RULE_INFO['unclosed-ring'].fixLabel).toBe('Cerrar el anillo');
       expect(formatArea(12345)).toBe('1,2345 ha (12.345 m²)');
       expect(defaultBasemaps().find((b) => b.id === 'none')!.name).toBe('Sin fondo');
     } finally {

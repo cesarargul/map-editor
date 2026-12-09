@@ -382,6 +382,30 @@ test('móvil: interfaz en inglés con el selector de idioma y cambio en caliente
   await expect(page.locator('me-basemap-switcher .trigger')).toContainText('Sin fondo');
 });
 
+test('móvil: validación e instrucciones de las herramientas en inglés, y cambio en caliente', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('#lang').selectOption('en');
+  await page.evaluate(async () => {
+    const l = window.editor.createLayer('Plots', 'Polygon');
+    window.editor.store.transact('x', (tx) => tx.add(l.id, { type: 'Polygon', coordinates: [[[-3.7, 40.4], [-3.69, 40.4], [-3.69, 40.41], [-3.7, 40.41]]] }, {}));
+    window.editor.zoomToLayer(l.id);
+    await window.editor.validate({ scope: 'all' });
+  });
+  await page.locator('me-toolbar button[aria-label="Validate geometries"]').tap();
+  const issues = page.locator('me-issues-panel');
+  await expect(issues).toContainText('Unclosed ring');
+  await expect(issues).toContainText('The outline is not closed');
+  // Instrucciones de una herramienta en la barra inferior
+  await page.evaluate(() => window.editor.setTool('measure'));
+  await expect(page.locator('me-edit-actions .hint')).toHaveText('Tap to measure distances; with 3 or more points, also the area');
+  // Al volver al español, las incidencias ya calculadas y la instrucción cambian sin volver a validar
+  await page.locator('#lang').selectOption('es');
+  await expect(issues).toContainText('Anillo sin cerrar');
+  await expect(issues).toContainText('El contorno no está cerrado');
+  await expect(page.locator('me-edit-actions .hint')).toHaveText('Toca para medir distancias; con 3 o más puntos, también el área');
+});
+
 test('móvil: tabla de vértices con selector de parte visible', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');
