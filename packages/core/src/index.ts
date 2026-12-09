@@ -127,3 +127,5 @@ export {
   type SearchSource,
   type SearchResult,
 } from './search/search.js';
+export { DEFAULT_VIEW3D, DEFAULT_TERRAIN_URL, normalizeView3DSettings, type View3DSettings } from './view3d/view3d.js';
+export { buildScene, layersWith3D, minZ, toRgba, type Scene, type SceneOptions } from './view3d/scene.js';

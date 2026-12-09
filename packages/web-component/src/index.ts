@@ -13,9 +13,10 @@ import { MePostgisDialog } from './components/postgis.js';
 import { MeFeatureInfo } from './components/feature-info.js';
 import { DEFAULT_CATALOG_URL, MeCatalogDialog } from './components/catalog.js';
 import { MeSearch } from './components/search.js';
+import { MeView3D } from './components/view3d.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D };
 export type { OpenServiceDetail } from './components/catalog.js';
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
@@ -24,6 +25,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'map-editor': MapEditorElement,
   'me-toolbar': MeToolbar,
   'me-search': MeSearch,
+  'me-view3d': MeView3D,
   'me-layer-panel': MeLayerPanel,
   'me-attribute-panel': MeAttributePanel,
   'me-attribute-table': MeAttributeTable,
@@ -77,5 +79,6 @@ declare global {
     'me-feature-info': MeFeatureInfo;
     'me-catalog-dialog': MeCatalogDialog;
     'me-search': MeSearch;
+    'me-view3d': MeView3D;
   }
 }

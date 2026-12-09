@@ -539,5 +539,15 @@ export const es = {
   "search.addParcel": "Añadir parcela",
   "search.addParcel.title": "Descargar la parcela del Catastro a la capa «Parcelas del Catastro»",
   "search.remove": "Quitar del mapa",
+  // Vista 3D
+  "view3d.on": "Vista 3D: relieve y capas con Z a su cota",
+  "view3d.off": "Volver al mapa plano",
+  "view3d.settings": "Ajustes de la vista 3D",
+  "view3d.terrain": "Relieve del terreno",
+  "view3d.exaggeration": "Exageración vertical",
+  "view3d.dropLines": "Líneas verticales hasta el suelo",
+  "view3d.note.terrain": "Cotas absolutas sobre el relieve. Las capas se ven a través del terreno (también lo enterrado).",
+  "view3d.note.flat": "Mapa plano: la Z se mide desde la cota mínima de las capas 3D.",
+  "view3d.note.noZ": "Ninguna capa visible tiene Z.",
   // FIN
 } satisfies Messages;

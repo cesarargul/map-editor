@@ -540,5 +540,15 @@ export const en: Record<keyof typeof es, Message> = {
   "search.addParcel": "Add parcel",
   "search.addParcel.title": "Download the cadastral parcel to the “Cadastral parcels” layer",
   "search.remove": "Remove from map",
+  // Vista 3D
+  "view3d.on": "3D view: terrain and layers with Z at their elevation",
+  "view3d.off": "Back to the flat map",
+  "view3d.settings": "3D view settings",
+  "view3d.terrain": "Terrain relief",
+  "view3d.exaggeration": "Vertical exaggeration",
+  "view3d.dropLines": "Vertical lines to the ground",
+  "view3d.note.terrain": "Absolute elevations over the terrain. Layers show through the ground (buried features too).",
+  "view3d.note.flat": "Flat map: Z is measured from the lowest elevation of the 3D layers.",
+  "view3d.note.noZ": "No visible layer has Z.",
   // FIN
 };

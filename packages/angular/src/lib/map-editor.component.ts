@@ -57,8 +57,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   /** Clave del autoguardado (una por pantalla/proyecto). Solo se lee al iniciar. */
   readonly storageKey = input<string>('default');
   readonly autosave = input<boolean>(true);
-  /** Partes de la interfaz: toolbar layers attributes table basemaps status search (reactivo). */
-  readonly ui = input<string>('toolbar layers attributes table basemaps status search');
+  /** Partes de la interfaz: toolbar layers attributes table basemaps status search view3d (reactivo). */
+  readonly ui = input<string>('toolbar layers attributes table basemaps status search view3d');
   /** Configuración de snapping (reactiva). */
   readonly snapping = input<Partial<SnapConfig>>();
   /** Tolerancias XY/Z y reglas de la validación (reactiva). */
@@ -77,6 +77,9 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   readonly layerOrder = input<LayerOrderMode>();
   /** Servicios del buscador de lugares (por defecto `cartociudad`, `ngbe` y `nominatim`). */
   readonly searchSources = input<SearchProvider[]>();
+  /** Teselas de elevación de la vista 3D (plantilla `{z}/{x}/{y}`) y su codificación. */
+  readonly terrainUrl = input<string>();
+  readonly terrainEncoding = input<'terrarium' | 'mapbox'>();
 
   // --- Salidas --------------------------------------------------------------------------------
   readonly ready = output<MapEditor>();
@@ -146,6 +149,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
     el.wmsProxyMode = this.wmsProxyMode() ?? c.wmsProxyMode ?? 'auto';
     el.layerOrder = this.layerOrder() ?? c.layerOrder ?? 'geometry';
     el.searchSources = (this.searchSources() ?? c.searchSources ?? []).join(' ');
+    el.terrainUrl = this.terrainUrl() ?? c.terrainUrl ?? '';
+    el.terrainEncoding = this.terrainEncoding() ?? c.terrainEncoding ?? '';
     const snapping = this.snapping() ?? c.snapping;
     if (snapping) el.snapping = snapping;
     const validation = this.validation() ?? c.validation;

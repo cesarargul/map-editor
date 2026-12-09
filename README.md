@@ -24,6 +24,7 @@ It comes as three packages, so it can be used in Angular or in any other web app
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
+- **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
 - **Service catalogue:** a search box for thousands of public WMS and WMTS layers (Spanish SDI directory and others).
 - **Mobile friendly:** touch-sized handles, on-screen buttons instead of keyboard shortcuts, collapsible panels.
 - **Languages:** English and Spanish, following the browser language by default.
@@ -54,7 +55,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -94,7 +95,7 @@ export class Works {
 }
 ```
 
-The component also has the inputs `lang`, `layerOrder`, `searchSources`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
+The component also has the inputs `lang`, `layerOrder`, `searchSources`, `terrainUrl`, `terrainEncoding`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
 
 ### Headless core (your own interface)
 
@@ -278,6 +279,30 @@ editor.setSearchOptions({ providers: ['cartociudad', 'ngbe'], nominatimUrl: 'htt
 
 The parsers (`parseCoordinates`, `parseCadastralReference`, `parseCartociudadCandidates`, `parseNominatim`…) are exported too. CartoCiudad and Cadastre requests fall back to the CORS proxy (`wms-proxy`) when the browser blocks them.
 
+## 3D view
+
+The **3D** button (on the right, under the map controls) tilts the map and draws the layers that have Z at their elevation:
+
+- **Terrain on** (default): the relief is shown with hillshading and features are placed at their **absolute** Z, so pipes, wells or cables can be compared with the ground. Features are visible through the terrain, so buried networks are not hidden.
+- **Terrain off:** a flat map where Z is measured from the lowest elevation of the 3D layers, useful when the data has relative heights or no terrain service is available.
+- **Vertical exaggeration** (×1 to ×10) applies to both the terrain and the features.
+- **Drop lines** join points and line vertices to the ground (to the terrain, or to the flat map), so it is easy to see where each one stands.
+
+The gear button next to **3D** opens these settings. Layers without Z keep being drawn on the map as usual. The flat footprint of the 3D layers is dimmed while the view is on and is still the place where features are selected and edited: the 3D drawing follows every change, and the selection is shown in yellow in both. To rotate and tilt, drag with the right mouse button (or Ctrl + drag); on a phone, twist two fingers to rotate and drag two fingers up or down to tilt.
+
+The relief comes from the public [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS (Tilezen Joerd, maximum detail at zoom 15, roughly 5–30 m resolution depending on the area). To use your own elevation tiles, set `terrain-url` (a `{z}/{x}/{y}` template) and `terrain-encoding` (`terrarium` or `mapbox` Terrain-RGB). The 3D view needs WebGL 2; its drawing library ([deck.gl](https://deck.gl)) is downloaded the first time it is opened. `ui` without `view3d` hides the button.
+
+From code:
+
+```ts
+await editor.set3DView(true);                       // false to go back to the flat map
+editor.set3DSettings({ terrain: false, exaggeration: 3, dropLines: true });
+editor.get3DSettings();                             // current settings
+editor.is3DView();
+editor.on('view3d-changed', ({ enabled, settings }) => { /* ... */ });
+new MapEditor({ container, view3d: { terrainUrl: 'https://tiles.example/{z}/{x}/{y}.png', terrainEncoding: 'mapbox' } });
+```
+
 ## Layers panel and styles
 
 - **Automatic drawing order:** loaded layers (files, OGC API Features collections, PostGIS tables) are placed by geometry type, so nothing gets hidden under a polygon: polygons at the bottom, then mixed layers and lines, and points on top. Each new layer goes above the highest existing layer of its type (or a lower one); layers already on the map are never moved, so a manual order is kept. To keep the plain loading order (last loaded on top), use `layer-order="load"` (Angular: `layerOrder`; core: `layerOrder` option or `editor.setLayerOrderMode('load')`). The helper `orderByGeometry(layers, addedIds)` computes the order without a map.
@@ -329,7 +354,7 @@ Other languages or custom texts can be added with `registerMessages('fr', { … 
 
 ## Known limitations
 
-- MapLibre is 2.5D: Z is shown in the status bar, the attributes form and crossing warnings, not as 3D geometry.
+- Editing is done on the flat footprint: the 3D view is for viewing, and vertices cannot be dragged in height (use the vertex table or the Z fields).
 - WMS and WMTS layers can only be shown when the service offers them in Web Mercator.
 - ED50 is transformed with approximate parameters (±1–2 m); centimetre accuracy needs the NTv2 grid.
 - Layer autosave serialises every layer on each save (debounced 1.5 s). With layers of hundreds of thousands of features, disable it or provide your own `SessionStorage`.
