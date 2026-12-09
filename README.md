@@ -23,6 +23,7 @@ It comes as three packages, so it can be used in Angular or in any other web app
 - **Geometry validation** with an issues panel, automatic fixes and XY and Z tolerances.
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
+- **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
 - **Service catalogue:** a search box for thousands of public WMS and WMTS layers (Spanish SDI directory and others).
 - **Mobile friendly:** touch-sized handles, on-screen buttons instead of keyboard shortcuts, collapsible panels.
 - **Languages:** English and Spanish, following the browser language by default.
@@ -53,7 +54,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -93,7 +94,7 @@ export class Works {
 }
 ```
 
-The component also has the inputs `lang`, `layerOrder`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
+The component also has the inputs `lang`, `layerOrder`, `searchSources`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
 
 ### Headless core (your own interface)
 
@@ -243,6 +244,39 @@ The **Information** tool (ⓘ, key `I`) queries every visible, queryable WMS and
 ### Service catalogue
 
 The book-and-magnifier button opens a search box for public WMS and WMTS layers, including every service in the Spanish SDI directory (IDEE, about 3,000 services from national, regional and local bodies) and others. Words are matched ignoring case and accents against layer and service titles, organisations, topics, regions and municipalities (e.g. "orthophoto andalucía"). Choosing a result opens the WMS/WMTS dialog already connected with that layer selected. Services that were not responding at the last check are marked. A different catalogue can be set with the `catalog-url` attribute.
+
+## Place search
+
+The magnifier button (next to the toolbar; on a phone, under the layers button) opens a search box. One box understands everything:
+
+| You type | What is found |
+|---|---|
+| An address, street, road and kilometre point, town, municipality, province or postcode (`calle mayor 5 madrid`, `A-2 272`) | **CartoCiudad** (Spanish National Geographic Institute) |
+| A natural or geographic place name (`peñalara`, `río tajo`) | **NGBE**, the Spanish Basic Geographic Gazetteer (served by CartoCiudad) |
+| Anything, anywhere in the world, after pressing **Enter** | **Nominatim** (OpenStreetMap) |
+| Decimal degrees: `40.4168, -3.7038`, `40,4168 -3,7038` | Latitude, longitude. When both orders are valid, both readings are offered (the one that falls in Spain first, so `-3.7038, 40.4168` also works) |
+| Degrees, minutes and seconds: `40°24'59"N 3°42'13"W` (W or O for west) | The point |
+| UTM with its zone: `30T 440291 4474254`, `UTM 30 440291 4474254`, `440291 4474254 30N` | The point (ETRS89/WGS84) |
+| A cadastral reference (urban `9872023VH5797S` or rural `28079A00100001`, 14 or 20 characters) | The parcel outline from the Spanish Cadastre |
+
+Suggestions appear while typing, grouped by source. Nominatim's usage policy does not allow search-as-you-type, so it is only asked when Enter (or the blue search button) is pressed, and at most once per second.
+
+Choosing a result moves the map to it and marks it in pink: a point for addresses and place names, and the outline for streets, municipalities, parcels and other areas. The result card then offers:
+
+- **Add as point:** adds the place to the active point (or mixed) layer and selects it. If the layer has a text field called `nombre`, `name`, `etiqueta`, `label`, `toponimo` or `direccion`, it is filled with the place name.
+- **Add parcel** (cadastral references): loads the parcel polygon into the *Cadastral parcels* layer, with its reference and area.
+- **Remove from map.**
+
+The services used can be chosen with `search-sources` (e.g. `search-sources="cartociudad ngbe"` for Spain only); `ui` without `search` hides the button. From code:
+
+```ts
+const { results, errors } = await editor.searchPlaces('calle mayor 5 madrid', { complete: true });
+await editor.showSearchResult(results[0]);   // zooms and marks it (fetching its geometry if needed)
+editor.addSearchResultAsPoint();             // into the active layer
+editor.setSearchOptions({ providers: ['cartociudad', 'ngbe'], nominatimUrl: 'https://my-nominatim.example' });
+```
+
+The parsers (`parseCoordinates`, `parseCadastralReference`, `parseCartociudadCandidates`, `parseNominatim`…) are exported too. CartoCiudad and Cadastre requests fall back to the CORS proxy (`wms-proxy`) when the browser blocks them.
 
 ## Layers panel and styles
 

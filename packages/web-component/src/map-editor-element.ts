@@ -15,6 +15,8 @@ import {
   type ValidationConfig,
   type PastePlan,
   type LayerOrderMode,
+  SEARCH_PROVIDERS,
+  type SearchProvider,
 } from '@map-editor/core';
 import type { FeatureInfoState } from './components/feature-info.js';
 import { DEFAULT_CATALOG_URL, type OpenServiceDetail } from './components/catalog.js';
@@ -31,7 +33,7 @@ interface Toast {
 /** Tiempo mínimo que se muestra el aviso de ocupado (ms). */
 const MIN_BUSY_MS = 450;
 
-const ALL_UI = ['toolbar', 'layers', 'attributes', 'table', 'basemaps', 'status'] as const;
+const ALL_UI = ['toolbar', 'layers', 'attributes', 'table', 'basemaps', 'status', 'search'] as const;
 type UiPart = (typeof ALL_UI)[number];
 
 /**
@@ -39,7 +41,8 @@ type UiPart = (typeof ALL_UI)[number];
  *
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
  * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
- * `wms-proxy-mode` (proxy CORS para WMS), `layer-order` (`geometry` | `load`), `ui` (partes visibles),
+ * `wms-proxy-mode` (proxy CORS para WMS), `layer-order` (`geometry` | `load`), `search-sources` (servicios del
+ * buscador: `cartociudad`, `ngbe`, `nominatim`), `ui` (partes visibles),
  * `theme` (light|dark), `lang` (idioma de la interfaz: `es`, `en`…; por defecto, el del navegador).
  * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
  * Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message`.
@@ -59,6 +62,7 @@ export class MapEditorElement extends LitElement {
     wmsProxyMode: { type: String, attribute: 'wms-proxy-mode' },
     catalogUrl: { type: String, attribute: 'catalog-url' },
     layerOrder: { type: String, attribute: 'layer-order' },
+    searchSources: { type: String, attribute: 'search-sources' },
     ui: { type: String },
     lang: { type: String, reflect: true },
     snapping: { attribute: false },
@@ -75,6 +79,7 @@ export class MapEditorElement extends LitElement {
     recoverable: { state: true },
     issuesOpen: { state: true },
     geometryOpen: { state: true },
+    searchOpen: { state: true },
     issuesCollapsed: { state: true },
     busyLabel: { state: true },
     featureInfo: { state: true },
@@ -97,6 +102,8 @@ export class MapEditorElement extends LitElement {
   declare catalogUrl: string;
   /** Dónde se colocan las capas cargadas: `geometry` (polígonos abajo, puntos arriba; por defecto) o `load` (orden de carga). */
   declare layerOrder: LayerOrderMode;
+  /** Servicios del buscador separados por comas o espacios (por defecto `cartociudad ngbe nominatim`). */
+  declare searchSources: string;
   declare ui: string;
   /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
   declare lang: string;
@@ -113,6 +120,8 @@ export class MapEditorElement extends LitElement {
   declare issuesCollapsed: boolean;
   /** Menú «Geometría» abierto. */
   declare geometryOpen: boolean;
+  /** Buscador de lugares abierto. */
+  declare searchOpen: boolean;
   declare tableOpen: boolean;
   declare panelOpen: boolean;
   /** Pantalla estrecha (móvil): los paneles se muestran como hoja inferior. */
@@ -236,6 +245,21 @@ export class MapEditorElement extends LitElement {
         top: 10px;
         right: 54px;
         z-index: 3;
+      }
+      /* Buscador: junto a la barra de herramientas (donde se abre el menú «Geometría», que se cierra al abrirlo) */
+      .search {
+        position: absolute;
+        top: 10px;
+        left: 64px;
+        z-index: 4;
+      }
+      .search[open] {
+        width: min(380px, calc(100% - 140px));
+        max-height: calc(100% - 20px);
+        display: flex;
+        flex-direction: column;
+        /* Por encima de los paneles y avisos: lo ha abierto el usuario */
+        z-index: 26;
       }
       .bottom-left {
         position: absolute;
@@ -465,6 +489,18 @@ export class MapEditorElement extends LitElement {
         .toolbar {
           right: 54px;
         }
+        /* Debajo del botón de paneles; abierto, ocupa el ancho bajo la barra (como el menú «Geometría») */
+        .search {
+          top: 160px;
+          left: auto;
+          right: 10px;
+        }
+        .search[open] {
+          top: 62px;
+          left: 10px;
+          width: auto;
+          max-height: calc(100% - 140px);
+        }
         .info-panel {
           right: 10px;
           width: auto;
@@ -504,6 +540,8 @@ export class MapEditorElement extends LitElement {
     this.wmsProxyMode = 'auto';
     this.catalogUrl = '';
     this.layerOrder = 'geometry';
+    this.searchSources = '';
+    this.searchOpen = false;
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
     this.validation = undefined;
@@ -569,6 +607,7 @@ export class MapEditorElement extends LitElement {
       ...(this.wmsProxy ? { wmsProxy: this.wmsProxy } : {}),
       wmsProxyMode: this.wmsProxyMode,
       layerOrder: this.layerOrder,
+      ...(this.searchSources.trim() ? { search: { providers: this.searchProviders() } } : {}),
       autosave: this.noAutosave ? false : { key: this.storageKey },
       // El teclado se gestiona en el propio componente para que funcione con el foco en cualquier panel
       keyboard: false,
@@ -666,6 +705,7 @@ export class MapEditorElement extends LitElement {
     if (changed.has('validation') && this.validation && changed.get('validation') !== undefined) void ed.setValidationConfig(this.validation);
     if ((changed.has('wmsProxy') && changed.get('wmsProxy') !== undefined) || (changed.has('wmsProxyMode') && changed.get('wmsProxyMode') !== undefined)) ed.setWmsProxy(this.wmsProxy || null, this.wmsProxyMode);
     if (changed.has('layerOrder') && changed.get('layerOrder') !== undefined) ed.setLayerOrderMode(this.layerOrder);
+    if (changed.has('searchSources') && changed.get('searchSources') !== undefined) ed.setSearchOptions({ providers: this.searchSources.trim() ? this.searchProviders() : [...SEARCH_PROVIDERS] });
     if (changed.has('tableOpen') || changed.has('issuesOpen') || changed.has('issuesCollapsed')) requestAnimationFrame(() => ed.map.resize());
   }
 
@@ -714,6 +754,11 @@ export class MapEditorElement extends LitElement {
     this.busyHideTimer = setTimeout(() => (this.busyLabel = null), wait);
   }
 
+  /** Servicios del atributo `search-sources`. */
+  private searchProviders(): SearchProvider[] {
+    return this.searchSources.split(/[\s,]+/).filter((p): p is SearchProvider => (SEARCH_PROVIDERS as readonly string[]).includes(p));
+  }
+
   override render() {
     const ed = this._editor;
     return html`<div class="layout">
@@ -729,7 +774,11 @@ export class MapEditorElement extends LitElement {
                     @me-open-snap-settings=${() => (this.dialog = { kind: 'snap' })}
                     @me-toggle-issues-panel=${() => this.toggleIssues()}
                     .geometryOpen=${this.geometryOpen}
-                    @me-toggle-geometry-menu=${() => (this.geometryOpen = !this.geometryOpen)}
+                    @me-toggle-geometry-menu=${() => {
+                      this.geometryOpen = !this.geometryOpen;
+                      // El menú y el buscador ocupan el mismo sitio
+                      if (this.geometryOpen) this.searchOpen = false;
+                    }}
                   ></me-toolbar>`
                 : nothing}
               ${this.geometryOpen && this.has('toolbar')
@@ -741,6 +790,17 @@ export class MapEditorElement extends LitElement {
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
+              ${this.has('search')
+                ? html`<me-search
+                    class="search"
+                    .editor=${ed}
+                    .open=${this.searchOpen}
+                    @me-toggle-search=${(e: CustomEvent<{ open: boolean }>) => {
+                      this.searchOpen = e.detail.open;
+                      if (this.searchOpen) this.geometryOpen = false;
+                    }}
+                  ></me-search>`
+                : nothing}
               ${this.featureInfo?.lngLat ? html`<me-feature-info class="info-panel panel" .editor=${ed} .info=${this.featureInfo}></me-feature-info>` : nothing}
               <div class="bottom-left">
                 ${this.has('basemaps') ? html`<me-basemap-switcher .editor=${ed}></me-basemap-switcher>` : nothing}

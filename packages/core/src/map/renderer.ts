@@ -6,14 +6,17 @@ import type { RasterLayerInfo } from '../wms/source.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
 export const ISSUES_SOURCE = 'me-issues';
+export const SEARCH_SOURCE = 'me-search';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
 /** Color de la parte resaltada desde la tabla de vértices. */
 export const PART_COLOR = '#00b8d4';
+/** Color del lugar encontrado con el buscador. */
+export const SEARCH_COLOR = '#d81b60';
 const STATUS_COLOR: ExpressionSpecification = ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', 'transparent'];
 
 export const sourceId = (layerId: string) => `me-src-${layerId}`;
@@ -94,6 +97,26 @@ export class Renderer {
     const add = (spec: Parameters<MlMap['addLayer']>[0]) => {
       if (!map.getLayer(spec.id)) map.addLayer(spec);
     };
+    // Lugar encontrado con el buscador: debajo de las incidencias y de las asas de edición
+    if (!map.getSource(SEARCH_SOURCE)) {
+      map.addSource(SEARCH_SOURCE, { type: 'geojson', data: this.search });
+    }
+    add({ id: 'me-search-fill', type: 'fill', source: SEARCH_SOURCE, filter: POLY, paint: { 'fill-color': SEARCH_COLOR, 'fill-opacity': 0.12 } });
+    add({
+      id: 'me-search-line',
+      type: 'line',
+      source: SEARCH_SOURCE,
+      filter: LINEISH,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEARCH_COLOR, 'line-width': 3, 'line-dasharray': [2, 1.5] },
+    });
+    add({
+      id: 'me-search-point',
+      type: 'circle',
+      source: SEARCH_SOURCE,
+      filter: ['==', ['get', 'kind'], 'search-point'],
+      paint: { 'circle-radius': this.coarse ? 10 : 8, 'circle-color': SEARCH_COLOR, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 },
+    });
     // Marcadores de incidencias de calidad: por debajo de las asas de edición
     if (!map.getSource(ISSUES_SOURCE)) {
       map.addSource(ISSUES_SOURCE, { type: 'geojson', data: this.issues });
@@ -287,6 +310,15 @@ export class Renderer {
     this.issues = { type: 'FeatureCollection', features };
     const src = this.map.getSource(ISSUES_SOURCE) as GeoJSONSource | undefined;
     void src?.setData(this.issues);
+  }
+
+  private search: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+  /** Lugar encontrado con el buscador: su geometría y un punto con `kind: 'search-point'`. */
+  setSearch(features: Feature[]): void {
+    this.search = { type: 'FeatureCollection', features };
+    const src = this.map.getSource(SEARCH_SOURCE) as GeoJSONSource | undefined;
+    void src?.setData(this.search);
   }
 
   setOverlay(features: Feature[]): void {
