@@ -1,6 +1,6 @@
 import { css, html, nothing, svg } from 'lit';
-import type { GeometryKind, LayerInfo, LayerStyle, LineDash } from '@map-editor/core';
-import { formatNumber, SUPPORTED_EXTENSIONS } from '@map-editor/core';
+import type { GeometryKind, LayerInfo, LayerStyle, LineDash, RampName, RangeMethod, ThematicStyle } from '@map-editor/core';
+import { classCounts, formatNumber, MAX_CLASSES, RAMPS, rampColors, SUPPORTED_EXTENSIONS } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -12,6 +12,15 @@ const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').t
 const kindLabel = (k: GeometryKind) => t(`layers.kind.${k}` as UiKey);
 
 const DASHES: LineDash[] = ['solid', 'dashed', 'dotted', 'dashdot'];
+
+type ColorMode = 'single' | ThematicStyle['kind'];
+
+/** Texto de una clase de la leyenda. */
+function classLabel(th: ThematicStyle, i: number): string {
+  if (th.kind === 'categories') return th.classes[i]!.value === '' ? t('style.thematic.empty') : th.classes[i]!.value;
+  const c = th.classes[i]!;
+  return c.min === c.max ? formatNumber(c.min) : `${formatNumber(c.min)} – ${formatNumber(c.max)}`;
+}
 /** Mismo patrón que en el mapa (múltiplos del grosor, con extremos redondeados). */
 const DASH: Record<LineDash, number[]> = { solid: [], dashed: [2, 3], dotted: [0, 2], dashdot: [3, 3, 0, 3] };
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -19,6 +28,15 @@ const dashArray = (dash: LineDash, w: number) => DASH[dash].map((d) => d * w).jo
 
 /** Símbolo de la capa según su tipo (punto, línea o rectángulo) con su estilo, como en una leyenda. */
 function layerSymbol(l: LayerInfo) {
+  const th = l.style.thematic;
+  if (th) {
+    // Color por atributo: los tres primeros colores de la leyenda
+    const colors = th.classes.length ? th.classes.slice(0, 3).map((c) => c.color) : [th.otherColor];
+    const w = 18 / colors.length;
+    return html`<svg viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">
+      ${colors.map((c, i) => svg`<rect x=${2 + i * w} y="4" width=${w} height="14" fill=${c} />`)}
+    </svg>`;
+  }
   const st = l.style;
   const w = clamp(st.lineWidth, 0, 4);
   const point = (cx: number, cy: number, r: number) =>
@@ -44,6 +62,8 @@ export class MeLayerPanel extends EditorConsumer {
   declare creating: boolean;
   /** Texto del filtro por nombre (se aplica según se escribe). */
   declare filter: string;
+  /** Opciones de los rangos (no se guardan en el estilo: solo sirven para calcular las clases). */
+  private rangeOpts: { classes: number; method: RangeMethod; ramp: RampName } = { classes: 5, method: 'equal', ramp: 'green-red' };
 
   static override styles = [
     theme,
@@ -151,6 +171,60 @@ export class MeLayerPanel extends EditorConsumer {
       .style .close {
         grid-column: 1 / -1;
         justify-self: end;
+      }
+      .style .recalc {
+        grid-column: 1 / -1;
+        justify-self: start;
+      }
+      .style .ramp {
+        width: 40px;
+        height: 14px;
+        border-radius: 3px;
+      }
+      ul.classes,
+      .legend ul {
+        grid-column: 1 / -1;
+        display: grid;
+        gap: 4px;
+        padding: 0;
+        margin: 0;
+      }
+      ul.classes li,
+      .legend li {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+      }
+      ul.classes li span,
+      .legend li span {
+        overflow-wrap: anywhere;
+      }
+      ul.classes small,
+      .legend small {
+        color: var(--me-fg-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .legend {
+        grid-column: 1 / -1;
+        font-size: 12px;
+        padding: 0 4px 2px 34px;
+      }
+      .legend summary {
+        cursor: pointer;
+        color: var(--me-fg-muted);
+        padding: 2px 0;
+      }
+      .legend ul {
+        padding-top: 2px;
+      }
+      .legend .swatch {
+        width: 14px;
+        height: 14px;
+        border-radius: 3px;
+        border: 1px solid color-mix(in srgb, var(--me-fg) 25%, transparent);
       }
       .actions {
         grid-column: 1 / -1;
@@ -465,8 +539,21 @@ export class MeLayerPanel extends EditorConsumer {
         <button title=${t('layers.download')} aria-label=${t('layers.downloadLayer')} @click=${() => this.fire('me-open-export', { layerId: l.id })}>${icons.download}</button>
         <button title=${t('layers.remove')} aria-label=${t('layers.remove')} @click=${() => this.removeLayer(l)}>${icons.close}</button>
       </div>
-      ${this.styling === l.id ? this.renderStyle(l) : nothing}
+      ${this.styling === l.id ? this.renderStyle(l) : l.style.thematic ? this.renderLegend(l, l.style.thematic) : nothing}
     </li>`;
+  }
+
+  /** Leyenda plegable del color por atributo, debajo de la capa. */
+  private renderLegend(l: LayerInfo, th: ThematicStyle) {
+    const counts = classCounts(th, this.editor!.store.getFeatures(l.id).map((f) => f.properties));
+    const other = counts[th.classes.length]!;
+    return html`<details class="legend">
+      <summary>${t('style.thematic.legend', { field: th.field })}</summary>
+      <ul>
+        ${th.classes.map((c, i) => html`<li><span class="swatch" style="background:${c.color}"></span><span>${classLabel(th, i)}</span><small>${formatNumber(counts[i]!)}</small></li>`)}
+        ${other ? html`<li><span class="swatch" style="background:${th.otherColor}"></span><span>${t('style.thematic.other')}</span><small>${formatNumber(other)}</small></li>` : nothing}
+      </ul>
+    </details>`;
   }
 
   /** Estilo de la capa: los controles dependen del tipo de geometría y se aplican al momento. */
@@ -489,8 +576,15 @@ export class MeLayerPanel extends EditorConsumer {
         ><span>${label}</span><input type="range" aria-label=${label} min=${min} max=${max} step=${step} .value=${String(v)} @input=${(e: Event) => on(num(e))} /><output>${fmt(v)}</output></label
       >`;
     const opacityLabel = t(`style.opacity.${kind}` as UiKey);
+    const mode: ColorMode = st.thematic?.kind ?? 'single';
     return html`<div class="style" role="group" aria-label=${t('style.of', { name: l.name })}>
-      ${color(t(kind === 'Polygon' ? 'style.fill' : 'style.color'), st.color, (color) => set({ color }))}
+      <label
+        ><span>${t('style.thematic.mode')}</span
+        ><select aria-label=${t('style.thematic.mode')} @change=${(e: Event) => this.setMode(l, value(e) as ColorMode)}>
+          ${(['single', 'categories', 'ranges'] as const).map((m) => html`<option value=${m} ?selected=${mode === m} ?disabled=${m !== 'single' && !this.fieldsFor(l, m).length}>${t(`style.thematic.mode.${m}`)}</option>`)}
+        </select><span></span
+      ></label>
+      ${st.thematic ? this.renderThematic(l, st.thematic) : color(t(kind === 'Polygon' ? 'style.fill' : 'style.color'), st.color, (color) => set({ color }))}
       ${poly ? range(t('style.fillOpacity'), st.fillOpacity, 0, 1, 0.05, pct, (fillOpacity) => set({ fillOpacity })) : nothing}
       ${poly ? color(t('style.stroke'), st.strokeColor ?? st.color, (strokeColor) => set({ strokeColor })) : nothing}
       ${poly || lines
@@ -510,6 +604,76 @@ export class MeLayerPanel extends EditorConsumer {
         : nothing}
       <button class="outline close" @click=${() => (this.styling = null)}>${t('common.close')}</button>
     </div>`;
+  }
+
+  /** Campos que se pueden usar para colorear: cualquiera por categorías; con valores numéricos, por rangos. */
+  private fieldsFor(l: LayerInfo, mode: ThematicStyle['kind']): string[] {
+    if (mode === 'categories') return l.fields.map((f) => f.name);
+    const rows = this.editor!.store.getFeatures(l.id);
+    return l.fields
+      .filter((f) => f.type === 'number' || f.type === 'integer' || rows.some((r) => { const v = r.properties[f.name]; return typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))); }))
+      .map((f) => f.name);
+  }
+
+  private setMode(l: LayerInfo, mode: ColorMode, field?: string) {
+    const ed = this.editor!;
+    if (mode === 'single') return void ed.setLayerThematic(l.id, null);
+    const fields = this.fieldsFor(l, mode);
+    const current = l.style.thematic?.field;
+    const f = field ?? (current && fields.includes(current) ? current : fields[0]);
+    if (!f) return;
+    if (mode === 'categories') ed.setLayerThematic(l.id, { kind: 'categories', field: f });
+    else ed.setLayerThematic(l.id, { kind: 'ranges', field: f, ...this.rangeOpts });
+  }
+
+  /** Campo, opciones de los rangos y colores de cada clase. */
+  private renderThematic(l: LayerInfo, th: ThematicStyle) {
+    const ed = this.editor!;
+    const value = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement).value;
+    const fields = this.fieldsFor(l, th.kind);
+    const counts = classCounts(th, ed.store.getFeatures(l.id).map((f) => f.properties));
+    const other = counts[th.classes.length]!;
+    const setThematic = (next: ThematicStyle) => ed.updateLayer(l.id, { style: { thematic: next } });
+    const setColor = (i: number, color: string) =>
+      setThematic(i < 0 ? { ...th, otherColor: color } : ({ ...th, classes: th.classes.map((c, j) => (j === i ? { ...c, color } : c)) } as ThematicStyle));
+    const setRange = (patch: Partial<typeof this.rangeOpts>) => {
+      this.rangeOpts = { ...this.rangeOpts, ...patch };
+      this.setMode(l, 'ranges', th.field);
+    };
+    const opts = this.rangeOpts;
+    const select = (label: string, options: Array<[string, string]>, selected: string, on: (v: string) => void) =>
+      html`<label
+        ><span>${label}</span
+        ><select aria-label=${label} @change=${(e: Event) => on(value(e))}>
+          ${options.map(([v, text]) => html`<option value=${v} ?selected=${v === selected}>${text}</option>`)}
+        </select><span></span
+      ></label>`;
+    const swatch = (i: number, c: string, label: string, count: number) =>
+      html`<li>
+        <input type="color" aria-label=${t('style.thematic.classColor', { label })} .value=${c} @input=${(e: Event) => setColor(i, value(e))} />
+        <span>${label}</span><small>${formatNumber(count)}</small>
+      </li>`;
+    return html`${select(t('style.thematic.field'), fields.map((f) => [f, f]), th.field, (f) => this.setMode(l, th.kind, f))}
+      ${th.kind === 'ranges'
+        ? html`${select(
+            t('style.thematic.classes'),
+            Array.from({ length: MAX_CLASSES - 1 }, (_, i) => [String(i + 2), String(i + 2)]),
+            String(th.classes.length > 1 ? th.classes.length : opts.classes),
+            (v) => setRange({ classes: Number(v) }),
+          )}
+          ${select(t('style.thematic.method'), (['equal', 'quantile'] as const).map((m) => [m, t(`style.thematic.method.${m}`)]), opts.method, (v) => setRange({ method: v as RangeMethod }))}
+          <label
+            ><span>${t('style.thematic.ramp')}</span
+            ><select aria-label=${t('style.thematic.ramp')} @change=${(e: Event) => setRange({ ramp: value(e) as RampName })}>
+              ${RAMPS.map((r) => html`<option value=${r} ?selected=${r === opts.ramp}>${t(`style.thematic.ramp.${r}`)}</option>`)}
+            </select><span class="ramp" style="background:linear-gradient(90deg, ${rampColors(opts.ramp, 5).join(', ')})"></span
+          ></label>`
+        : nothing}
+      <ul class="classes" aria-label=${t('style.thematic.legend', { field: th.field })}>
+        ${th.classes.map((c, i) => swatch(i, c.color, classLabel(th, i), counts[i]!))}
+        ${th.kind === 'categories' || other ? swatch(-1, th.otherColor, t('style.thematic.other'), other) : nothing}
+      </ul>
+      <button class="outline recalc" title=${t('style.thematic.recalc.title')} @click=${() => this.setMode(l, th.kind, th.field)}>${t('style.thematic.recalc')}</button>`;
   }
 
   /** Abre o cierra el editor de estilo y, al abrirlo, lo desplaza a la vista (en el móvil queda por debajo). */

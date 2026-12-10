@@ -1,3 +1,4 @@
+import type { ThematicStyle } from './map/thematic.js';
 import type { Geometry, Position } from 'geojson';
 
 export type { Geometry, Position };
@@ -78,6 +79,8 @@ export interface LayerStyle {
   pointStrokeColor: string;
   /** Grosor del borde de los puntos (px; 0 = sin borde). */
   pointStrokeWidth: number;
+  /** Color según el valor de un campo (en lugar de `color`). */
+  thematic?: ThematicStyle;
 }
 
 export interface LayerInfo {

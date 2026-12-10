@@ -306,6 +306,55 @@ test('móvil: salto de cota en una capa 3D, arreglo interpolando y umbral en la 
   expect(await page.evaluate(() => window.editor.getValidationConfig().zJump)).toBe(100);
 });
 
+test('móvil: color por atributo (categorías y rangos) con leyenda, y vuelta al color único', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  await panel.locator('button.symbol').tap();
+  const lineColor = () =>
+    page.evaluate(() => {
+      const id = window.editor.getLayers()[0]!.id;
+      return JSON.stringify(window.editor.map.getPaintProperty(`me-${id}-line`, 'line-color'));
+    });
+
+  // Por categorías: una clase por material, con su número de entidades
+  await panel.locator('select[aria-label="Colorear"]').selectOption('categories');
+  await panel.locator('select[aria-label="Campo"]').selectOption('material');
+  const classes = panel.locator('ul.classes li');
+  await expect(classes).toHaveCount(3); // PEAD, Fundición dúctil y Otros
+  await expect(classes.nth(0)).toContainText('PEAD');
+  await expect(classes.nth(0)).toContainText('2');
+  expect(await lineColor()).toContain('"match"');
+  // Cambiar el color de una clase
+  await classes.nth(1).locator('input[type=color]').fill('#123456');
+  expect(await lineColor()).toContain('#123456');
+
+  // Por rangos de un campo numérico (los campos de texto no aparecen)
+  await panel.locator('select[aria-label="Colorear"]').selectOption('ranges');
+  await expect(panel.locator('select[aria-label="Campo"] option')).toHaveText(['diametro', 'presion']);
+  await panel.locator('select[aria-label="Campo"]').selectOption('diametro');
+  await panel.locator('select[aria-label="Clases"]').selectOption('3');
+  await expect(classes).toHaveCount(3);
+  await expect(classes.nth(0)).toContainText('110 – 173,3');
+  expect(await lineColor()).toContain('"step"');
+
+  // Leyenda plegable debajo de la capa al cerrar el estilo
+  await panel.locator('.style .close').tap();
+  await panel.locator('.legend summary').tap();
+  await expect(panel.locator('.legend li')).toHaveCount(3);
+  await expect(panel.locator('.legend summary')).toHaveText('Leyenda: diametro');
+
+  // Volver al color único
+  await panel.locator('button.symbol').tap();
+  await panel.locator('select[aria-label="Colorear"]').selectOption('single');
+  await expect(panel.locator('ul.classes')).toHaveCount(0);
+  expect(await lineColor()).not.toContain('step');
+  expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.thematic)).toBeUndefined();
+});
+
 test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');
