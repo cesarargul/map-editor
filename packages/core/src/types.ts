@@ -1,4 +1,5 @@
 import type { ThematicStyle } from './map/thematic.js';
+import type { LabelStyle } from './map/labels.js';
 import type { Geometry, Position } from 'geojson';
 
 export type { Geometry, Position };
@@ -81,18 +82,8 @@ export interface LayerStyle {
   pointStrokeWidth: number;
   /** Color según el valor de un campo (en lugar de `color`). */
   thematic?: ThematicStyle;
-  /** Etiqueta con el valor de un campo. */
+  /** Etiquetas: texto compuesto con los valores de los campos. */
   label?: LabelStyle;
-}
-
-/** Etiquetas de una capa: texto de un campo sobre cada entidad (a lo largo de las líneas). */
-export interface LabelStyle {
-  field: string;
-  /** Tamaño del texto (px). */
-  size: number;
-  color: string;
-  /** Color del halo que rodea el texto para que se lea sobre cualquier fondo. */
-  haloColor: string;
 }
 
 export interface LayerInfo {

@@ -39,8 +39,9 @@ import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
+import { LABEL_FONTS, normalizeLabel, type LabelFont, type LabelStyle } from './map/labels.js';
 import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
-import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LabelStyle, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
+import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
@@ -122,16 +123,13 @@ export interface MapEditorOptions {
    */
   workerUrl?: string;
   /**
-   * Servidor de glifos para las etiquetas (plantilla con `{fontstack}` y `{range}`). Por defecto, el de
-   * MapLibre; `''` desactiva las etiquetas. Los mapas base con estilo propio usan el suyo.
+   * Servidor de glifos para las etiquetas (plantilla con `{fontstack}` y `{range}`). Por defecto no hay:
+   * el texto se dibuja con las fuentes del dispositivo. Los mapas base con estilo propio usan el suyo.
    */
   glyphs?: string;
-  /** Tipografía de las etiquetas (debe existir en el servidor de glifos). */
-  labelFont?: string[];
+  /** Tipografías que se pueden elegir para las etiquetas (por defecto, `LABEL_FONTS`). */
+  labelFonts?: LabelFont[];
 }
-
-/** Servidor de glifos por defecto (tipografías de MapLibre). */
-export const DEFAULT_GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 
 /** Configura la URL del worker de MapLibre para todos los mapas de la página. */
 export function setMapLibreWorkerUrl(url: string): void {
@@ -305,7 +303,7 @@ export class MapEditor {
     this.map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
     this.coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    this.renderer = new Renderer(this.map, this.store, this.coarse, options.labelFont?.length ? options.labelFont : undefined);
+    this.renderer = new Renderer(this.map, this.store, this.coarse, this.labelFonts);
     this.tools = {
       select: new SelectTool('select'),
       'draw-point': new DrawTool('draw-point'),
@@ -470,16 +468,20 @@ export class MapEditor {
     return this.store.updateLayer(id, { style: { thematic } });
   }
 
-  /** Etiqueta las entidades con el valor de un campo (`null` las quita). Sin servidor de glifos no se dibujan. */
-  setLayerLabel(id: string, label: (Partial<LabelStyle> & { field: string }) | null): LayerInfo {
+  /**
+   * Etiqueta las entidades de la capa (`null` las quita). `text` es una plantilla: `{campo}`, texto fijo
+   * y funciones (`{MAYUS(nombre)} ({codigo})`); lo que no se indica conserva el valor anterior o el
+   * de `DEFAULT_LABEL`.
+   */
+  setLayerLabel(id: string, label: Partial<LabelStyle> | null): LayerInfo {
     if (!label) return this.store.updateLayer(id, { style: { label: undefined } });
     const prev = this.store.getLayer(id)?.style.label;
-    return this.store.updateLayer(id, { style: { label: { size: 12, color: '#212121', haloColor: '#ffffff', ...prev, ...label } } });
+    return this.store.updateLayer(id, { style: { label: normalizeLabel({ ...prev, ...label }) } });
   }
 
-  /** Se pueden dibujar etiquetas (hay servidor de glifos). */
-  canLabel(): boolean {
-    return !!this.glyphsUrl || !!(this.styleReady && this.map.getStyle()?.glyphs);
+  /** Tipografías que se pueden elegir para las etiquetas. */
+  get labelFonts(): LabelFont[] {
+    return this.options.labelFonts?.length ? this.options.labelFonts : LABEL_FONTS;
   }
 
   setLayerVisible(id: string, visible: boolean): void {
@@ -2533,21 +2535,15 @@ export class MapEditor {
     };
   }
 
-  /** Servidor de glifos de las etiquetas (`null` = sin etiquetas). */
-  private get glyphsUrl(): string | null {
-    const g = this.options.glyphs ?? DEFAULT_GLYPHS;
-    return g.trim() || null;
-  }
-
-  /** Estilos cargados por URL sin glifos propios: se añade el servidor de glifos de las etiquetas. */
+  /** Servidor de glifos opcional: estilos cargados por URL sin glifos propios. */
   private ensureGlyphs(): void {
-    const url = this.glyphsUrl;
+    const url = this.options.glyphs?.trim();
     if (url && !this.map.getStyle()?.glyphs) this.map.setGlyphs(url);
   }
 
   private styleFor(id: string): StyleSpecification | string {
     const style = this.baseStyleFor(id);
-    const url = this.glyphsUrl;
+    const url = this.options.glyphs?.trim();
     return typeof style === 'string' || style.glyphs || !url ? style : { ...style, glyphs: url };
   }
 

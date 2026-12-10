@@ -42,7 +42,7 @@ type UiPart = (typeof ALL_UI)[number];
  * `<map-editor>`: editor vectorial completo listo para usar en cualquier aplicación.
  *
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
- * `osm-tile-url`, `glyphs` (servidor de glifos de las etiquetas; `none` las desactiva), `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
+ * `osm-tile-url`, `glyphs` (servidor de glifos opcional para las etiquetas; sin él se usan las fuentes del dispositivo), `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
  * `wms-proxy-mode` (proxy CORS para WMS), `layer-order` (`geometry` | `load`), `search-sources` (servicios del
  * buscador: `cartociudad`, `ngbe`, `nominatim`), `terrain-url` y `terrain-encoding` (relieve de la vista 3D), `ui` (partes visibles),
  * `theme` (light|dark), `lang` (idioma de la interfaz: `es`, `en`…; por defecto, el del navegador).
@@ -623,7 +623,7 @@ export class MapEditorElement extends LitElement {
       basemap: this.basemap,
       ...(this.basemaps ? { basemaps: this.basemaps } : {}),
       ...(this.osmTileUrl ? { osmTileUrl: this.osmTileUrl } : {}),
-      ...(this.glyphs ? { glyphs: this.glyphs === 'none' ? '' : this.glyphs } : {}),
+      ...(this.glyphs ? { glyphs: this.glyphs } : {}),
       ...(center.length === 2 ? { center: center as [number, number] } : {}),
       ...(Number.isFinite(this.zoom) ? { zoom: this.zoom } : {}),
       ...(this.snapping ? { snapping: this.snapping } : {}),
