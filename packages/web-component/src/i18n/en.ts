@@ -584,7 +584,7 @@ export const en: Record<keyof typeof es, Message> = {
   "table.calc.note": "It can be undone in one step. Values are converted to the field type; those that do not fit are left empty.",
   "table.calc.done": "Field calculated: {count} features changed.",
   // Estilo por atributo
-  "style.thematic.mode": "Colour",
+  "style.thematic.mode": "Colour by",
   "style.thematic.mode.single": "Single",
   "style.thematic.mode.categories": "By category",
   "style.thematic.mode.ranges": "By range",

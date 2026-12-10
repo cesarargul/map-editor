@@ -391,7 +391,7 @@ Selected features are drawn in yellow, and new or modified features keep a green
 
 ### Colour by attribute
 
-In the style editor, **Colour** can be *Single*, *By category* or *By range*:
+In the style editor, **Colour by** can be *Single*, *By category* or *By range*:
 
 - **By category:** one colour per value of a field, for the 12 most frequent values. Empty values form their own class, and any other value goes to *Other* (grey).
 - **By range:** for fields with numeric values (numbers stored as text count too). Choose the number of classes (2 to 12), the method (*equal intervals* or *quantiles*, with about the same number of features in each class) and a colour ramp. Values that are empty, not numeric or outside the ranges go to *Other*.

@@ -583,7 +583,7 @@ export const es = {
   "table.calc.note": "Se puede deshacer en un solo paso. Los valores se convierten al tipo del campo; los que no encajan quedan vacíos.",
   "table.calc.done": "Campo calculado: {count} entidades cambiadas.",
   // Estilo por atributo
-  "style.thematic.mode": "Color",
+  "style.thematic.mode": "Colorear",
   "style.thematic.mode.single": "Único",
   "style.thematic.mode.categories": "Por categorías",
   "style.thematic.mode.ranges": "Por rangos",

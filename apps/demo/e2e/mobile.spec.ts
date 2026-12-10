@@ -321,7 +321,7 @@ test('móvil: color por atributo (categorías y rangos) con leyenda, y vuelta al
     });
 
   // Por categorías: una clase por material, con su número de entidades
-  await panel.locator('select[aria-label="Color"]').selectOption('categories');
+  await panel.locator('select[aria-label="Colorear"]').selectOption('categories');
   await panel.locator('select[aria-label="Campo"]').selectOption('material');
   const classes = panel.locator('ul.classes li');
   await expect(classes).toHaveCount(3); // PEAD, Fundición dúctil y Otros
@@ -333,7 +333,7 @@ test('móvil: color por atributo (categorías y rangos) con leyenda, y vuelta al
   expect(await lineColor()).toContain('#123456');
 
   // Por rangos de un campo numérico (los campos de texto no aparecen)
-  await panel.locator('select[aria-label="Color"]').selectOption('ranges');
+  await panel.locator('select[aria-label="Colorear"]').selectOption('ranges');
   await expect(panel.locator('select[aria-label="Campo"] option')).toHaveText(['diametro', 'presion']);
   await panel.locator('select[aria-label="Campo"]').selectOption('diametro');
   await panel.locator('select[aria-label="Clases"]').selectOption('3');
@@ -349,7 +349,7 @@ test('móvil: color por atributo (categorías y rangos) con leyenda, y vuelta al
 
   // Volver al color único
   await panel.locator('button.symbol').tap();
-  await panel.locator('select[aria-label="Color"]').selectOption('single');
+  await panel.locator('select[aria-label="Colorear"]').selectOption('single');
   await expect(panel.locator('ul.classes')).toHaveCount(0);
   expect(await lineColor()).not.toContain('step');
   expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.thematic)).toBeUndefined();
