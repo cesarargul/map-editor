@@ -4,13 +4,15 @@ A web editor for vector layers built on **MapLibre GL JS** and written in **Type
 
 **Live demo:** https://cesarargul.github.io/map-editor/ (works on desktop and on phones).
 
-It comes as three packages, so it can be used in Angular or in any other web application:
+It comes as several packages, so it can be used in Angular, React, Vue or any other web application:
 
 | Package | What it is | When to use it |
 |---|---|---|
 | `@map-editor/core` | *Headless* core (no UI): map, editing, snapping, import/export, autosave | To build your own interface |
 | `@map-editor/web-component` | `<map-editor>` (Lit) with a complete interface | In any framework or plain HTML |
 | `@map-editor/angular` | Standalone `<me-map-editor>` with signals (Angular ≥ 22.2) | In Angular applications |
+| `@map-editor/react` | `<MapEditorView>` and hooks (React ≥ 18) | In React applications |
+| `@map-editor/vue` | `<MapEditorView>` and composables (Vue ≥ 3.3) | In Vue applications |
 
 ## Features
 
@@ -96,6 +98,56 @@ export class Works {
 ```
 
 The component also has the inputs `lang`, `layerOrder`, `searchSources`, `terrainUrl`, `terrainEncoding`, `wmsProxy` and `wmsProxyMode` (or the same options in `provideMapEditor`).
+
+### React
+
+```bash
+npm i @map-editor/react @map-editor/web-component maplibre-gl sql.js
+```
+
+```tsx
+import { MapEditorView, useLayers, useSelection, type MapEditor } from '@map-editor/react';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'; // Vite; other bundlers have their own way to get a file URL
+import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
+
+export function Works() {
+  const [editor, setEditor] = useState<MapEditor | null>(null);
+  const layers = useLayers(editor);       // re-rendered when layers change
+  const selection = useSelection(editor); // re-rendered when the selection changes
+  return (
+    <MapEditorView style={{ height: '100vh' }} storageKey="works" workerUrl={workerUrl} sqlWasmUrl={sqlWasmUrl}
+      onReady={setEditor} onSelectionChange={(sel) => console.log(sel)} onMessage={(m) => console.log(m.text)} />
+  );
+}
+```
+
+`<MapEditorView>` takes the same options as the web component attributes, in camelCase (`basemap`, `center` as `[lon, lat]`, `zoom`, `storageKey`, `autosave`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping`, `validation`, `basemaps`, `wmsProxy`, `wmsProxyMode`, `catalogUrl`, `terrainUrl`, `terrainEncoding`, `osmTileUrl`, `gdalPath`), plus `className` and `style`. `basemap`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping` and `validation` can change at any time; the rest are read when the editor is created. Events: `onReady`, `onFeaturesChange`, `onSelectionChange`, `onLayersChange` and `onMessage`. A `ref` gives `element`, `editor` and `loadFiles(files)`. `useEditorEvent(editor, 'features-changed', handler)` listens to any editor event while the component is mounted. Works with React 18 and 19.
+
+### Vue
+
+```bash
+npm i @map-editor/vue @map-editor/web-component maplibre-gl sql.js
+```
+
+```vue
+<script setup lang="ts">
+import { shallowRef } from 'vue';
+import { MapEditorView, useLayers, useSelection, type MapEditor } from '@map-editor/vue';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
+
+const editor = shallowRef<MapEditor | null>(null);
+const layers = useLayers(editor);
+const selection = useSelection(editor);
+</script>
+
+<template>
+  <MapEditorView style="height: 100vh" storage-key="works" :worker-url="workerUrl" :sql-wasm-url="sqlWasmUrl"
+    @ready="editor = $event" @selection-change="console.log($event)" @message="console.log($event.text)" />
+</template>
+```
+
+The props are the same as in React (kebab-case in templates) and the events are `ready`, `features-change`, `selection-change`, `layers-change` and `message`. A template `ref` exposes `element`, `editor`, `layers`, `selection` and `loadFiles(files)`. The composables `useLayers`, `useSelection` and `useEditorEvent` take a ref to the editor and stop listening when the component is unmounted. Vue 3.3 or newer.
 
 ### Headless core (your own interface)
 
@@ -348,6 +400,7 @@ The interface is available in **English** and **Spanish**. By default it follows
 
 - Web Component: `<map-editor lang="en">` (can be changed at any time: `el.lang = 'es'`).
 - Angular: the `lang` input of `<me-map-editor>` or `provideMapEditor({ lang: 'en' })`.
+- React and Vue: the `lang` prop of `<MapEditorView>`.
 - Core: `setLocale('en')`; `t(key, params)` translates, `detectLocale()` picks the browser language and `i18nEvents.on('locale-changed', …)` reports changes.
 
 Everything produced by the core is translated too: warnings, errors, reasons why a tool or action is disabled, bottom-bar instructions, validation rules and issues, basemap names, undo labels and length/area formats. When switching language, validation issues and instructions are regenerated; messages already shown do not change. The validation CSV report uses the active language (headers included); the GeoJSON report keeps its field names so other programs can read it the same way.

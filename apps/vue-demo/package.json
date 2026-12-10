@@ -1,0 +1,23 @@
+{
+  "name": "vue-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4175"
+  },
+  "dependencies": {
+    "@map-editor/vue": "workspace:*",
+    "@map-editor/web-component": "workspace:*",
+    "maplibre-gl": "^6.19.0",
+    "sql.js": "^1.17.0",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@map-editor/core": "workspace:*",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.0"
+  }
+}
