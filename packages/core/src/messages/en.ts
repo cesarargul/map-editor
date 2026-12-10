@@ -352,6 +352,7 @@ export const en: Record<keyof typeof es, Message> = {
   "core.vertex.notNumber": "The value is not a valid number.",
   "core.vertex.outOfRange": "The coordinates are out of range.",
   "core.vertex.tooFew": "Cannot delete: the geometry would be left with too few vertices.",
+  "core.view3d.contextLost": "The device ran out of graphics memory, so the map went back to 2D. Try the 3D view without terrain or with fewer visible layers.",
   "core.view3d.loadError": "Could not load the 3D view: {error}",
   "core.view3d.noWebgl": "This browser does not support the 3D view (WebGL 2 is required).",
   "core.view3d.noZLayers": "There are no visible layers with Z: they are drawn on the ground. 3D layers are drawn at their elevation.",

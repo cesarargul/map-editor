@@ -923,6 +923,10 @@ test('móvil: vista 3D con relieve, ajustes y vuelta al mapa plano', async ({ pa
   const state = await page.evaluate(() => ({ terrain: window.editor.map.getTerrain(), source: !!window.editor.map.getSource('me-terrain') }));
   expect(state.terrain).toMatchObject({ source: 'me-terrain', exaggeration: 1 });
   expect(state.source).toBe(true);
+  // Teselas de relieve de 256 (con 512, las texturas del terreno serían de 2048 px y agotan la GPU del móvil)
+  expect(await page.evaluate(() => (window.editor.map.getSource('me-terrain') as unknown as { tileSize: number }).tileSize)).toBe(256);
+  // Como mucho 2 píxeles por punto en la vista 3D (el Pixel 7 tiene 2,625)
+  expect(await page.evaluate(() => window.editor.map.getPixelRatio())).toBe(2);
   // El relieve simulado llega al mapa
   await page.waitForFunction(() => {
     const c = window.editor.map.getCenter();
@@ -962,4 +966,13 @@ test('móvil: vista 3D con relieve, ajustes y vuelta al mapa plano', async ({ pa
   await page.waitForFunction(() => !window.editor.is3DView() && window.editor.map.getPitch() === 0, undefined, { timeout: 20_000 });
   expect(await page.evaluate(() => ({ terrain: window.editor.map.getTerrain(), deck: !!window.editor.map.getLayer('deck-layer-group-last') }))).toEqual({ terrain: null, deck: false });
   await expect(gear).toBeHidden();
+  expect(await page.evaluate(() => window.editor.map.getPixelRatio())).toBeCloseTo(2.625);
+
+  // Si se pierde el contexto WebGL (sin memoria gráfica), vuelve al mapa plano y avisa
+  await toggle.tap();
+  await page.waitForFunction(() => window.editor.is3DView() && !!window.editor.map.getLayer('deck-layer-group-last'));
+  await page.evaluate(() => window.editor.map.getCanvas().getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext());
+  await page.waitForFunction(() => !window.editor.is3DView());
+  await expect(page.locator('map-editor')).toContainText('sin memoria gráfica');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });

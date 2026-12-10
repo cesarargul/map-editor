@@ -208,9 +208,9 @@ export class View3D {
       this.removeTerrain();
       return;
     }
-    // El relieve se pide con teselas «de 512»: MapLibre baja un nivel de zoom y carga la cuarta
-    // parte de teselas (y de mallas del terreno), con detalle de sobra para un MDT de 5–30 m. El
-    // sombreado, que se ve más, va con las de 256.
+    // Teselas de 256: MapLibre ya pide el relieve un nivel de zoom por debajo y dibuja el terreno en
+    // texturas del doble de la tesela. Con 512 esas texturas serían de 2048×2048 (cuatro veces más
+    // memoria gráfica), lo que en un móvil acaba agotando la GPU.
     const spec = (tileSize: number): RasterDEMSourceSpecification => ({
       type: 'raster-dem',
       tiles: [this.settings.terrainUrl],
@@ -219,7 +219,7 @@ export class View3D {
       encoding: this.settings.terrainEncoding,
       attribution: this.settings.terrainAttribution,
     });
-    if (!map.getSource(TERRAIN_SOURCE)) map.addSource(TERRAIN_SOURCE, spec(512));
+    if (!map.getSource(TERRAIN_SOURCE)) map.addSource(TERRAIN_SOURCE, spec(256));
     // El sombreado usa su propia fuente (recomendación de MapLibre)
     if (!map.getSource(HILLSHADE_SOURCE)) map.addSource(HILLSHADE_SOURCE, { ...spec(256), attribution: '' });
     if (!map.getLayer(HILLSHADE_LAYER)) {
