@@ -379,6 +379,8 @@ export const en: Record<keyof typeof es, Message> = {
   "validation.cfg.minArea.hint": "Rings with less area are flagged as tiny.",
   "validation.cfg.spikeAngle": "Spike angle",
   "validation.cfg.spikeAngle.hint": "Vertices with a smaller angle are flagged as spikes.",
+  "validation.cfg.zJump": "Elevation jump",
+  "validation.cfg.zJump.hint": "Vertices that are more than this above or below both neighbours.",
   "validation.rules": "Rules",
   "validation.error": "Error",
   "validation.warning": "Warning",

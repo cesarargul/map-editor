@@ -134,6 +134,49 @@ describe('arreglos automáticos', () => {
   });
 });
 
+describe('salto de cota', () => {
+  const ctx = { config: cfg(), defaultZ: 0 };
+  const zLine = (...z: number[]) => line(...z.map((v, i) => [i * 0.001, 0, v]));
+  const zSquare = (...z: number[]): Geometry => poly(sq(0, 0, 0.001).map((c, i) => [...c, z[i % 4]!]));
+
+  it('marca el vértice por encima o por debajo de sus dos vecinos', () => {
+    const up = check(zLine(100, 100, 130, 101, 101), true);
+    expect(up.map((i) => i.rule)).toEqual(['z-jump']);
+    expect(up[0]).toMatchObject({ path: [2], fixable: true });
+    expect(up[0]!.message).toContain('29 m');
+    expect(up[0]!.message).toContain('por encima');
+    expect(check(zLine(100, 100, 60, 101), true)[0]!.message).toContain('por debajo');
+    // anillo: también el primer vértice, comparado con el último
+    expect(check(zSquare(50, 10, 10, 10), true)).toMatchObject([{ rule: 'z-jump', path: [0, 0] }]);
+  });
+
+  it('no marca pendientes, escalones, saltos pequeños ni extremos de línea', () => {
+    expect(rules(zLine(0, 20, 40, 60), true)).toEqual([]); // pendiente constante
+    expect(rules(zLine(10, 10, 40, 40), true)).toEqual([]); // escalón
+    expect(rules(zLine(100, 108, 100), true)).toEqual([]); // por debajo del umbral (10 m)
+    expect(rules(zLine(100, 108, 100), true, { zJump: 5 })).toEqual(['z-jump']);
+    expect(rules(zLine(500, 0, 0, 500), true)).toEqual([]); // los extremos no tienen dos vecinos
+    expect(rules(line([0, 0, 100], [0.001, 0], [0.002, 0, 100]), false)).toEqual([]); // vértice sin Z
+    expect(rules(zLine(100, 100, 130, 101), true, { rules: { 'z-jump': false } })).toEqual([]);
+  });
+
+  it('el arreglo interpola la cota entre los vecinos', () => {
+    const g = line([0, 0, 100], [0.001, 0, 160], [0.003, 0, 103]);
+    const [issue] = check(g, true);
+    expect(applyFix(g, issue!, ctx)).toEqual(line([0, 0, 100], [0.001, 0, 101], [0.003, 0, 103]));
+    // en el primer vértice de un anillo se corrige también el de cierre
+    const sqz = zSquare(50, 10, 20, 10);
+    const fixed = applyFix(sqz, check(sqz, true)[0]!, ctx) as Geometry;
+    expect((fixed as { coordinates: Position[][] }).coordinates[0]!.map((c) => c[2])).toEqual([10, 10, 20, 10, 10]);
+    expect(rules(fixed, true)).toEqual([]);
+    // un vecino repetido en planta no cuenta: se usa el siguiente
+    const dup = line([0, 0, 100], [0.001, 0, 160], [0.001, 0, 160], [0.002, 0, 102]);
+    expect((applyFix(dup, { rule: 'z-jump', path: [1] }, ctx) as { coordinates: Position[] }).coordinates[1]).toEqual([0.001, 0, 101]);
+    // en un extremo no se puede
+    expect(applyFix(zLine(500, 0, 0), { rule: 'z-jump', path: [0] }, ctx)).toBeUndefined();
+  });
+});
+
 describe('Validator', () => {
   const setup = () => {
     const store = new FeatureStore();

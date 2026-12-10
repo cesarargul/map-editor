@@ -270,9 +270,12 @@ The shield button opens the **Validation** panel. Choose what to validate (activ
 | Self-crossing line | Warning | — |
 | Tiny element (length or area below the minimum) | Warning | Remove the part |
 | Incomplete Z in a 3D layer | Warning | Complete the Z |
+| Elevation jump (a vertex above or below both neighbours by more than the threshold, 10 m by default) | Warning | Interpolate the elevation from the neighbours |
 | Duplicate feature in the same layer | Warning | Delete the copy |
 
-Tap an issue to go to it on the map; fix one issue or all issues of a rule in one undoable step; ignore issues you accept as valid. Settings include XY and Z tolerances (1 mm by default), minimum length and area, spike angle and active rules. The report can be downloaded as CSV or GeoJSON, and downloading a layer with errors asks for confirmation.
+The elevation jump rule finds isolated vertices with a wrong Z (typical of 3D captures, they show up as spikes in the 3D view). Steady slopes and steps are not flagged, nor are the ends of a line, which only have one neighbour.
+
+Tap an issue to go to it on the map; fix one issue or all issues of a rule in one undoable step; ignore issues you accept as valid. Settings include XY and Z tolerances (1 mm by default), minimum length and area, spike angle, elevation jump threshold and active rules. The report can be downloaded as CSV or GeoJSON, and downloading a layer with errors asks for confirmation.
 
 The rules can also be used without a map: `checkGeometry(geometry, { config, hasZ })` and the `Validator` class.
 

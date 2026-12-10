@@ -267,6 +267,45 @@ test('móvil: panel de validación (ir a una incidencia, plegar y cerrar)', asyn
   await expect(panel).toHaveCount(0);
 });
 
+test('móvil: salto de cota en una capa 3D, arreglo interpolando y umbral en la configuración', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const ref = await page.evaluate(() => {
+    const layer = window.editor.createLayer('Bordillos 3D', 'LineString', { hasZ: true });
+    let id = '';
+    window.editor.store.transact('prueba', (tx) => {
+      id = tx.add(layer.id, { type: 'LineString', coordinates: [[-3.7, 40.4, 650], [-3.699, 40.4, 712], [-3.698, 40.4, 652], [-3.697, 40.4, 653]] });
+    });
+    window.editor.zoomToLayer(layer.id);
+    return { layerId: layer.id, featureId: id };
+  });
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').tap();
+  const panel = page.locator('me-issues-panel');
+  await panel.locator('button:has-text("Validar")').tap();
+  const section = panel.locator('section[data-rule="z-jump"]');
+  await expect(section.locator('li')).toHaveCount(1);
+  await expect(section).toContainText('60 m por encima');
+
+  // Arreglar: la cota pasa a la interpolada entre los vecinos, en un paso de deshacer
+  await section.locator('li button:has-text("Arreglar")').tap();
+  await expect(section).toHaveCount(0);
+  const z = () => page.evaluate((r) => (window.editor.store.getFeature(r.layerId, r.featureId)!.geometry as { coordinates: number[][] }).coordinates[1]![2], ref);
+  expect(await z()).toBe(651);
+  await page.evaluate(() => window.editor.undo());
+  expect(await z()).toBe(712);
+  await expect(section.locator('li')).toHaveCount(1);
+
+  // Con un umbral mayor que el salto deja de marcarse
+  await panel.locator('button[aria-label="Configurar la validación"]').tap();
+  const dlg = page.locator('me-validation-settings');
+  await expect(dlg.locator('#zJump')).toHaveValue('10');
+  await dlg.locator('#zJump').fill('100');
+  await dlg.locator('button:has-text("Guardar")').tap();
+  await expect(dlg).toHaveCount(0);
+  await expect(section).toHaveCount(0);
+  expect(await page.evaluate(() => window.editor.getValidationConfig().zJump)).toBe(100);
+});
+
 test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');
