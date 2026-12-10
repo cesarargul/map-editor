@@ -1,0 +1,38 @@
+name: Demo del PR
+
+# Compila la demo de cada PR. La publica «Demo en GitHub Pages» (pages.yml) en /pr-<número>/: ese
+# flujo se ejecuta desde main, con permiso para publicar, y solo copia los ficheros compilados.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Solo los PR de ramas de este repositorio (los de forks no se publican)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Sesión guardada aparte de la demo principal y «PR #N» en la cabecera
+      - run: pnpm --filter demo build
+        env:
+          DEMO_PR: ${{ github.event.pull_request.number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo
+          path: apps/demo/dist
+          retention-days: 7

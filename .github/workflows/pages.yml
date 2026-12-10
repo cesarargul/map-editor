@@ -1,43 +1,172 @@
 name: Demo en GitHub Pages
 
+# Publica en GitHub Pages la demo de main (en la raíz) y la de cada PR abierto (en /pr-<número>/).
+# Todas se guardan en la rama gh-pages, que se reescribe en un solo commit cada vez (sin historial,
+# para que no crezca), y se despliegan juntas. Al cerrar un PR se borra su demo.
+
 on:
   push:
     branches: [main]
+  # Demo de un PR ya compilada por «Demo del PR»
+  workflow_run:
+    workflows: [Demo del PR]
+    types: [completed]
+  # PR cerrado o fusionado: se quita su demo (no se ejecuta código del PR)
+  pull_request_target:
+    types: [closed]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  build:
+  store:
+    # De «Demo del PR», solo si terminó bien y el PR es de una rama de este repositorio
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      pr: ${{ steps.target.outputs.pr }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - id: target
+        name: Qué se publica
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          CLOSED_PR: ${{ github.event.pull_request.number }}
+        run: |
+          case "$EVENT" in
+            workflow_run) pr="$RUN_PR" ;;
+            pull_request_target) pr="$CLOSED_PR" ;;
+            *) pr="" ;;
+          esac
+          if [ "$EVENT" != push ] && [ "$EVENT" != workflow_dispatch ] && ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+            echo "No se sabe a qué PR corresponde" >&2
+            exit 1
+          fi
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+      # Demo de main: se compila aquí
+      - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+      - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: pnpm/action-setup@v4
+      - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # La demo compila directamente las fuentes de los paquetes (alias de Vite)
-      - run: pnpm --filter demo build
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: pnpm install --frozen-lockfile && pnpm --filter demo build && mv apps/demo/dist "$RUNNER_TEMP/dist"
+
+      # Demo de un PR: se descarga la ya compilada
+      - if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
         with:
-          path: apps/demo/dist
+          name: demo
+          path: ${{ runner.temp }}/dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Guardar en la rama gh-pages
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ steps.target.outputs.pr }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/dist"
+          for attempt in 1 2 3 4 5; do
+            rm -rf "$RUNNER_TEMP/site" && mkdir "$RUNNER_TEMP/site" && cd "$RUNNER_TEMP/site"
+            git init -q
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git remote add origin "https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+            old=""
+            if git fetch -q --depth 1 origin gh-pages; then
+              old=$(git rev-parse FETCH_HEAD)
+              git checkout -q FETCH_HEAD -- .
+            fi
+            case "$EVENT" in
+              push|workflow_dispatch)
+                find . -mindepth 1 -maxdepth 1 ! -name .git ! -name 'pr-*' -exec rm -rf {} +
+                cp -r "$dist/." .
+                msg="Demo de main ($SHA)" ;;
+              workflow_run)
+                rm -rf "pr-$PR" && mkdir "pr-$PR" && cp -r "$dist/." "pr-$PR/"
+                msg="Demo del PR #$PR ($SHA)" ;;
+              pull_request_target)
+                rm -rf "pr-$PR"
+                msg="Quita la demo del PR #$PR" ;;
+            esac
+            touch .nojekyll
+            git symbolic-ref HEAD refs/heads/gh-pages
+            git add -A
+            git commit -q -m "$msg"
+            # Si otra ejecución ha escrito entre medias, se vuelve a empezar con su versión
+            if git push -q --force-with-lease="gh-pages:$old" origin gh-pages; then exit 0; fi
+            cd "$RUNNER_TEMP"
+            sleep $((attempt * 5))
+          done
+          echo "No se ha podido guardar la rama gh-pages" >&2
+          exit 1
 
   deploy:
-    needs: build
+    needs: store
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # Cada despliegue publica la rama entera tal y como esté: uno nuevo puede cancelar al anterior
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: site
+      - run: rm -rf site/.git
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  comment:
+    # Enlace a la demo en el PR (un solo comentario, que se actualiza)
+    needs: [store, deploy]
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          PR: ${{ needs.store.outputs.pr }}
+          URL: ${{ needs.deploy.outputs.url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        with:
+          script: |
+            const issue_number = Number(process.env.PR);
+            const base = process.env.URL || `https://${context.repo.owner}.github.io/${context.repo.repo}/`;
+            const url = `${base.replace(/\/?$/, '/')}pr-${issue_number}/`;
+            const marker = '<!-- demo-del-pr -->';
+            const body = `${marker}\n**Demo de este PR:** ${url}\n\nActualizada con ${process.env.SHA.slice(0, 7)}. Guarda la sesión aparte de la demo principal y se borra al cerrar el PR.`;
+            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number, per_page: 100 });
+            const mine = comments.find((c) => c.user?.type === 'Bot' && c.body?.includes(marker));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
