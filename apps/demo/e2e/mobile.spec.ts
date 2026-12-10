@@ -457,9 +457,7 @@ test('móvil: caja de procesos: buscar, intersección con los campos de las dos 
       return l ? { fields: l.fields.map((f) => f.name), crs: l.source.crs, features: window.editor.store.getFeatures(l.id).filter((f) => f.status !== 'deleted').map((f) => ({ type: f.geometry?.type, props: f.properties })) } : null;
     }, name);
 
-  await page.locator('map-editor button[aria-label="Paneles"]').tap();
-  const panel = page.locator('me-layer-panel');
-  await panel.locator('button[aria-label="Procesos"]').tap();
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
   const dialog = page.locator('me-processing-dialog');
   await expect(dialog.locator('button[data-process]')).toHaveCount(9);
   await dialog.locator('input[type="search"]').fill('inter');
@@ -478,7 +476,7 @@ test('móvil: caja de procesos: buscar, intersección con los campos de las dos 
   expect(inter?.features[0]!.props).toEqual({ nombre: 'Z1', nombre_2: 'U1', uso: 'verde' });
 
   // Cortar la tubería con Usos, con nombre propio para la capa nueva
-  await panel.locator('button[aria-label="Procesos"]').tap();
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
   await dialog.locator('button[data-process="clip"]').tap();
   await dialog.locator('select#input').selectOption({ label: 'Tubería' });
   await dialog.locator('select#overlay').selectOption({ label: 'Usos' });
@@ -489,7 +487,7 @@ test('móvil: caja de procesos: buscar, intersección con los campos de las dos 
   expect(clipped?.features).toEqual([{ type: 'LineString', props: { codigo: 'T1' } }]);
 
   // Eliminar la astilla: sin selección no se puede ejecutar
-  await panel.locator('button[aria-label="Procesos"]').tap();
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
   await dialog.locator('button[data-process="eliminate"]').tap();
   await dialog.locator('select#input').selectOption({ label: 'Zonas' });
   await expect(dialog.getByRole('button', { name: 'Ejecutar' })).toBeDisabled();

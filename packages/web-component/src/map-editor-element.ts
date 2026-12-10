@@ -257,12 +257,22 @@ export class MapEditorElement extends LitElement {
         right: 54px;
         z-index: 3;
       }
-      /* Vista 3D: bajo los controles de zoom y la brújula */
-      .view3d {
+      /* Vista 3D y procesos: en columna, bajo los controles de zoom y la brújula */
+      .map-buttons {
         position: absolute;
         top: 144px;
         right: 10px;
         z-index: 4;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      .map-buttons > button {
+        width: 40px;
+        height: 40px;
+        justify-content: center;
+        background: var(--me-bg);
       }
       /* Buscador: junto a la barra de herramientas (donde se abre el menú «Geometría», que se cierra al abrirlo) */
       .search {
@@ -513,7 +523,7 @@ export class MapEditorElement extends LitElement {
           left: auto;
           right: 10px;
         }
-        .view3d {
+        .map-buttons {
           top: 212px;
         }
         .search[open] {
@@ -822,7 +832,14 @@ export class MapEditorElement extends LitElement {
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
-              ${this.has('view3d') ? html`<me-view3d class="view3d" .editor=${ed}></me-view3d>` : nothing}
+              ${this.has('view3d') || this.has('toolbar')
+                ? html`<div class="map-buttons">
+                    ${this.has('view3d') ? html`<me-view3d .editor=${ed}></me-view3d>` : nothing}
+                    ${this.has('toolbar')
+                      ? html`<button class="panel icon processing" title=${t('process.title')} aria-label=${t('process.title')} aria-haspopup="dialog" @click=${() => (this.dialog = { kind: 'processing' })}>${icons.toolbox}</button>`
+                      : nothing}
+                  </div>`
+                : nothing}
               ${this.has('search')
                 ? html`<me-search
                     class="search"
@@ -933,7 +950,6 @@ export class MapEditorElement extends LitElement {
                   @me-open-ogc=${() => (this.dialog = { kind: 'ogc' })}
                   @me-open-postgis=${() => (this.dialog = { kind: 'postgis' })}
                   @me-open-catalog=${() => (this.dialog = { kind: 'catalog' })}
-                  @me-open-processing=${() => (this.dialog = { kind: 'processing' })}
                 ></me-layer-panel>`
               : nothing}
             ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => (this.attrDismissed = true)}></me-attribute-panel>` : nothing}

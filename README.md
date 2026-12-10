@@ -440,7 +440,7 @@ Text is drawn with the **fonts of the device**, so no glyph server is needed. Th
 
 ## Processing toolbox
 
-The toolbox button in the layers panel opens **Processing**: a searchable list of tools that read one or two layers and write the result to a **new layer** (in the CRS of the input layer, keeping Z). Each tool can run on the whole layer or only on its **selected features**, shows its progress and can be cancelled. The new layer becomes the active one and can be styled, edited or downloaded like any other; to undo a process, remove the layer.
+The toolbox button on the map, below the 3D button, opens **Processing**: a searchable list of tools that read one or two layers and write the result to a **new layer** (in the CRS of the input layer, keeping Z). Each tool can run on the whole layer or only on its **selected features**, shows its progress and can be cancelled. The new layer becomes the active one and can be styled, edited or downloaded like any other; to undo a process, remove the layer.
 
 - **Buffer** — polygons at a distance around points, lines or polygons (negative to shrink polygons), with the number of segments of the round ends, optionally dissolved into one.
 - **Clip** — the part of each feature (point, line or polygon) inside the polygons of another layer. Lines are cut exactly at the border, with Z interpolated.
