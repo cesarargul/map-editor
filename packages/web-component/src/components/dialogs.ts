@@ -6,7 +6,7 @@ import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t, type UiKey } from '../i18n/index.js';
 
-const dialogStyles = css`
+export const dialogStyles = css`
   :host {
     position: absolute;
     inset: 0;

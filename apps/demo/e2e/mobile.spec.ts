@@ -438,6 +438,72 @@ test('móvil: etiquetas en su pestaña: texto con campos y funciones, fuente, ha
   await expect(panel.locator('select[aria-label="Colorear"]')).toBeVisible();
 });
 
+test('móvil: caja de procesos: buscar, intersección con los campos de las dos capas, cortar líneas y eliminar astillas', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  // Dos capas de polígonos que se solapan (con un campo del mismo nombre), una astilla y una línea que las cruza
+  await page.evaluate(() => {
+    const sq = (x0: number, y0: number, x1: number, y1: number) => ({ type: 'Polygon' as const, coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]] });
+    const src = { format: 'memory' as const, crs: 'EPSG:25830', hasZ: false };
+    const st = window.editor.store;
+    st.addLayer({ name: 'Zonas', source: src, fields: [{ name: 'nombre', type: 'string' }], features: [{ geometry: sq(-3.7, 40.4, -3.68, 40.41), properties: { nombre: 'Z1' } }, { geometry: sq(-3.68, 40.4, -3.6799, 40.41), properties: { nombre: 'astilla' } }, { geometry: sq(-3.6799, 40.4, -3.67, 40.41), properties: { nombre: 'Z2' } }] });
+    st.addLayer({ name: 'Usos', source: src, fields: [{ name: 'nombre', type: 'string' }, { name: 'uso', type: 'string' }], features: [{ geometry: sq(-3.69, 40.4, -3.66, 40.41), properties: { nombre: 'U1', uso: 'verde' } }] });
+    st.addLayer({ name: 'Tubería', source: src, fields: [{ name: 'codigo', type: 'string' }], features: [{ geometry: { type: 'LineString', coordinates: [[-3.72, 40.405], [-3.65, 40.405]] }, properties: { codigo: 'T1' } }] });
+    window.editor.zoomToLayer(window.editor.getLayers()[0]!.id);
+  });
+  const layerByName = (name: string) =>
+    page.evaluate((name) => {
+      const l = window.editor.getLayers().find((x) => x.name === name);
+      return l ? { fields: l.fields.map((f) => f.name), crs: l.source.crs, features: window.editor.store.getFeatures(l.id).filter((f) => f.status !== 'deleted').map((f) => ({ type: f.geometry?.type, props: f.properties })) } : null;
+    }, name);
+
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  const dialog = page.locator('me-processing-dialog');
+  await expect(dialog.locator('button[data-process]')).toHaveCount(9);
+  await dialog.locator('input[type="search"]').fill('inter');
+  await expect(dialog.locator('button[data-process]')).toHaveCount(1);
+
+  // Intersección: Zonas × Usos
+  await dialog.locator('button[data-process="intersection"]').tap();
+  await dialog.locator('select#input').selectOption({ label: 'Zonas' });
+  await dialog.locator('select#overlay').selectOption({ label: 'Usos' });
+  await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
+  await expect(dialog).toHaveCount(0);
+  const inter = await layerByName('Intersección de Zonas y Usos');
+  expect(inter?.fields).toEqual(['nombre', 'nombre_2', 'uso']);
+  expect(inter?.crs).toBe('EPSG:25830');
+  expect(inter?.features.map((f) => f.props['nombre'])).toEqual(['Z1', 'astilla', 'Z2']);
+  expect(inter?.features[0]!.props).toEqual({ nombre: 'Z1', nombre_2: 'U1', uso: 'verde' });
+
+  // Cortar la tubería con Usos, con nombre propio para la capa nueva
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  await dialog.locator('button[data-process="clip"]').tap();
+  await dialog.locator('select#input').selectOption({ label: 'Tubería' });
+  await dialog.locator('select#overlay').selectOption({ label: 'Usos' });
+  await dialog.locator('input#name').fill('Tubería en Usos');
+  await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
+  await expect(dialog).toHaveCount(0);
+  const clipped = await layerByName('Tubería en Usos');
+  expect(clipped?.features).toEqual([{ type: 'LineString', props: { codigo: 'T1' } }]);
+
+  // Eliminar la astilla: sin selección no se puede ejecutar
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  await dialog.locator('button[data-process="eliminate"]').tap();
+  await dialog.locator('select#input').selectOption({ label: 'Zonas' });
+  await expect(dialog.getByRole('button', { name: 'Ejecutar' })).toBeDisabled();
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'Zonas')!;
+    const sliver = window.editor.store.getFeatures(l.id).find((f) => f.properties['nombre'] === 'astilla')!;
+    window.editor.setSelection([{ layerId: l.id, featureId: sliver.id }]);
+  });
+  await expect(dialog.locator('.hint', { hasText: '1 polígono seleccionado' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
+  await expect(dialog).toHaveCount(0);
+  expect((await layerByName('Zonas'))?.features.map((f) => f.props['nombre'])).toEqual(['Z1', 'Z2']);
+  await page.evaluate(() => window.editor.undo());
+  expect((await layerByName('Zonas'))?.features.map((f) => f.props['nombre'])).toEqual(['Z1', 'astilla', 'Z2']);
+});
+
 test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');

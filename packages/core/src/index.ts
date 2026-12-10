@@ -1,4 +1,4 @@
-export { MapEditor, setMapLibreWorkerUrl, orderByGeometry, type LayerOrderMode, type MapEditorOptions, type SearchOptions, type SearchResponse, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
+export { MapEditor, type GeoprocessSpec, type GeoprocessId, setMapLibreWorkerUrl, orderByGeometry, type LayerOrderMode, type MapEditorOptions, type SearchOptions, type SearchResponse, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
 export { t, setLocale, getLocale, detectLocale, registerMessages, hasMessage, formatNumber, compareText, i18nEvents, SUPPORTED_LOCALES, LOCALE_NAMES, type Message, type Messages, type MessageParams, type SupportedLocale } from './i18n.js';
 export * from './types.js';
 export { FeatureStore, inferFields, type HistoryEntry, type StoreEvents, type NewLayerInput, Transaction } from './store/store.js';
@@ -173,3 +173,22 @@ export {
 } from './search/search.js';
 export { DEFAULT_VIEW3D, DEFAULT_TERRAIN_URL, normalizeView3DSettings, type View3DSettings } from './view3d/view3d.js';
 export { buildDrops, buildLayerMesh, buildScene, layersWith3D, meshIsEmpty, minZ, toRgba, type BinaryDrops, type BinaryPaths, type BinaryPoints, type LayerMesh3D, type MeshOptions, type Scene, type SceneOptions } from './view3d/scene.js';
+export {
+  GEOPROCESSES,
+  ProcessCancelled,
+  bufferLayer,
+  clipLineToPolygon,
+  combineFields,
+  convexHullLayer,
+  dissolveLayer,
+  eliminatePolygons,
+  intersectLayers,
+  maskLayer,
+  singleParts,
+  unionLayers,
+  type EliminateMode,
+  type ProcessContext,
+  type ProcessFeature,
+  type ProcessLayer,
+  type ProcessOutput,
+} from './processing/geoprocessing.js';

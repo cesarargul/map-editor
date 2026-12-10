@@ -124,7 +124,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | { kind: 'processing' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -257,12 +257,22 @@ export class MapEditorElement extends LitElement {
         right: 54px;
         z-index: 3;
       }
-      /* Vista 3D: bajo los controles de zoom y la brújula */
-      .view3d {
+      /* Vista 3D y procesos: en columna, bajo los controles de zoom y la brújula */
+      .map-buttons {
         position: absolute;
         top: 144px;
         right: 10px;
         z-index: 4;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      .map-buttons > button {
+        width: 40px;
+        height: 40px;
+        justify-content: center;
+        background: var(--me-bg);
       }
       /* Buscador: junto a la barra de herramientas (donde se abre el menú «Geometría», que se cierra al abrirlo) */
       .search {
@@ -513,7 +523,7 @@ export class MapEditorElement extends LitElement {
           left: auto;
           right: 10px;
         }
-        .view3d {
+        .map-buttons {
           top: 212px;
         }
         .search[open] {
@@ -822,7 +832,14 @@ export class MapEditorElement extends LitElement {
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
-              ${this.has('view3d') ? html`<me-view3d class="view3d" .editor=${ed}></me-view3d>` : nothing}
+              ${this.has('view3d') || this.has('toolbar')
+                ? html`<div class="map-buttons">
+                    ${this.has('view3d') ? html`<me-view3d .editor=${ed}></me-view3d>` : nothing}
+                    ${this.has('toolbar')
+                      ? html`<button class="panel icon processing" title=${t('process.title')} aria-label=${t('process.title')} aria-haspopup="dialog" @click=${() => (this.dialog = { kind: 'processing' })}>${icons.toolbox}</button>`
+                      : nothing}
+                  </div>`
+                : nothing}
               ${this.has('search')
                 ? html`<me-search
                     class="search"
@@ -882,6 +899,7 @@ export class MapEditorElement extends LitElement {
         ${ed && this.dialog?.kind === 'paste'
           ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
           : nothing}
+        ${ed && this.dialog?.kind === 'processing' ? html`<me-processing-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-processing-dialog>` : nothing}
         ${ed && this.dialog?.kind === 'validation' ? html`<me-validation-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-validation-settings>` : nothing}
       </div>
       ${ed && this.issuesOpen

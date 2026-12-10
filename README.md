@@ -27,6 +27,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
 - **Colour by attribute**: by category (one colour per value) or by numeric range, with a legend.
 - **Labels** composed from fields and text functions, with font, bold, italic, halo and placement options.
+- **Processing toolbox** with the classic geoprocessing tools: buffer, clip, difference, intersection, union, symmetric difference, dissolve, convex hull and eliminate selected polygons, over whole layers or the selection.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
@@ -436,6 +437,22 @@ Labels always stay above all layers.
 From code: `editor.setLayerLabel(id, { text: '{UPPER(name)} ({code})', font: 'serif', bold: true, position: 'top' })` changes only the options given, and `null` removes the labels. `evaluateLabel(text, properties)` returns the text of a feature and `labelTemplateError(text)` reports syntax errors.
 
 Text is drawn with the **fonts of the device**, so no glyph server is needed. The `labelFonts` core option replaces the list of typefaces (`{ id, name, families }`, where `families` are CSS font families). The optional `glyphs` attribute (core option `glyphs`) sets a glyph server instead; its fonts must follow the `<Family> Regular`, `Bold`, `Italic` and `Bold Italic` naming, and missing fonts fall back to the device fonts. Basemaps defined as a full style keep their own glyph server.
+
+## Processing toolbox
+
+The toolbox button on the map, below the 3D button, opens **Processing**: a searchable list of tools that read one or two layers and write the result to a **new layer** (in the CRS of the input layer, keeping Z). Each tool can run on the whole layer or only on its **selected features**, shows its progress and can be cancelled. The new layer becomes the active one and can be styled, edited or downloaded like any other; to undo a process, remove the layer.
+
+- **Buffer** — polygons at a distance around points, lines or polygons (negative to shrink polygons), with the number of segments of the round ends, optionally dissolved into one.
+- **Clip** — the part of each feature (point, line or polygon) inside the polygons of another layer. Lines are cut exactly at the border, with Z interpolated.
+- **Difference** — the part of each feature outside the polygons of another layer.
+- **Intersection** — the pieces shared with the polygons of another layer, with the attributes of both (a field name found in both layers gets the suffix `_2`).
+- **Union** — two polygon layers combined: the shared pieces with the attributes of both, and the rest with their own.
+- **Symmetric difference** — what is in one of the two polygon layers but not in both.
+- **Dissolve** — merges the features with the same values in the chosen fields (or all of them when no field is chosen), optionally keeping apart the parts that do not touch. The result has the grouping fields and the number of merged features.
+- **Convex hull** — the smallest convex polygon around each feature, or one around all of them.
+- **Eliminate selected polygons** — merges each selected polygon (slivers, small leftovers) into the neighbour with the longest shared border, or the largest or smallest neighbour. It edits the layer itself in a single undo step; polygons with no neighbour are left as they are.
+
+From code: `await editor.runGeoprocess({ id: 'intersection', input: zones.id, overlay: uses.id, selectedOnly: false }, { signal, onProgress })` returns the new layer and its feature count (or `null` if it was cancelled or could not run). The same operations work without a map on plain feature lists (`maskLayer`, `intersectLayers`, `unionLayers`, `dissolveLayer`, `convexHullLayer`, `bufferLayer`, `eliminatePolygons`).
 
 ## On a phone
 
