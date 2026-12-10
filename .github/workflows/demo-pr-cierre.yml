@@ -4,7 +4,9 @@ name: Quitar demo del PR
 # después «Demo en GitHub Pages» (workflow_run, desde main). No se ejecuta código del PR.
 
 on:
-  pull_request_target:
+  # pull_request y no pull_request_target: con pull_request_target la ejecución no llega a arrancar
+  # (startup_failure). En PR de ramas de este repositorio el token puede escribir igualmente.
+  pull_request:
     types: [closed]
   # A mano, para quitar la demo de un PR ya cerrado
   workflow_dispatch:
