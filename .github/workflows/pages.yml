@@ -2,18 +2,16 @@ name: Demo en GitHub Pages
 
 # Publica en GitHub Pages la demo de main (en la raíz) y la de cada PR abierto (en /pr-<número>/).
 # Todas se guardan en la rama gh-pages, que se reescribe en un solo commit cada vez (sin historial,
-# para que no crezca), y se despliegan juntas. Al cerrar un PR se borra su demo.
+# para que no crezca), y se despliegan juntas. Al cerrar un PR, «Quitar demo del PR» borra su carpeta.
 
 on:
   push:
     branches: [main]
-  # Demo de un PR ya compilada por «Demo del PR»
+  # Demo de un PR ya compilada por «Demo del PR», o quitada de gh-pages por «Quitar demo del PR».
+  # Siempre se ejecuta desde main: el entorno github-pages solo admite despliegues desde main.
   workflow_run:
-    workflows: [Demo del PR]
+    workflows: [Demo del PR, Quitar demo del PR]
     types: [completed]
-  # PR cerrado o fusionado: se quita su demo (no se ejecuta código del PR)
-  pull_request_target:
-    types: [closed]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +22,8 @@ jobs:
     # De «Demo del PR», solo si terminó bien y el PR es de una rama de este repositorio
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+      (github.event.workflow_run.name == 'Demo del PR' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -37,11 +36,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           RUN_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
-          CLOSED_PR: ${{ github.event.pull_request.number }}
         run: |
           case "$EVENT" in
             workflow_run) pr="$RUN_PR" ;;
-            pull_request_target) pr="$CLOSED_PR" ;;
             *) pr="" ;;
           esac
           if [ "$EVENT" != push ] && [ "$EVENT" != workflow_dispatch ] && ! [[ "$pr" =~ ^[0-9]+$ ]]; then
@@ -101,9 +98,6 @@ jobs:
               workflow_run)
                 rm -rf "pr-$PR" && mkdir "pr-$PR" && cp -r "$dist/." "pr-$PR/"
                 msg="Demo del PR #$PR ($SHA)" ;;
-              pull_request_target)
-                rm -rf "pr-$PR"
-                msg="Quita la demo del PR #$PR" ;;
             esac
             touch .nojekyll
             git symbolic-ref HEAD refs/heads/gh-pages
@@ -117,11 +111,31 @@ jobs:
           echo "No se ha podido guardar la rama gh-pages" >&2
           exit 1
 
-  deploy:
+  # Empaqueta la rama gh-pages tal y como esté. Va en un trabajo aparte del despliegue: si deploy-pages
+  # busca el artefacto justo después de subirlo, a veces la API aún no lo lista («Found 0 artifact(s)»).
+  site:
     needs: store
+    if: >-
+      always() && (needs.store.result == 'success' ||
+      (needs.store.result == 'skipped' && github.event.workflow_run.name == 'Quitar demo del PR' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: site
+      - run: rm -rf site/.git
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: site
+    if: always() && needs.site.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
       pages: write
       id-token: write
     # Cada despliegue publica la rama entera tal y como esté: uno nuevo puede cancelar al anterior
@@ -134,22 +148,14 @@ jobs:
     outputs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: gh-pages
-          path: site
-      - run: rm -rf site/.git
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
       - id: deployment
         uses: actions/deploy-pages@v4
 
   comment:
     # Enlace a la demo en el PR (un solo comentario, que se actualiza)
     needs: [store, deploy]
-    if: github.event_name == 'workflow_run'
+    if: always() && needs.store.result == 'success' && needs.deploy.result == 'success' && github.event_name == 'workflow_run'
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
