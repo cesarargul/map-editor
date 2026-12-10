@@ -1,0 +1,54 @@
+name: Quitar demo del PR
+
+# Al cerrar o fusionar un PR, borra su carpeta pr-<número>/ de la rama gh-pages. El despliegue lo hace
+# después «Demo en GitHub Pages» (workflow_run, desde main). No se ejecuta código del PR.
+
+on:
+  pull_request_target:
+    types: [closed]
+  # A mano, para quitar la demo de un PR ya cerrado
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Número del PR
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  remove:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Quitar de la rama gh-pages
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]]
+          for attempt in 1 2 3 4 5; do
+            rm -rf "$RUNNER_TEMP/site" && mkdir "$RUNNER_TEMP/site" && cd "$RUNNER_TEMP/site"
+            git init -q
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git remote add origin "https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+            git fetch -q --depth 1 origin gh-pages || exit 0
+            old=$(git rev-parse FETCH_HEAD)
+            git checkout -q FETCH_HEAD -- .
+            [ -d "pr-$PR" ] || exit 0
+            rm -rf "pr-$PR"
+            git symbolic-ref HEAD refs/heads/gh-pages
+            git add -A
+            git commit -q -m "Quita la demo del PR #$PR"
+            # Si otra ejecución ha escrito entre medias, se vuelve a empezar con su versión
+            if git push -q --force-with-lease="gh-pages:$old" origin gh-pages; then exit 0; fi
+            cd "$RUNNER_TEMP"
+            sleep $((attempt * 5))
+          done
+          echo "No se ha podido guardar la rama gh-pages" >&2
+          exit 1
