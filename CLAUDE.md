@@ -19,9 +19,9 @@ Node 22, pnpm 10. Everything runs from the repo root.
 
 ```bash
 pnpm install
-pnpm build        # packages/**: core (tsc) → web-component (vite + tsc) → angular (ng-packagr)
+pnpm build        # packages/**: core (tsc) → web-component (vite + tsc) → angular (ng-packagr), react and vue (tsc)
 pnpm typecheck    # packages, demo, proxy, connector, catalog
-pnpm test         # Vitest: core, proxy, connector, catalog
+pnpm test         # Vitest: core, react, vue, proxy, connector, catalog
 pnpm dev          # demo at http://localhost:5173 (from sources, hot reload)
 pnpm e2e          # builds the demo and runs Playwright against `vite preview` (:4173)
 ```
@@ -31,11 +31,11 @@ pnpm e2e          # builds the demo and runs Playwright against `vite preview` (
 - `packages/web-component` and `apps/demo` typecheck against `packages/core/dist`: after changing core's public API run `pnpm --filter @map-editor/core build` first.
 - Connector tests against a real database need `MAP_EDITOR_PG_TEST=postgres://…` (CI starts a PostGIS service); without it they are skipped.
 - Catalog: `pnpm --filter map-editor-catalog collect` (full harvest, ~1 h) or `collect --check` (only new entries of `catalog/sources.json`).
-- CI (`.github/workflows/ci.yml`): build → typecheck → test → Angular demo build → e2e.
+- CI (`.github/workflows/ci.yml`): build → typecheck → test → Angular, React and Vue demo builds → e2e.
 
 ## Architecture
 
-Monorepo (pnpm workspaces): `packages/core`, `packages/web-component`, `packages/angular`, `apps/demo`, `apps/angular-demo`, `proxy`, `connector`, `catalog`. Design notes and decisions: `docs/ANALISIS.md`. User-facing behaviour of every feature is documented in `README.md`, in English (keep it updated with each feature).
+Monorepo (pnpm workspaces): `packages/core`, `packages/web-component`, `packages/angular`, `packages/react`, `packages/vue`, `apps/demo`, `apps/angular-demo`, `apps/react-demo`, `apps/vue-demo`, `proxy`, `connector`, `catalog`. Design notes and decisions: `docs/ANALISIS.md`. User-facing behaviour of every feature is documented in `README.md`, in English (keep it updated with each feature).
 
 ### `@map-editor/core` (headless)
 
@@ -55,6 +55,10 @@ Lit 3 `<map-editor>` (`map-editor-element.ts`) plus `components/` (toolbar, geom
 ### `@map-editor/angular`
 
 Standalone `<me-map-editor>` wrapper with signals (Angular ≥ 22.2), built with ng-packagr; example in `apps/angular-demo`.
+
+### `@map-editor/react` and `@map-editor/vue`
+
+`<MapEditorView>` for React (≥ 18, `forwardRef`, hooks `useLayers`/`useSelection`/`useEditorEvent`) and Vue 3 (`defineComponent` with a render function, no SFC build; composables of the same names). Both create `<map-editor>` imperatively on mount (options must be set before the map exists), built with plain `tsc`. Unit tests in jsdom with a fake `<map-editor>` (`vi.mock('@map-editor/web-component')`); examples in `apps/react-demo` and `apps/vue-demo` (built in CI).
 
 ### Other workspaces
 

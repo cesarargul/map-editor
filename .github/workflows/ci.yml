@@ -32,6 +32,8 @@ jobs:
       - run: pnpm test
       - name: Angular (ejemplo)
         run: pnpm --filter angular-demo build
+      - name: React y Vue (ejemplos)
+        run: pnpm --filter react-demo --filter vue-demo build
       - name: Navegador para e2e
         run: pnpm --filter demo exec playwright install --with-deps chromium
       - name: Pruebas e2e

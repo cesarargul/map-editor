@@ -1,0 +1,35 @@
+{
+  "name": "@map-editor/react",
+  "version": "0.1.0",
+  "description": "Componente React para el editor vectorial <map-editor>.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "sideEffects": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@map-editor/web-component": "workspace:*",
+    "react": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@map-editor/core": "workspace:*",
+    "@map-editor/web-component": "workspace:*",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.1.0",
+    "maplibre-gl": "^6.19.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

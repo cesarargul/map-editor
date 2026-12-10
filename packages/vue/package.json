@@ -1,0 +1,32 @@
+{
+  "name": "@map-editor/vue",
+  "version": "0.1.0",
+  "description": "Componente Vue 3 para el editor vectorial <map-editor>.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "sideEffects": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@map-editor/web-component": "workspace:*",
+    "vue": "^3.3.0"
+  },
+  "devDependencies": {
+    "@map-editor/core": "workspace:*",
+    "@map-editor/web-component": "workspace:*",
+    "jsdom": "^31.1.0",
+    "maplibre-gl": "^6.19.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.47"
+  }
+}
