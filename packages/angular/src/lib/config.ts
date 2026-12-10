@@ -11,6 +11,8 @@ export interface MapEditorConfig {
   gdalPath?: string;
   /** URL de teselas OSM para producción. */
   osmTileUrl?: string;
+  /** Servidor de glifos de las etiquetas; `none` las desactiva. */
+  glyphs?: string;
   basemap?: string;
   basemaps?: BasemapDef[];
   snapping?: Partial<SnapConfig>;

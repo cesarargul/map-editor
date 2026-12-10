@@ -603,5 +603,11 @@ export const es = {
   "style.thematic.classColor": "Color de {label}",
   "style.thematic.recalc": "Recalcular clases",
   "style.thematic.recalc.title": "Vuelve a calcular las clases con los valores actuales de la capa",
+  // Etiquetas
+  "style.label": "Etiqueta",
+  "style.label.none": "Sin etiqueta",
+  "style.label.size": "Tamaño del texto",
+  "style.label.color": "Color del texto",
+  "style.label.halo": "Halo del texto",
   // FIN
 } satisfies Messages;

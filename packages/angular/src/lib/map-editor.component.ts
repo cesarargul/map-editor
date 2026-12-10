@@ -70,6 +70,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   readonly sqlWasmUrl = input<string>();
   readonly gdalPath = input<string>();
   readonly osmTileUrl = input<string>();
+  /** Servidor de glifos de las etiquetas; `none` las desactiva. */
+  readonly glyphs = input<string>();
   /** Proxy CORS para servicios WMS y cuándo usarlo (`auto`, `always`, `never`). */
   readonly wmsProxy = input<string>();
   readonly wmsProxyMode = input<'auto' | 'always' | 'never'>();
@@ -142,6 +144,7 @@ export class MapEditorComponent implements OnInit, OnDestroy {
     el.noAutosave = !this.autosave();
     el.ui = this.ui();
     el.osmTileUrl = this.osmTileUrl() ?? c.osmTileUrl ?? '';
+    el.glyphs = this.glyphs() ?? c.glyphs ?? '';
     el.sqlWasmUrl = this.sqlWasmUrl() ?? c.sqlWasmUrl ?? '';
     el.gdalPath = this.gdalPath() ?? c.gdalPath ?? '';
     el.workerUrl = this.workerUrl() ?? c.workerUrl ?? '';

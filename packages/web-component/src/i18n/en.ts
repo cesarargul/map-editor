@@ -604,5 +604,11 @@ export const en: Record<keyof typeof es, Message> = {
   "style.thematic.classColor": "Colour of {label}",
   "style.thematic.recalc": "Recalculate classes",
   "style.thematic.recalc.title": "Recalculates the classes with the current values of the layer",
+  // Etiquetas
+  "style.label": "Label",
+  "style.label.none": "No label",
+  "style.label.size": "Text size",
+  "style.label.color": "Text colour",
+  "style.label.halo": "Text halo",
   // FIN
 };

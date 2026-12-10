@@ -40,7 +40,7 @@ import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
 import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
-import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
+import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LabelStyle, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
@@ -121,7 +121,17 @@ export interface MapEditorOptions {
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
    */
   workerUrl?: string;
+  /**
+   * Servidor de glifos para las etiquetas (plantilla con `{fontstack}` y `{range}`). Por defecto, el de
+   * MapLibre; `''` desactiva las etiquetas. Los mapas base con estilo propio usan el suyo.
+   */
+  glyphs?: string;
+  /** Tipografía de las etiquetas (debe existir en el servidor de glifos). */
+  labelFont?: string[];
 }
+
+/** Servidor de glifos por defecto (tipografías de MapLibre). */
+export const DEFAULT_GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 
 /** Configura la URL del worker de MapLibre para todos los mapas de la página. */
 export function setMapLibreWorkerUrl(url: string): void {
@@ -295,7 +305,7 @@ export class MapEditor {
     this.map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
     this.coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    this.renderer = new Renderer(this.map, this.store, this.coarse);
+    this.renderer = new Renderer(this.map, this.store, this.coarse, options.labelFont?.length ? options.labelFont : undefined);
     this.tools = {
       select: new SelectTool('select'),
       'draw-point': new DrawTool('draw-point'),
@@ -366,6 +376,7 @@ export class MapEditor {
     this.ready = new Promise<void>((resolve) => {
       this.map.once('load', async () => {
         this.styleReady = true;
+        this.ensureGlyphs();
         this.renderer.ensureAll();
         this.syncRasters();
         this.renderIssues();
@@ -457,6 +468,18 @@ export class MapEditor {
     const thematic =
       spec.kind === 'categories' ? categoriesStyle(spec.field, distinctValues(rows, spec.field)) : rangesStyle(spec.field, numericValues(rows, spec.field), spec.classes ?? 5, spec.method ?? 'equal', spec.ramp ?? 'green-red');
     return this.store.updateLayer(id, { style: { thematic } });
+  }
+
+  /** Etiqueta las entidades con el valor de un campo (`null` las quita). Sin servidor de glifos no se dibujan. */
+  setLayerLabel(id: string, label: (Partial<LabelStyle> & { field: string }) | null): LayerInfo {
+    if (!label) return this.store.updateLayer(id, { style: { label: undefined } });
+    const prev = this.store.getLayer(id)?.style.label;
+    return this.store.updateLayer(id, { style: { label: { size: 12, color: '#212121', haloColor: '#ffffff', ...prev, ...label } } });
+  }
+
+  /** Se pueden dibujar etiquetas (hay servidor de glifos). */
+  canLabel(): boolean {
+    return !!this.glyphsUrl || !!(this.styleReady && this.map.getStyle()?.glyphs);
   }
 
   setLayerVisible(id: string, visible: boolean): void {
@@ -2362,6 +2385,7 @@ export class MapEditor {
     this.styleReady = false;
     this.map.once('style.load', () => {
       this.styleReady = true;
+      this.ensureGlyphs();
       this.renderer.ensureAll();
       this.renderer.forgetRasters();
       this.syncRasters();
@@ -2509,7 +2533,25 @@ export class MapEditor {
     };
   }
 
+  /** Servidor de glifos de las etiquetas (`null` = sin etiquetas). */
+  private get glyphsUrl(): string | null {
+    const g = this.options.glyphs ?? DEFAULT_GLYPHS;
+    return g.trim() || null;
+  }
+
+  /** Estilos cargados por URL sin glifos propios: se añade el servidor de glifos de las etiquetas. */
+  private ensureGlyphs(): void {
+    const url = this.glyphsUrl;
+    if (url && !this.map.getStyle()?.glyphs) this.map.setGlyphs(url);
+  }
+
   private styleFor(id: string): StyleSpecification | string {
+    const style = this.baseStyleFor(id);
+    const url = this.glyphsUrl;
+    return typeof style === 'string' || style.glyphs || !url ? style : { ...style, glyphs: url };
+  }
+
+  private baseStyleFor(id: string): StyleSpecification | string {
     const def = this.basemaps.find((b) => b.id === id);
     if (!def) return rasterStyle({ id: 'none', name: '', group: '', type: 'raster', layers: [] });
     if (def.type === 'style' && def.style) return def.style;

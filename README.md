@@ -26,6 +26,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Geometry validation** with an issues panel, automatic fixes and XY and Z tolerances.
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
 - **Colour by attribute**: by category (one colour per value) or by numeric range, with a legend.
+- **Labels** with the value of a field, along lines and next to points.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
@@ -59,7 +60,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (label glyph server; `none` disables labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -123,7 +124,7 @@ export function Works() {
 }
 ```
 
-`<MapEditorView>` takes the same options as the web component attributes, in camelCase (`basemap`, `center` as `[lon, lat]`, `zoom`, `storageKey`, `autosave`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping`, `validation`, `basemaps`, `wmsProxy`, `wmsProxyMode`, `catalogUrl`, `terrainUrl`, `terrainEncoding`, `osmTileUrl`, `gdalPath`), plus `className` and `style`. `basemap`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping` and `validation` can change at any time; the rest are read when the editor is created. Events: `onReady`, `onFeaturesChange`, `onSelectionChange`, `onLayersChange` and `onMessage`. A `ref` gives `element`, `editor` and `loadFiles(files)`. `useEditorEvent(editor, 'features-changed', handler)` listens to any editor event while the component is mounted. Works with React 18 and 19.
+`<MapEditorView>` takes the same options as the web component attributes, in camelCase (`basemap`, `center` as `[lon, lat]`, `zoom`, `storageKey`, `autosave`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping`, `validation`, `basemaps`, `wmsProxy`, `wmsProxyMode`, `catalogUrl`, `terrainUrl`, `terrainEncoding`, `osmTileUrl`, `glyphs`, `gdalPath`), plus `className` and `style`. `basemap`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping` and `validation` can change at any time; the rest are read when the editor is created. Events: `onReady`, `onFeaturesChange`, `onSelectionChange`, `onLayersChange` and `onMessage`. A `ref` gives `element`, `editor` and `loadFiles(files)`. `useEditorEvent(editor, 'features-changed', handler)` listens to any editor event while the component is mounted. Works with React 18 and 19.
 
 ### Vue
 
@@ -399,6 +400,12 @@ In the style editor, **Colour by** can be *Single*, *By category* or *By range*:
 Each class shows how many features it has, and its colour can be changed. Classes are calculated from the values when you choose the field; after editing, *Recalculate classes* updates them. With the style editor closed, a folding legend appears under the layer, and the layer symbol shows the first colours. The colouring is saved with the session. The 3D view keeps using the single layer colour.
 
 From code: `editor.setLayerThematic(id, { kind: 'categories', field: 'material' })`, `editor.setLayerThematic(id, { kind: 'ranges', field: 'diameter', classes: 5, method: 'quantile', ramp: 'blues' })` or `null` to go back to a single colour. The style is stored in `style.thematic`, and helpers such as `distinctValues`, `rangeBreaks`, `classCounts` and `thematicExpression` are exported.
+
+### Labels
+
+In the style editor, **Label** shows the value of a field on the map: below each point, inside each polygon and along lines (repeated on long lines). Text size, colour and halo can be changed; numbers use the format of the interface language. Labels that would overlap are hidden, and labels always stay above all layers. From code: `editor.setLayerLabel(id, { field: 'code', size: 14 })` or `null` to remove them.
+
+MapLibre needs a **glyph server** to draw text. By default the editor uses MapLibre's (`https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf`, font `Open Sans Semibold`); set `glyphs` to your own server (core options: `glyphs` and `labelFont`), or `glyphs="none"` to turn labels off. Basemaps defined as a full style keep their own glyph server.
 
 ## On a phone
 

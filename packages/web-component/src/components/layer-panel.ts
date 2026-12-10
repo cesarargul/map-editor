@@ -602,8 +602,39 @@ export class MeLayerPanel extends EditorConsumer {
           ${color(t('style.pointStroke'), st.pointStrokeColor, (pointStrokeColor) => set({ pointStrokeColor }))}
           ${range(t('style.pointStrokeWidth'), st.pointStrokeWidth, 0, 6, 0.5, px, (pointStrokeWidth) => set({ pointStrokeWidth }))}`
         : nothing}
+      ${this.renderLabel(l, color, range, px)}
       <button class="outline close" @click=${() => (this.styling = null)}>${t('common.close')}</button>
     </div>`;
+  }
+
+  /** Etiqueta: campo (o ninguna), tamaño, color y halo. */
+  private renderLabel(
+    l: LayerInfo,
+    color: (label: string, v: string, on: (v: string) => void) => unknown,
+    range: (label: string, v: number, min: number, max: number, step: number, fmt: (v: number) => string, on: (v: number) => void) => unknown,
+    px: (v: number) => string,
+  ) {
+    const ed = this.editor!;
+    if (!ed.canLabel()) return nothing;
+    const lb = l.style.label;
+    const set = (patch: { field?: string; size?: number; color?: string; haloColor?: string }) => ed.setLayerLabel(l.id, { field: lb?.field ?? '', ...patch });
+    return html`<label
+        ><span>${t('style.label')}</span
+        ><select
+          aria-label=${t('style.label')}
+          @change=${(e: Event) => {
+            const field = (e.target as HTMLSelectElement).value;
+            ed.setLayerLabel(l.id, field ? { field } : null);
+          }}
+        >
+          <option value="" ?selected=${!lb}>${t('style.label.none')}</option>
+          ${l.fields.map((f) => html`<option value=${f.name} ?selected=${lb?.field === f.name}>${f.name}</option>`)}
+        </select><span></span
+      ></label>
+      ${lb
+        ? html`${range(t('style.label.size'), lb.size, 8, 28, 1, px, (size) => set({ size }))}
+          ${color(t('style.label.color'), lb.color, (c) => set({ color: c }))} ${color(t('style.label.halo'), lb.haloColor, (haloColor) => set({ haloColor }))}`
+        : nothing}`;
   }
 
   /** Campos que se pueden usar para colorear: cualquiera por categorías; con valores numéricos, por rangos. */

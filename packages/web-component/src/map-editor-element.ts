@@ -42,7 +42,7 @@ type UiPart = (typeof ALL_UI)[number];
  * `<map-editor>`: editor vectorial completo listo para usar en cualquier aplicación.
  *
  * Atributos: `basemap`, `center` ("lon,lat"), `zoom`, `storage-key`, `no-autosave`,
- * `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
+ * `osm-tile-url`, `glyphs` (servidor de glifos de las etiquetas; `none` las desactiva), `sql-wasm-url`, `gdal-path`, `worker-url` (worker de MapLibre), `wms-proxy` y
  * `wms-proxy-mode` (proxy CORS para WMS), `layer-order` (`geometry` | `load`), `search-sources` (servicios del
  * buscador: `cartociudad`, `ngbe`, `nominatim`), `terrain-url` y `terrain-encoding` (relieve de la vista 3D), `ui` (partes visibles),
  * `theme` (light|dark), `lang` (idioma de la interfaz: `es`, `en`…; por defecto, el del navegador).
@@ -57,6 +57,7 @@ export class MapEditorElement extends LitElement {
     storageKey: { type: String, attribute: 'storage-key' },
     noAutosave: { type: Boolean, attribute: 'no-autosave' },
     osmTileUrl: { type: String, attribute: 'osm-tile-url' },
+    glyphs: { type: String },
     sqlWasmUrl: { type: String, attribute: 'sql-wasm-url' },
     gdalPath: { type: String, attribute: 'gdal-path' },
     workerUrl: { type: String, attribute: 'worker-url' },
@@ -95,6 +96,8 @@ export class MapEditorElement extends LitElement {
   declare storageKey: string;
   declare noAutosave: boolean;
   declare osmTileUrl: string;
+  /** Servidor de glifos de las etiquetas (vacío = el de MapLibre; `none` = sin etiquetas). */
+  declare glyphs: string;
   declare sqlWasmUrl: string;
   declare gdalPath: string;
   declare workerUrl: string;
@@ -551,6 +554,7 @@ export class MapEditorElement extends LitElement {
     this.storageKey = 'default';
     this.noAutosave = false;
     this.osmTileUrl = '';
+    this.glyphs = '';
     this.sqlWasmUrl = '';
     this.gdalPath = '';
     this.workerUrl = '';
@@ -619,6 +623,7 @@ export class MapEditorElement extends LitElement {
       basemap: this.basemap,
       ...(this.basemaps ? { basemaps: this.basemaps } : {}),
       ...(this.osmTileUrl ? { osmTileUrl: this.osmTileUrl } : {}),
+      ...(this.glyphs ? { glyphs: this.glyphs === 'none' ? '' : this.glyphs } : {}),
       ...(center.length === 2 ? { center: center as [number, number] } : {}),
       ...(Number.isFinite(this.zoom) ? { zoom: this.zoom } : {}),
       ...(this.snapping ? { snapping: this.snapping } : {}),

@@ -1,7 +1,8 @@
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type { ExpressionSpecification, GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 import type { FeatureStore } from '../store/store.js';
-import type { EditorFeature, LayerInfo, LayerStyle, LineDash } from '../types.js';
+import type { EditorFeature, LabelStyle, LayerInfo, LayerStyle, LineDash } from '../types.js';
+import { getLocale } from '../i18n.js';
 import type { RasterLayerInfo } from '../wms/source.js';
 import { thematicExpression } from './thematic.js';
 
@@ -29,6 +30,29 @@ export const renderLayerIds = (layerId: string) => ({
   line: `me-${layerId}-line`,
   point: `me-${layerId}-point`,
 });
+
+/** Capas de etiquetas de una capa del editor: puntos y polígonos (un texto por entidad) y líneas (a lo largo). */
+export const labelLayerIds = (layerId: string) => ({ point: `me-${layerId}-label`, line: `me-${layerId}-label-line` });
+
+/** Tipografía de las etiquetas por defecto (la del servidor de glifos de MapLibre). */
+export const DEFAULT_LABEL_FONT = ['Open Sans Semibold'];
+
+const LINES_ONLY: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString']]];
+const NOT_LINES: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint', 'Polygon', 'MultiPolygon']]];
+
+/** Texto de la etiqueta: los números con el formato del idioma activo; vacío si no hay valor. */
+export function labelText(field: string, locale = getLocale()): ExpressionSpecification {
+  const get: ExpressionSpecification = ['get', field];
+  return ['case', ['==', ['typeof', get], 'number'], ['number-format', get, { locale, 'max-fraction-digits': 3 }], ['to-string', ['coalesce', get, '']]] as ExpressionSpecification;
+}
+
+/** Diseño y pintado de las capas de etiquetas. */
+export function labelStyle(label: LabelStyle, dim = 1) {
+  return {
+    layout: { 'text-field': labelText(label.field), 'text-size': label.size },
+    paint: { 'text-color': label.color, 'text-halo-color': label.haloColor, 'text-halo-width': Math.max(1, label.size / 9), 'text-opacity': dim },
+  };
+}
 
 const POLY: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]];
 const LINEISH: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']]];
@@ -88,7 +112,86 @@ export class Renderer {
     private readonly store: FeatureStore,
     /** Pantalla táctil: asas más grandes. */
     private readonly coarse = false,
+    /** Tipografía de las etiquetas (debe existir en el servidor de glifos del estilo). */
+    private readonly labelFont: string[] = DEFAULT_LABEL_FONT,
   ) {}
+
+  /** El estilo tiene servidor de glifos: sin él MapLibre no puede dibujar texto. */
+  private canLabel(): boolean {
+    return !!this.map.getStyle()?.glyphs;
+  }
+
+  /** Crea las capas de etiquetas de la capa (si se puede) y aplica su estilo. */
+  private ensureLabels(layer: LayerInfo): void {
+    const map = this.map;
+    const src = sourceId(layer.id);
+    if (!this.canLabel() || !map.getSource(src)) return;
+    const ids = labelLayerIds(layer.id);
+    const label = layer.style.label;
+    const vis = layer.visible && label ? 'visible' : 'none';
+    const st = label ? labelStyle(label, this.dimFor(layer.id)) : null;
+    const before = this.firstOverlayLayer();
+    if (!map.getLayer(ids.point)) {
+      map.addLayer(
+        {
+          id: ids.point,
+          type: 'symbol',
+          source: src,
+          filter: NOT_LINES,
+          layout: {
+            visibility: vis,
+            'text-font': this.labelFont,
+            'text-field': st?.layout['text-field'] ?? '',
+            'text-size': st?.layout['text-size'] ?? 12,
+            // Puntos: el texto debajo del símbolo; polígonos: en su interior
+            'text-anchor': ['case', POINT, 'top', 'center'],
+            'text-offset': ['case', POINT, ['literal', [0, 0.7]], ['literal', [0, 0]]],
+            'text-max-width': 10,
+            'text-padding': 2,
+          },
+          ...(st ? { paint: st.paint } : {}),
+        },
+        before,
+      );
+    }
+    if (!map.getLayer(ids.line)) {
+      map.addLayer(
+        {
+          id: ids.line,
+          type: 'symbol',
+          source: src,
+          filter: LINES_ONLY,
+          layout: {
+            visibility: vis,
+            'symbol-placement': 'line',
+            'symbol-spacing': 300,
+            'text-font': this.labelFont,
+            'text-field': st?.layout['text-field'] ?? '',
+            'text-size': st?.layout['text-size'] ?? 12,
+            'text-max-angle': 30,
+            'text-padding': 2,
+          },
+          ...(st ? { paint: st.paint } : {}),
+        },
+        before,
+      );
+    }
+    for (const id of Object.values(ids)) {
+      map.setLayoutProperty(id, 'visibility', vis);
+      if (!st) continue;
+      for (const [prop, value] of Object.entries(st.layout)) map.setLayoutProperty(id, prop as Parameters<MlMap['setLayoutProperty']>[1], value as never);
+      for (const [prop, value] of Object.entries(st.paint)) map.setPaintProperty(id, prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
+    }
+    this.raiseLabels();
+  }
+
+  /** Las etiquetas, encima de todas las capas vectoriales (y debajo de marcadores y asas). */
+  private raiseLabels(): void {
+    const before = this.firstOverlayLayer();
+    for (const layer of this.store.getLayers()) {
+      for (const id of Object.values(labelLayerIds(layer.id))) if (this.map.getLayer(id)) this.map.moveLayer(id, before);
+    }
+  }
 
   /** Crea fuentes/capas que falten (tras cargar un estilo nuevo). */
   ensureAll(): void {
@@ -259,10 +362,11 @@ export class Renderer {
         before,
       );
     }
+    this.ensureLabels(layer);
   }
 
   removeLayer(layerId: string): void {
-    for (const id of Object.values(renderLayerIds(layerId))) if (this.map.getLayer(id)) this.map.removeLayer(id);
+    for (const id of [...Object.values(renderLayerIds(layerId)), ...Object.values(labelLayerIds(layerId))]) if (this.map.getLayer(id)) this.map.removeLayer(id);
     if (this.map.getSource(sourceId(layerId))) this.map.removeSource(sourceId(layerId));
   }
 
@@ -291,6 +395,7 @@ export class Renderer {
     for (const key of Object.keys(paint) as Array<keyof typeof paint>) {
       for (const [prop, value] of Object.entries(paint[key])) map.setPaintProperty(ids[key], prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
     }
+    this.ensureLabels(layer);
   }
 
   /** Reordena las capas de MapLibre según el orden del almacén (la primera, abajo). */
@@ -301,6 +406,7 @@ export class Renderer {
         if (this.map.getLayer(id)) this.map.moveLayer(id, before);
       }
     }
+    this.raiseLabels();
   }
 
   /** Actualiza solo las entidades cambiadas (diff); si falla, recarga la fuente completa. */

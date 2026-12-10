@@ -1,6 +1,7 @@
 import { devices, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
+import { serveTestGlyphs } from './glyphs';
 
 const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
 test.use(pixel);
@@ -353,6 +354,46 @@ test('móvil: color por atributo (categorías y rangos) con leyenda, y vuelta al
   await expect(panel.locator('ul.classes')).toHaveCount(0);
   expect(await lineColor()).not.toContain('step');
   expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.thematic)).toBeUndefined();
+});
+
+test('móvil: etiquetas con el valor de un campo en puntos y líneas, tamaño y quitar', async ({ page }) => {
+  await serveTestGlyphs(page);
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.tap('[data-sample="hidrantes.gpkg"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 2);
+  await page.evaluate(() => window.editor.zoomToLayer(window.editor.getLayers()[0]!.id));
+  const rendered = () =>
+    page.evaluate(() =>
+      window.editor.getLayers().map((l) => window.editor.map.queryRenderedFeatures({ layers: [`me-${l.id}-label`, `me-${l.id}-label-line`] }).map((f) => f.properties[l.style.label?.field ?? ''])),
+    );
+
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  // Hidrantes (puntos) está encima: es la primera de la lista
+  await panel.locator('button.symbol').nth(0).tap();
+  await panel.locator('select[aria-label="Etiqueta"]').selectOption('codigo');
+  await expect(panel.locator('input[aria-label="Tamaño del texto"]')).toHaveValue('12');
+  await panel.locator('.style .close').tap();
+  await panel.locator('button.symbol').nth(1).tap();
+  await panel.locator('select[aria-label="Etiqueta"]').selectOption('material');
+  await expect.poll(rendered, { timeout: 10_000 }).toEqual([expect.arrayContaining(['PEAD']), expect.arrayContaining(['H-01', 'H-02'])]);
+
+  // Tamaño del texto
+  await panel.locator('input[aria-label="Tamaño del texto"]').fill('18');
+  const size = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    return [l.style.label?.size, window.editor.map.getLayoutProperty(`me-${l.id}-label-line`, 'text-size')];
+  });
+  expect(size).toEqual([18, 18]);
+
+  // Sin etiqueta: se ocultan y se guarda sin label
+  await panel.locator('select[aria-label="Etiqueta"]').selectOption('');
+  await expect(panel.locator('input[aria-label="Tamaño del texto"]')).toHaveCount(0);
+  await expect.poll(async () => (await rendered())[0]).toEqual([]);
+  expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.label)).toBeUndefined();
 });
 
 test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {

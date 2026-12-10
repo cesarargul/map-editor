@@ -1,4 +1,4 @@
-export { MapEditor, setMapLibreWorkerUrl, orderByGeometry, type LayerOrderMode, type MapEditorOptions, type SearchOptions, type SearchResponse, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
+export { MapEditor, DEFAULT_GLYPHS, setMapLibreWorkerUrl, orderByGeometry, type LayerOrderMode, type MapEditorOptions, type SearchOptions, type SearchResponse, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
 export { t, setLocale, getLocale, detectLocale, registerMessages, hasMessage, formatNumber, compareText, i18nEvents, SUPPORTED_LOCALES, LOCALE_NAMES, type Message, type Messages, type MessageParams, type SupportedLocale } from './i18n.js';
 export * from './types.js';
 export { FeatureStore, inferFields, type HistoryEntry, type StoreEvents, type NewLayerInput, Transaction } from './store/store.js';
@@ -37,7 +37,7 @@ export * from './quality/types.js';
 export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type FixContext } from './quality/rules.js';
 export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';
 export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';
-export { PART_COLOR, SELECTED_COLOR } from './map/renderer.js';
+export { PART_COLOR, SELECTED_COLOR, DEFAULT_LABEL_FONT, labelText } from './map/renderer.js';
 export {
   PALETTES,
   RAMPS,
