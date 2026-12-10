@@ -128,4 +128,4 @@ export {
   type SearchResult,
 } from './search/search.js';
 export { DEFAULT_VIEW3D, DEFAULT_TERRAIN_URL, normalizeView3DSettings, type View3DSettings } from './view3d/view3d.js';
-export { buildScene, layersWith3D, minZ, toRgba, type Scene, type SceneOptions } from './view3d/scene.js';
+export { buildDrops, buildLayerMesh, buildScene, layersWith3D, meshIsEmpty, minZ, toRgba, type BinaryDrops, type BinaryPaths, type BinaryPoints, type LayerMesh3D, type MeshOptions, type Scene, type SceneOptions } from './view3d/scene.js';

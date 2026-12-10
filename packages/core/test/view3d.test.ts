@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildScene, layersWith3D, minZ, toRgba } from '../src/view3d/scene.js';
+import { buildDrops, buildLayerMesh, buildScene, layersWith3D, meshIsEmpty, minZ, toRgba } from '../src/view3d/scene.js';
 import { normalizeView3DSettings, DEFAULT_VIEW3D } from '../src/view3d/view3d.js';
 import type { EditorFeature, LayerInfo } from '../src/types.js';
 
@@ -69,5 +69,38 @@ describe('vista 3D: escena', () => {
     expect(toRgba('rgb(10, 20, 30)')).toEqual([10, 20, 30, 255]);
     expect(normalizeView3DSettings({ exaggeration: -3, terrainEncoding: 'x' as never })).toMatchObject({ exaggeration: 1, terrainEncoding: 'terrarium', terrainUrl: DEFAULT_VIEW3D.terrainUrl });
     expect(normalizeView3DSettings({ exaggeration: 5 }, { ...DEFAULT_VIEW3D, terrain: false })).toMatchObject({ exaggeration: 5, terrain: false });
+  });
+
+  it('capa en binario: trazos, contornos, rellenos y puntos con su altura; color de la capa', () => {
+    const m = buildLayerMesh(red, features, { terrain: false, exaggeration: 2, base: 648 });
+    expect(m.lines.length).toBe(1);
+    expect(Array.from(m.lines.startIndices)).toEqual([0]);
+    expect(Array.from(m.lines.attributes.getPath.value)).toEqual([-3.7, 40.4, 4, -3.69, 40.4, 2, -3.68, 40.41, 0]);
+    expect(m.rings.length).toBe(1);
+    expect(m.polygons[0]![0]![0]![2]).toBe(24);
+    // El punto borrado no cuenta
+    expect(m.points.length).toBe(1);
+    expect(Array.from(m.points.attributes.getPosition.value)).toEqual([-3.7, 40.41, 14]);
+    expect(m.lineColor).toEqual([255, 0, 0, 255]);
+    expect(m.fillColor).toEqual([255, 0, 0, 77]);
+    // Con terreno, cotas absolutas
+    expect(buildLayerMesh(red, features, { terrain: true, exaggeration: 1.5, base: 0 }).points.attributes.getPosition.value[2]).toBe(655 * 1.5);
+    expect(meshIsEmpty(buildLayerMesh(red, [], { terrain: true, exaggeration: 1, base: 0 }))).toBe(true);
+  });
+
+  it('líneas verticales: primero los puntos, luego los extremos de las líneas; límite y suelo pendiente', () => {
+    const m = buildLayerMesh(red, features, { terrain: true, exaggeration: 1, base: 0 });
+    const { drops, pending } = buildDrops([m], () => 600);
+    expect(pending).toBe(false);
+    // Punto + 2 extremos de la línea (los polígonos no llevan)
+    expect(drops.length).toBe(3);
+    expect(Array.from(drops.attributes.getTargetPosition.value.slice(0, 3))).toEqual([-3.7, 40.41, 655]);
+    expect(Array.from(drops.attributes.getSourcePosition.value.slice(0, 3))).toEqual([-3.7, 40.41, 600]);
+    expect(buildDrops([m], () => 600, 1).drops.length).toBe(1);
+    // A ras de suelo no hace falta línea
+    expect(buildDrops([m], () => 655).drops.length).toBe(2);
+    const p = buildDrops([m], () => null);
+    expect(p.pending).toBe(true);
+    expect(p.drops.length).toBe(0);
   });
 });

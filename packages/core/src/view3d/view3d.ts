@@ -1,7 +1,8 @@
+import type { Position } from 'geojson';
 import type { IControl, Map as MlMap, RasterDEMSourceSpecification } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
-import type { Scene } from './scene.js';
+import type { BinaryDrops, LayerMesh3D, Scene } from './scene.js';
 
 /**
  * Vista 3D: relieve del terreno (MapLibre) y capas con Z dibujadas a su cota (deck.gl, cargado
@@ -51,6 +52,7 @@ export function normalizeView3DSettings(s: Partial<View3DSettings> | undefined, 
 export const TERRAIN_SOURCE = 'me-terrain';
 const HILLSHADE_SOURCE = 'me-hillshade';
 const HILLSHADE_LAYER = 'me-hillshade';
+const MAX_PIXEL_RATIO_3D = 2;
 
 type DeckModules = { MapboxOverlay: typeof MapboxOverlay; layers: typeof import('@deck.gl/layers') };
 let deckModules: Promise<DeckModules> | null = null;
@@ -95,6 +97,7 @@ export class View3D {
   private overlay: MapboxOverlay | null = null;
   private deck: DeckModules | null = null;
   private active = false;
+  private pixelRatio = 0;
 
   constructor(
     private readonly map: MlMap,
@@ -118,6 +121,10 @@ export class View3D {
     shimTransform(this.map);
     this.overlay = new this.deck.MapboxOverlay({ interleaved: true, layers: [] });
     this.map.addControl(this.overlay as unknown as IControl);
+    // En pantallas de mucha densidad (móviles), el relieve y las capas 3D se dibujan como mucho a
+    // 2 píxeles por punto: se nota poco y la GPU trabaja bastante menos
+    this.pixelRatio = this.map.getPixelRatio();
+    if (this.pixelRatio > MAX_PIXEL_RATIO_3D) this.map.setPixelRatio(MAX_PIXEL_RATIO_3D);
     this.map.setMaxPitch(85);
     this.applyTerrain();
     if (this.map.getPitch() < 30) this.map.easeTo({ pitch: 60, duration: 800 });
@@ -132,6 +139,7 @@ export class View3D {
       this.overlay = null;
     }
     this.removeTerrain();
+    if (this.pixelRatio && this.map.getPixelRatio() !== this.pixelRatio) this.map.setPixelRatio(this.pixelRatio);
     this.map.easeTo({ pitch: 0, duration: 600 });
   }
 
@@ -158,30 +166,38 @@ export class View3D {
     }
   }
 
-  /** Dibuja la escena con deck.gl. */
-  render(scene: Scene): void {
+  /**
+   * Dibuja con deck.gl las capas (`meshes`, de abajo arriba), las líneas verticales y, encima, la
+   * selección. Las capas que no cambian conservan sus datos (los mismos objetos), así que deck.gl no
+   * vuelve a subirlos a la GPU.
+   */
+  render(meshes: readonly LayerMesh3D[], drops: BinaryDrops | null, selection: Scene): void {
     if (!this.active || !this.overlay || !this.deck) return;
     const { PathLayer, SolidPolygonLayer, ScatterplotLayer, LineLayer } = this.deck.layers;
     // Por encima del terreno siempre: las tuberías enterradas también se ven («rayos X»)
     const parameters = { depthCompare: 'always' as const, depthWriteEnabled: false };
+    const path = { widthUnits: 'pixels' as const, capRounded: true, jointRounded: true, billboard: true, parameters };
+    const binaryPath = { ...path, _pathType: 'open' as const };
+    const scatter = { radiusUnits: 'pixels' as const, stroked: true, lineWidthUnits: 'pixels' as const, getLineWidth: 1.5, billboard: true, parameters };
+    const fills: Layer[] = [];
+    const strokes: Layer[] = [];
+    const points: Layer[] = [];
+    for (const m of meshes) {
+      const id = `me3d-${m.layerId}`;
+      if (m.polygons.length) fills.push(new SolidPolygonLayer({ id: `${id}-fill`, data: m.polygons, getPolygon: (d: Position[][]) => d as never, getFillColor: m.fillColor, _full3d: true, parameters }));
+      if (m.rings.length) strokes.push(new PathLayer({ id: `${id}-rings`, data: m.rings as never, getColor: m.ringColor, getWidth: m.ringWidth, ...binaryPath }));
+      if (m.lines.length) strokes.push(new PathLayer({ id: `${id}-lines`, data: m.lines as never, getColor: m.lineColor, getWidth: m.lineWidth, ...binaryPath }));
+      if (m.points.length) points.push(new ScatterplotLayer({ id: `${id}-points`, data: m.points as never, getFillColor: m.pointColor, getLineColor: m.pointStroke, getRadius: m.pointRadius, ...scatter }));
+    }
     const layers: Layer[] = [
-      new SolidPolygonLayer({ id: 'me3d-polygons', data: scene.polygons, getPolygon: (d) => d.polygon, getFillColor: (d) => d.color, _full3d: true, parameters }),
-      new LineLayer({ id: 'me3d-drops', data: scene.drops, getSourcePosition: (d) => d.from, getTargetPosition: (d) => d.to, getColor: [90, 90, 90, 170], getWidth: 1, widthUnits: 'pixels', parameters }),
-      new PathLayer({ id: 'me3d-paths', data: scene.paths, getPath: (d) => d.path, getColor: (d) => d.color, getWidth: (d) => Math.max(d.width, 1), widthUnits: 'pixels', capRounded: true, jointRounded: true, billboard: true, parameters }),
-      new ScatterplotLayer({
-        id: 'me3d-points',
-        data: scene.points,
-        getPosition: (d) => d.position,
-        getFillColor: (d) => d.color,
-        getLineColor: (d) => d.stroke,
-        getRadius: (d) => d.radius,
-        radiusUnits: 'pixels',
-        stroked: true,
-        lineWidthUnits: 'pixels',
-        getLineWidth: 1.5,
-        billboard: true,
-        parameters,
-      }),
+      ...fills,
+      ...(drops?.length ? [new LineLayer({ id: 'me3d-drops', data: drops as never, getColor: [90, 90, 90, 170], getWidth: 1, widthUnits: 'pixels', parameters })] : []),
+      ...strokes,
+      ...points,
+      // Selección, encima de todo
+      new SolidPolygonLayer({ id: 'me3d-sel-fill', data: selection.polygons, getPolygon: (d) => d.polygon, getFillColor: (d) => d.color, _full3d: true, parameters }),
+      new PathLayer({ id: 'me3d-sel-paths', data: selection.paths, getPath: (d) => d.path, getColor: (d) => d.color, getWidth: (d) => Math.max(d.width, 1), ...path }),
+      new ScatterplotLayer({ id: 'me3d-sel-points', data: selection.points, getPosition: (d) => d.position, getFillColor: (d) => d.color, getLineColor: (d) => d.stroke, getRadius: (d) => d.radius, ...scatter }),
     ];
     this.overlay.setProps({ layers });
   }
@@ -192,17 +208,20 @@ export class View3D {
       this.removeTerrain();
       return;
     }
-    const spec = (): RasterDEMSourceSpecification => ({
+    // El relieve se pide con teselas «de 512»: MapLibre baja un nivel de zoom y carga la cuarta
+    // parte de teselas (y de mallas del terreno), con detalle de sobra para un MDT de 5–30 m. El
+    // sombreado, que se ve más, va con las de 256.
+    const spec = (tileSize: number): RasterDEMSourceSpecification => ({
       type: 'raster-dem',
       tiles: [this.settings.terrainUrl],
-      tileSize: 256,
+      tileSize,
       maxzoom: this.settings.terrainMaxZoom,
       encoding: this.settings.terrainEncoding,
       attribution: this.settings.terrainAttribution,
     });
-    if (!map.getSource(TERRAIN_SOURCE)) map.addSource(TERRAIN_SOURCE, spec());
+    if (!map.getSource(TERRAIN_SOURCE)) map.addSource(TERRAIN_SOURCE, spec(512));
     // El sombreado usa su propia fuente (recomendación de MapLibre)
-    if (!map.getSource(HILLSHADE_SOURCE)) map.addSource(HILLSHADE_SOURCE, { ...spec(), attribution: '' });
+    if (!map.getSource(HILLSHADE_SOURCE)) map.addSource(HILLSHADE_SOURCE, { ...spec(256), attribution: '' });
     if (!map.getLayer(HILLSHADE_LAYER)) {
       // Encima del mapa base y debajo de las capas del editor
       const before = map.getStyle().layers.find((l) => l.id.startsWith('me-') || l.id.startsWith('wms-'))?.id;

@@ -286,9 +286,11 @@ The **3D** button (on the right, under the map controls) tilts the map and draws
 - **Terrain on** (default): the relief is shown with hillshading and features are placed at their **absolute** Z, so pipes, wells or cables can be compared with the ground. Features are visible through the terrain, so buried networks are not hidden.
 - **Terrain off:** a flat map where Z is measured from the lowest elevation of the 3D layers, useful when the data has relative heights or no terrain service is available.
 - **Vertical exaggeration** (×1 to ×10) applies to both the terrain and the features.
-- **Drop lines** join points and line vertices to the ground (to the terrain, or to the flat map), so it is easy to see where each one stands.
+- **Drop lines** join points and the ends of lines to the ground (to the terrain, or to the flat map), so it is easy to see where each one stands. Points come first; with very large layers, only the first 5,000 are drawn.
 
-The gear button next to **3D** opens these settings. Layers without Z keep being drawn on the map as usual. The flat footprint of the 3D layers is dimmed while the view is on and is still the place where features are selected and edited: the 3D drawing follows every change, and the selection is shown in yellow in both. To rotate and tilt, drag with the right mouse button (or Ctrl + drag); on a phone, twist two fingers to rotate and drag two fingers up or down to tilt.
+The gear button next to **3D** opens these settings. With large layers on a phone (thousands of features over steep relief), turning the relief off is the lightest option. Layers without Z keep being drawn on the map as usual. The flat footprint of the 3D layers is dimmed while the view is on and is still the place where features are selected and edited: the 3D drawing follows every change, and the selection is shown in yellow in both. To rotate and tilt, drag with the right mouse button (or Ctrl + drag); on a phone, twist two fingers to rotate and drag two fingers up or down to tilt.
+
+Spikes going up or down usually come from vertices with a wrong Z (0, -9999 or a value in other units) in the data: the attributes panel shows the Z range of the selected feature, and the vertex table lets you fix it.
 
 The relief comes from the public [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS (Tilezen Joerd, maximum detail at zoom 15, roughly 5–30 m resolution depending on the area). To use your own elevation tiles, set `terrain-url` (a `{z}/{x}/{y}` template) and `terrain-encoding` (`terrarium` or `mapbox` Terrain-RGB). The 3D view needs WebGL 2; its drawing library ([deck.gl](https://deck.gl)) is downloaded the first time it is opened. `ui` without `view3d` hides the button.
 

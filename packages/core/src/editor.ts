@@ -44,7 +44,7 @@ import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
 import { getLocale, i18nEvents } from './i18n.js';
-import { buildScene, layersWith3D } from './view3d/scene.js';
+import { buildDrops, buildLayerMesh, buildScene, layersWith3D, minZ, type BinaryDrops, type LayerMesh3D } from './view3d/scene.js';
 import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
 import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
 
@@ -314,14 +314,24 @@ export class MapEditor {
     this.bindStore();
     this.view3d = new View3D(this.map, normalizeView3DSettings(options.view3d));
     // Vista 3D: se redibuja con los cambios de entidades, capas y selección
-    for (const ev of ['features-changed', 'layers-changed', 'selection-changed'] as const) this.disposers.push(this.events.on(ev, () => this.schedule3D()));
+    // (cada capa se rehace solo cuando cambian sus entidades: contador de cambios por capa)
+    this.disposers.push(
+      this.events.on('features-changed', (e) => {
+        this.rev3D.set(e.layerId, (this.rev3D.get(e.layerId) ?? 0) + 1);
+        this.schedule3D();
+      }),
+    );
+    for (const ev of ['layers-changed', 'selection-changed'] as const) this.disposers.push(this.events.on(ev, () => this.schedule3D()));
     // Las líneas verticales necesitan el terreno cargado bajo cada punto
     // y, con relieve, su altura cambia al llegar teselas más detalladas: al terminar de cargar se
     // comprueba el suelo bajo unos cuantos puntos y, si ha cambiado, se redibuja
     let groundTimer: ReturnType<typeof setTimeout> | null = null;
     const checkGround = () => {
       groundTimer = null;
-      if (this.view3d.isActive() && this.groundSignature() !== this.groundSig) this.schedule3D();
+      if (this.view3d.isActive() && this.groundSignature() !== this.groundSig) {
+        this.groundDirty = true;
+        this.schedule3D();
+      }
     };
     const onTerrainData = (e: { sourceId?: string; tile?: unknown }) => {
       if (e.sourceId === TERRAIN_SOURCE && e.tile && !groundTimer) groundTimer = setTimeout(checkGround, 250);
@@ -928,6 +938,9 @@ export class MapEditor {
     if (!on) {
       this.view3d.disable();
       this.renderer.setDimmed(new Set());
+      this.mesh3D.clear();
+      this.min3D.clear();
+      this.drops3D = { key: '', drops: null, pending: false };
       this.events.emit('view3d-changed', { enabled: false, settings: this.view3d.getSettings() });
       return false;
     }
@@ -958,25 +971,89 @@ export class MapEditor {
     }, 60);
   }
 
+  /** Capas preparadas para la vista 3D (se rehacen solo al cambiar sus entidades, su estilo o el ajuste). */
+  private readonly mesh3D = new Map<string, { key: string; mesh: LayerMesh3D }>();
+  /** Cota mínima de cada capa 3D (para la referencia sin terreno). */
+  private readonly min3D = new Map<string, { key: string; min: number | null }>();
+  /** Contador de cambios de entidades por capa. */
+  private readonly rev3D = new Map<string, number>();
+  private drops3D: { key: string; drops: BinaryDrops | null; pending: boolean } = { key: '', drops: null, pending: false };
+  private groundDirty = false;
+
   /** Vuelve a dibujar las capas con Z en 3D. */
   private refresh3D(): void {
     if (!this.view3d.isActive()) return;
     const st = this.view3d.getSettings();
-    const items = layersWith3D(this.store.getLayers()).map((layer) => ({ layer, features: this.store.getFeatures(layer.id) }));
-    this.renderer.setDimmed(new Set(items.map((i) => i.layer.id)));
-    const scene = buildScene(items, {
+    const layers = layersWith3D(this.store.getLayers());
+    this.renderer.setDimmed(new Set(layers.map((l) => l.id)));
+    const rev = (id: string) => this.rev3D.get(id) ?? 0;
+    // Referencia sin terreno: la cota mínima de las capas mostradas
+    let base = 0;
+    if (!st.terrain) {
+      let min = Infinity;
+      for (const layer of layers) {
+        const key = `${rev(layer.id)}|${layer.defaultZ}`;
+        let m = this.min3D.get(layer.id);
+        if (m?.key !== key) this.min3D.set(layer.id, (m = { key, min: minZ([{ layer, features: this.store.getFeatures(layer.id) }]) }));
+        if (m.min !== null) min = Math.min(min, m.min);
+      }
+      base = Number.isFinite(min) ? min : 0;
+    }
+    const opts = { terrain: st.terrain, exaggeration: st.exaggeration, base };
+    const meshes = layers.map((layer) => {
+      const key = `${rev(layer.id)}|${layer.defaultZ}|${JSON.stringify(layer.style)}|${st.terrain}|${st.exaggeration}|${base}`;
+      let m = this.mesh3D.get(layer.id);
+      if (m?.key !== key) this.mesh3D.set(layer.id, (m = { key, mesh: buildLayerMesh(layer, this.store.getFeatures(layer.id), opts) }));
+      return m.mesh;
+    });
+    for (const id of [...this.mesh3D.keys()]) if (!layers.some((l) => l.id === id)) this.mesh3D.delete(id);
+    // Líneas verticales: se rehacen si cambian las capas o, con relieve, el suelo
+    const ground = st.terrain ? (lng: number, lat: number) => this.view3d.groundAt(lng, lat) : () => 0;
+    const dropsKey = st.dropLines ? layers.map((l) => this.mesh3D.get(l.id)!.key + l.id).join(';') : '';
+    if (dropsKey !== this.drops3D.key || (st.dropLines && (this.groundDirty || this.drops3D.pending))) {
+      this.drops3D = st.dropLines ? { key: dropsKey, ...buildDrops(meshes, ground) } : { key: '', drops: null, pending: false };
+      this.groundDirty = false;
+      // Muestra de puntos para saber si el suelo cambia al cargar el relieve
+      const d = this.drops3D.drops;
+      const samples: Position[] = [];
+      if (st.terrain && d) {
+        const n = d.length;
+        const step = Math.max(1, Math.floor(n / 16));
+        const v = d.attributes.getTargetPosition.value;
+        for (let i = 0; i < n && samples.length < 16; i += step) samples.push([v[i * 3]!, v[i * 3 + 1]!]);
+      }
+      if (st.terrain && this.drops3D.pending) {
+        for (const m of meshes) {
+          const v = m.dropPoints.length ? m.dropPoints : m.dropEnds;
+          if (v.length) samples.push([v[0]!, v[1]!]);
+          if (samples.length >= 20) break;
+        }
+      }
+      this.groundSamples = samples;
+      this.groundSig = this.groundSignature();
+    }
+    // Selección, aparte y encima (como mucho 5000 entidades)
+    const selected: { layer: LayerInfo; features: EditorFeature[] }[] = [];
+    let n = 0;
+    for (const r of this.selection) {
+      if (n >= 5000) break;
+      const layer = layers.find((l) => l.id === r.layerId);
+      const f = layer && this.store.getFeature(r.layerId, r.featureId);
+      if (!layer || !f) continue;
+      let item = selected.find((i) => i.layer === layer);
+      if (!item) selected.push((item = { layer, features: [] }));
+      item.features.push(f);
+      n++;
+    }
+    const selection = buildScene(selected, {
       terrain: st.terrain,
       exaggeration: st.exaggeration,
-      dropLines: st.dropLines,
-      ground: (lng, lat) => this.view3d.groundAt(lng, lat),
+      base,
+      dropLines: false,
       selected: new Set(this.selection.map((r) => `${r.layerId}/${r.featureId}`)),
       selectedColor: SELECTED_COLOR,
     });
-    this.view3d.render(scene);
-    // Muestra de puntos para saber si el suelo cambia al cargar el relieve
-    const step = Math.max(1, Math.floor(scene.drops.length / 16));
-    this.groundSamples = st.terrain && st.dropLines ? [...scene.drops.filter((_, i) => i % step === 0).map((d) => d.to), ...(scene.pendingGround ? scene.points.slice(0, 4).map((p) => p.position) : [])].slice(0, 20) : [];
-    this.groundSig = this.groundSignature();
+    this.view3d.render(meshes, this.drops3D.drops, selection);
   }
 
   private groundSamples: Position[] = [];
