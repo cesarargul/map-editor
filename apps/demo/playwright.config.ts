@@ -3,7 +3,8 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
-  fullyParallel: false,
+  // Las pruebas son independientes: en CI se reparten por pruebas (no por ficheros) entre trabajos con --shard
+  fullyParallel: true,
   workers: 1,
   reporter: [['list']],
   use: {
