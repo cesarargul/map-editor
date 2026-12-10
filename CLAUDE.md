@@ -31,7 +31,7 @@ pnpm e2e          # builds the demo and runs Playwright against `vite preview` (
 - `packages/web-component` and `apps/demo` typecheck against `packages/core/dist`: after changing core's public API run `pnpm --filter @map-editor/core build` first.
 - Connector tests against a real database need `MAP_EDITOR_PG_TEST=postgres://…` (CI starts a PostGIS service); without it they are skipped.
 - Catalog: `pnpm --filter map-editor-catalog collect` (full harvest, ~1 h) or `collect --check` (only new entries of `catalog/sources.json`).
-- CI (`.github/workflows/ci.yml`): build → typecheck → test → Angular, React and Vue demo builds → e2e.
+- CI (`.github/workflows/ci.yml`): job `build-test` (build → typecheck → test → Angular, React and Vue demo builds) in parallel with `e2e`, split into 3 shards (`--shard=n/3`, `fullyParallel` so tests, not files, are distributed: keep e2e tests independent of each other). A new push to a PR cancels its previous run; changes to only `.md`/`docs/` skip CI.
 
 ## Architecture
 

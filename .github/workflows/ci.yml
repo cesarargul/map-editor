@@ -3,9 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+
+# Un push nuevo a un PR cancela la ejecución anterior del mismo PR (en main se completan todas)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Compilación, tipos, pruebas unitarias y ejemplos: el aviso rápido si algo básico falla
   build-test:
     runs-on: ubuntu-latest
     services:
@@ -34,14 +42,32 @@ jobs:
         run: pnpm --filter angular-demo build
       - name: React y Vue (ejemplos)
         run: pnpm --filter react-demo --filter vue-demo build
+
+  # Pruebas e2e repartidas en 3 trabajos en paralelo
+  e2e:
+    name: e2e (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - name: Navegador para e2e
         run: pnpm --filter demo exec playwright install --with-deps chromium
       - name: Pruebas e2e
-        run: pnpm e2e
+        run: pnpm --filter demo e2e --shard=${{ matrix.shard }}/3
       - name: Resultados de Playwright (si falla)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: apps/demo/test-results
           retention-days: 7
