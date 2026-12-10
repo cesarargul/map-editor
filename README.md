@@ -25,6 +25,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Snapping** to vertices, endpoints, edges, midpoints and intersections, with a configurable matrix of source and target layers. In 3D, new vertices inherit or interpolate the Z of what they snap to, and crossings in plan that do not match in elevation are flagged.
 - **Geometry validation** with an issues panel, automatic fixes and XY and Z tolerances.
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
+- **Colour by attribute**: by category (one colour per value) or by numeric range, with a legend.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
@@ -387,6 +388,17 @@ new MapEditor({ container, view3d: { terrainUrl: 'https://tiles.example/{z}/{x}/
 | Mixed | all of the above |
 
 Selected features are drawn in yellow, and new or modified features keep a green or orange halo. From code: `editor.updateLayer(id, { style: { lineWidth: 4, lineDash: 'dashed' } })` changes only the given properties.
+
+### Colour by attribute
+
+In the style editor, **Colour** can be *Single*, *By category* or *By range*:
+
+- **By category:** one colour per value of a field, for the 12 most frequent values. Empty values form their own class, and any other value goes to *Other* (grey).
+- **By range:** for fields with numeric values (numbers stored as text count too). Choose the number of classes (2 to 12), the method (*equal intervals* or *quantiles*, with about the same number of features in each class) and a colour ramp. Values that are empty, not numeric or outside the ranges go to *Other*.
+
+Each class shows how many features it has, and its colour can be changed. Classes are calculated from the values when you choose the field; after editing, *Recalculate classes* updates them. With the style editor closed, a folding legend appears under the layer, and the layer symbol shows the first colours. The colouring is saved with the session. The 3D view keeps using the single layer colour.
+
+From code: `editor.setLayerThematic(id, { kind: 'categories', field: 'material' })`, `editor.setLayerThematic(id, { kind: 'ranges', field: 'diameter', classes: 5, method: 'quantile', ramp: 'blues' })` or `null` to go back to a single colour. The style is stored in `style.thematic`, and helpers such as `distinctValues`, `rangeBreaks`, `classCounts` and `thematicExpression` are exported.
 
 ## On a phone
 

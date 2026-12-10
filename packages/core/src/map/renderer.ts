@@ -3,6 +3,7 @@ import type { ExpressionSpecification, GeoJSONSource, Map as MlMap } from 'mapli
 import type { FeatureStore } from '../store/store.js';
 import type { EditorFeature, LayerInfo, LayerStyle, LineDash } from '../types.js';
 import type { RasterLayerInfo } from '../wms/source.js';
+import { thematicExpression } from './thematic.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
 export const ISSUES_SOURCE = 'me-issues';
@@ -46,18 +47,20 @@ export function layerPaint(base: LayerStyle, dim = 1) {
   const hover: ExpressionSpecification = ['boolean', ['feature-state', 'hover'], false];
   const w = style.lineWidth;
   const r = style.pointRadius;
+  // Color de cada entidad: el de la capa o según el valor de un campo
+  const color: ExpressionSpecification | string = style.thematic ? thematicExpression(style.thematic) : style.color;
   return {
-    fill: { 'fill-color': ['case', selected, SELECTED_COLOR, style.color], 'fill-opacity': style.fillOpacity },
+    fill: { 'fill-color': ['case', selected, SELECTED_COLOR, color], 'fill-opacity': style.fillOpacity },
     changes: { 'line-width': Math.max(w, 1) + 6 },
     line: {
-      'line-color': ['case', selected, SELECTED_COLOR, POLY, style.strokeColor ?? style.color, style.color],
+      'line-color': ['case', selected, SELECTED_COLOR, POLY, style.strokeColor ?? color, color],
       'line-width': ['case', selected, w + 2, hover, w + 1.5, w],
       'line-opacity': ['case', selected, 1, style.opacity],
       'line-dasharray': DASH[style.lineDash],
     },
     point: {
       'circle-radius': ['case', selected, r + 2, hover, r + 1, r],
-      'circle-color': ['case', selected, SELECTED_COLOR, style.color],
+      'circle-color': ['case', selected, SELECTED_COLOR, color],
       'circle-opacity': ['case', selected, 1, style.opacity],
       // Las entidades nuevas o modificadas llevan el borde del color de su estado
       'circle-stroke-color': ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', style.pointStrokeColor],

@@ -38,6 +38,30 @@ export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type Fi
 export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';
 export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';
 export { PART_COLOR, SELECTED_COLOR } from './map/renderer.js';
+export {
+  PALETTES,
+  RAMPS,
+  OTHER_COLOR,
+  MAX_CLASSES,
+  valueKey,
+  distinctValues,
+  numericValues,
+  rampColors,
+  categoriesStyle,
+  rangeBreaks,
+  rangesStyle,
+  classIndex,
+  thematicColor,
+  classCounts,
+  thematicExpression,
+  type ThematicStyle,
+  type CategoryStyle,
+  type RangeStyle,
+  type CategoryClass,
+  type RangeClass,
+  type RangeMethod,
+  type RampName,
+} from './map/thematic.js';
 export { ContinueLineTool, continuedGeometry } from './tools/continue-line.js';
 export { SplitLineTool } from './tools/split-line.js';
 export { TransformTool, transformGeometry2D, type TransformMode } from './tools/transform.js';

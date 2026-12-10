@@ -39,6 +39,7 @@ import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
+import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
 import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
@@ -438,6 +439,24 @@ export class MapEditor {
 
   updateLayer(id: string, patch: Parameters<FeatureStore['updateLayer']>[1]): LayerInfo {
     return this.store.updateLayer(id, patch);
+  }
+
+  /**
+   * Colorea la capa según un campo: por categorías (valores más frecuentes) o por rangos de un campo
+   * numérico, con las clases calculadas a partir de sus entidades. `null` vuelve al color único.
+   */
+  setLayerThematic(
+    id: string,
+    spec: { kind: 'categories'; field: string } | { kind: 'ranges'; field: string; classes?: number; method?: RangeMethod; ramp?: RampName } | null,
+  ): LayerInfo {
+    if (!spec) return this.store.updateLayer(id, { style: { thematic: undefined } });
+    const rows = this.store
+      .getFeatures(id)
+      .filter((f) => f.status !== 'deleted')
+      .map((f) => f.properties);
+    const thematic =
+      spec.kind === 'categories' ? categoriesStyle(spec.field, distinctValues(rows, spec.field)) : rangesStyle(spec.field, numericValues(rows, spec.field), spec.classes ?? 5, spec.method ?? 'equal', spec.ramp ?? 'green-red');
+    return this.store.updateLayer(id, { style: { thematic } });
   }
 
   setLayerVisible(id: string, visible: boolean): void {
