@@ -406,9 +406,16 @@ export class MeLayerPanel extends EditorConsumer {
         padding: 12px;
         text-align: center;
       }
+      /* Los botones, siempre en una fila: si no caben, se recorta el título */
+      header h3 {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       header .tools {
         display: flex;
-        flex-wrap: wrap;
+        flex: none;
         justify-content: flex-end;
       }
       .create {
