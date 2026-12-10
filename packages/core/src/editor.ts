@@ -39,6 +39,7 @@ import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
+import { LABEL_FONTS, normalizeLabel, type LabelFont, type LabelStyle } from './map/labels.js';
 import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
 import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
@@ -121,6 +122,13 @@ export interface MapEditorOptions {
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
    */
   workerUrl?: string;
+  /**
+   * Servidor de glifos para las etiquetas (plantilla con `{fontstack}` y `{range}`). Por defecto no hay:
+   * el texto se dibuja con las fuentes del dispositivo. Los mapas base con estilo propio usan el suyo.
+   */
+  glyphs?: string;
+  /** Tipografías que se pueden elegir para las etiquetas (por defecto, `LABEL_FONTS`). */
+  labelFonts?: LabelFont[];
 }
 
 /** Configura la URL del worker de MapLibre para todos los mapas de la página. */
@@ -295,7 +303,7 @@ export class MapEditor {
     this.map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
     this.coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    this.renderer = new Renderer(this.map, this.store, this.coarse);
+    this.renderer = new Renderer(this.map, this.store, this.coarse, this.labelFonts);
     this.tools = {
       select: new SelectTool('select'),
       'draw-point': new DrawTool('draw-point'),
@@ -366,6 +374,7 @@ export class MapEditor {
     this.ready = new Promise<void>((resolve) => {
       this.map.once('load', async () => {
         this.styleReady = true;
+        this.ensureGlyphs();
         this.renderer.ensureAll();
         this.syncRasters();
         this.renderIssues();
@@ -457,6 +466,22 @@ export class MapEditor {
     const thematic =
       spec.kind === 'categories' ? categoriesStyle(spec.field, distinctValues(rows, spec.field)) : rangesStyle(spec.field, numericValues(rows, spec.field), spec.classes ?? 5, spec.method ?? 'equal', spec.ramp ?? 'green-red');
     return this.store.updateLayer(id, { style: { thematic } });
+  }
+
+  /**
+   * Etiqueta las entidades de la capa (`null` las quita). `text` es una plantilla: `{campo}`, texto fijo
+   * y funciones (`{MAYUS(nombre)} ({codigo})`); lo que no se indica conserva el valor anterior o el
+   * de `DEFAULT_LABEL`.
+   */
+  setLayerLabel(id: string, label: Partial<LabelStyle> | null): LayerInfo {
+    if (!label) return this.store.updateLayer(id, { style: { label: undefined } });
+    const prev = this.store.getLayer(id)?.style.label;
+    return this.store.updateLayer(id, { style: { label: normalizeLabel({ ...prev, ...label }) } });
+  }
+
+  /** Tipografías que se pueden elegir para las etiquetas. */
+  get labelFonts(): LabelFont[] {
+    return this.options.labelFonts?.length ? this.options.labelFonts : LABEL_FONTS;
   }
 
   setLayerVisible(id: string, visible: boolean): void {
@@ -2362,6 +2387,7 @@ export class MapEditor {
     this.styleReady = false;
     this.map.once('style.load', () => {
       this.styleReady = true;
+      this.ensureGlyphs();
       this.renderer.ensureAll();
       this.renderer.forgetRasters();
       this.syncRasters();
@@ -2509,7 +2535,19 @@ export class MapEditor {
     };
   }
 
+  /** Servidor de glifos opcional: estilos cargados por URL sin glifos propios. */
+  private ensureGlyphs(): void {
+    const url = this.options.glyphs?.trim();
+    if (url && !this.map.getStyle()?.glyphs) this.map.setGlyphs(url);
+  }
+
   private styleFor(id: string): StyleSpecification | string {
+    const style = this.baseStyleFor(id);
+    const url = this.options.glyphs?.trim();
+    return typeof style === 'string' || style.glyphs || !url ? style : { ...style, glyphs: url };
+  }
+
+  private baseStyleFor(id: string): StyleSpecification | string {
     const def = this.basemaps.find((b) => b.id === id);
     if (!def) return rasterStyle({ id: 'none', name: '', group: '', type: 'raster', layers: [] });
     if (def.type === 'style' && def.style) return def.style;

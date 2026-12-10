@@ -26,6 +26,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Geometry validation** with an issues panel, automatic fixes and XY and Z tolerances.
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
 - **Colour by attribute**: by category (one colour per value) or by numeric range, with a legend.
+- **Labels** composed from fields and text functions, with font, bold, italic, halo and placement options.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
@@ -59,7 +60,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -123,7 +124,7 @@ export function Works() {
 }
 ```
 
-`<MapEditorView>` takes the same options as the web component attributes, in camelCase (`basemap`, `center` as `[lon, lat]`, `zoom`, `storageKey`, `autosave`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping`, `validation`, `basemaps`, `wmsProxy`, `wmsProxyMode`, `catalogUrl`, `terrainUrl`, `terrainEncoding`, `osmTileUrl`, `gdalPath`), plus `className` and `style`. `basemap`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping` and `validation` can change at any time; the rest are read when the editor is created. Events: `onReady`, `onFeaturesChange`, `onSelectionChange`, `onLayersChange` and `onMessage`. A `ref` gives `element`, `editor` and `loadFiles(files)`. `useEditorEvent(editor, 'features-changed', handler)` listens to any editor event while the component is mounted. Works with React 18 and 19.
+`<MapEditorView>` takes the same options as the web component attributes, in camelCase (`basemap`, `center` as `[lon, lat]`, `zoom`, `storageKey`, `autosave`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping`, `validation`, `basemaps`, `wmsProxy`, `wmsProxyMode`, `catalogUrl`, `terrainUrl`, `terrainEncoding`, `osmTileUrl`, `glyphs`, `gdalPath`), plus `className` and `style`. `basemap`, `ui`, `theme`, `lang`, `layerOrder`, `searchSources`, `snapping` and `validation` can change at any time; the rest are read when the editor is created. Events: `onReady`, `onFeaturesChange`, `onSelectionChange`, `onLayersChange` and `onMessage`. A `ref` gives `element`, `editor` and `loadFiles(files)`. `useEditorEvent(editor, 'features-changed', handler)` listens to any editor event while the component is mounted. Works with React 18 and 19.
 
 ### Vue
 
@@ -399,6 +400,42 @@ In the style editor, **Colour by** can be *Single*, *By category* or *By range*:
 Each class shows how many features it has, and its colour can be changed. Classes are calculated from the values when you choose the field; after editing, *Recalculate classes* updates them. With the style editor closed, a folding legend appears under the layer, and the layer symbol shows the first colours. The colouring is saved with the session. The 3D view keeps using the single layer colour.
 
 From code: `editor.setLayerThematic(id, { kind: 'categories', field: 'material' })`, `editor.setLayerThematic(id, { kind: 'ranges', field: 'diameter', classes: 5, method: 'quantile', ramp: 'blues' })` or `null` to go back to a single colour. The style is stored in `style.thematic`, and helpers such as `distinctValues`, `rangeBreaks`, `classCounts` and `thematicExpression` are exported.
+
+### Labels
+
+The style editor has two tabs: **Style** and **Labels**. In **Labels**, **Label text** is a small template: text is written as is, and field values go in braces.
+
+- `{name}` inserts a field; a field whose name has spaces or symbols goes in brackets as well: `{[my field]}`.
+- `{name} ({code})` mixes fields and fixed text, and a line break in the text splits the label into several lines.
+- Functions go inside the braces, with texts in quotes. Spanish and English names are both accepted:
+
+| Function | Result |
+|---|---|
+| `UPPER(x)` / `MAYUS(x)` | upper case |
+| `LOWER(x)` / `MINUS(x)` | lower case |
+| `ROUND(x, n)` / `REDONDEAR(x, n)` | number with `n` decimals |
+| `LEFT(x, n)` / `IZQUIERDA(x, n)` | first `n` characters |
+| `RIGHT(x, n)` / `DERECHA(x, n)` | last `n` characters |
+| `COALESCE(x, "-")` / `SI_VACIO(x, "-")` | another value when `x` is empty |
+| `CONCAT(a, " ", b)` / `CONCATENAR(a, " ", b)` | joins several values (for use inside other functions) |
+
+For example, `{UPPER(street)}, {number}` or `Ø {ROUND(diameter, 0)} mm`. **Insert field** and **Insert function** add them where the cursor is, and the editor shows the label of the first feature as an example, or what is wrong with the text. Numbers use the format of the interface language.
+
+The rest of the options are grouped:
+
+- **Font**: typeface (sans serif, serif, condensed or monospace), bold, italic, size, colour and opacity.
+- **Halo**: colour, width and blur of the outline that makes text readable over any background.
+- **Position and alignment**:
+  - Points and polygons: automatic (below points, centred in polygons), wherever it fits (several positions are tried around the point), centred, or above, below, left, right and the corners. Also the distance from the point.
+  - Lines: along the line (repeated every so many pixels) or once at its centre.
+  - All layers: horizontal and vertical offset, rotation, text alignment, maximum width before wrapping, line height and letter spacing.
+  - **Show all, even if they overlap**. Otherwise, labels that would overlap are hidden.
+
+Labels always stay above all layers.
+
+From code: `editor.setLayerLabel(id, { text: '{UPPER(name)} ({code})', font: 'serif', bold: true, position: 'top' })` changes only the options given, and `null` removes the labels. `evaluateLabel(text, properties)` returns the text of a feature and `labelTemplateError(text)` reports syntax errors.
+
+Text is drawn with the **fonts of the device**, so no glyph server is needed. The `labelFonts` core option replaces the list of typefaces (`{ id, name, families }`, where `families` are CSS font families). The optional `glyphs` attribute (core option `glyphs`) sets a glyph server instead; its fonts must follow the `<Family> Regular`, `Bold`, `Italic` and `Bold Italic` naming, and missing fonts fall back to the device fonts. Basemaps defined as a full style keep their own glyph server.
 
 ## On a phone
 

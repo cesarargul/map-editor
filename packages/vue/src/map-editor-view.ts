@@ -39,6 +39,7 @@ export const MapEditorView = defineComponent({
     sqlWasmUrl: String,
     gdalPath: String,
     osmTileUrl: String,
+    glyphs: String,
     wmsProxy: String,
     wmsProxyMode: String as PropType<'auto' | 'always' | 'never'>,
     catalogUrl: String,
@@ -74,6 +75,7 @@ export const MapEditorView = defineComponent({
       e.noAutosave = !props.autosave;
       e.ui = props.ui;
       e.osmTileUrl = props.osmTileUrl ?? '';
+      e.glyphs = props.glyphs ?? '';
       e.sqlWasmUrl = props.sqlWasmUrl ?? '';
       e.gdalPath = props.gdalPath ?? '';
       e.workerUrl = props.workerUrl ?? '';

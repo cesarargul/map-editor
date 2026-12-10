@@ -355,6 +355,89 @@ test('móvil: color por atributo (categorías y rangos) con leyenda, y vuelta al
   expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.thematic)).toBeUndefined();
 });
 
+test('móvil: etiquetas en su pestaña: texto con campos y funciones, fuente, halo y posición', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.tap('[data-sample="hidrantes.gpkg"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 2);
+  await page.evaluate(() => window.editor.zoomToLayer(window.editor.getLayers()[0]!.id));
+  // Etiquetas dibujadas de cada capa (sin servidor de glifos: con las fuentes del dispositivo)
+  const rendered = () =>
+    page.evaluate(() => window.editor.getLayers().map((l) => window.editor.map.queryRenderedFeatures({ layers: [`me-${l.id}-label`, `me-${l.id}-label-line`] }).length));
+  const layout = (i: number, kind: 'label' | 'label-line', prop: string) =>
+    page.evaluate(([i, kind, prop]) => window.editor.map.getLayoutProperty(`me-${window.editor.getLayers()[i as number]!.id}-${kind}`, prop as 'text-font'), [i, kind, prop] as const);
+
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  // Red (líneas) es la segunda de la lista; las etiquetas, en su propia pestaña
+  await panel.locator('button.symbol').nth(1).tap();
+  await expect(panel.locator('select[aria-label="Colorear"]')).toBeVisible();
+  await panel.getByRole('tab', { name: 'Etiquetas' }).tap();
+  await expect(panel.locator('select[aria-label="Colorear"]')).toHaveCount(0);
+  const text = panel.locator('textarea#label-text');
+  const status = panel.locator('#label-status');
+  await expect(text).toHaveValue('');
+
+  // Insertar un campo
+  await panel.locator('select[aria-label="Insertar campo…"]').selectOption('material');
+  await expect(text).toHaveValue('{material}');
+  await expect(status).toContainText('Ejemplo: Fundición dúctil');
+  await expect.poll(async () => (await rendered())[0], { timeout: 10_000 }).toBeGreaterThan(0);
+
+  // Plantilla con funciones y salto de línea; un error se explica y no rompe el mapa
+  await text.fill('{MAYUS(material');
+  await expect(status).toContainText('Falta cerrar');
+  await text.fill('{MAYUS(material)}\nØ {REDONDEAR(presion, 1)} bar');
+  await expect(status).toContainText('FUNDICIÓN DÚCTIL\nØ 6,5 bar');
+  expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.label?.text)).toBe('{MAYUS(material)}\nØ {REDONDEAR(presion, 1)} bar');
+  await expect.poll(async () => (await rendered())[0]).toBeGreaterThan(0);
+  // Insertar una función donde está el cursor
+  await text.fill('');
+  await panel.locator('select[aria-label="Insertar función…"]').selectOption('MAYUS');
+  await expect(text).toHaveValue('{MAYUS(codigo)}');
+
+  // Fuente: negrita y tipografía con serifa
+  await panel.getByLabel('Negrita').check();
+  expect(await layout(0, 'label-line', 'text-font')).toEqual(expect.arrayContaining(['Noto Sans Bold']));
+  await panel.locator('select[aria-label="Tipografía"]').selectOption('serif');
+  await expect.poll(() => layout(0, 'label-line', 'text-font').then((f) => (f as string[])[0])).toBe('Noto Serif Bold');
+
+  // Halo
+  await panel.locator('summary', { hasText: 'Halo' }).tap();
+  await panel.locator('input[aria-label="Grosor del halo"]').fill('3');
+  expect(await page.evaluate(() => window.editor.map.getPaintProperty(`me-${window.editor.getLayers()[0]!.id}-label-line`, 'text-halo-width'))).toBe(3);
+
+  // Líneas: una sola vez en el centro (sin «Posición», que es para puntos y polígonos)
+  await panel.locator('summary', { hasText: 'Posición y alineación' }).tap();
+  await expect(panel.locator('select[aria-label="Posición"]')).toHaveCount(0);
+  await panel.locator('select[aria-label="En las líneas"]').selectOption('line-center');
+  expect(await layout(0, 'label-line', 'symbol-placement')).toBe('line-center');
+
+  // Hidrantes (puntos): encima del punto y luego «donde quepa»
+  await panel.locator('.style .close').tap();
+  await panel.locator('button.symbol').nth(0).tap();
+  await expect(panel.getByRole('tab', { name: 'Etiquetas' })).toHaveAttribute('aria-selected', 'true');
+  await panel.locator('select[aria-label="Insertar campo…"]').selectOption('codigo');
+  await expect(status).toContainText('Ejemplo: H-0');
+  await panel.locator('summary', { hasText: 'Posición y alineación' }).tap();
+  await panel.locator('select[aria-label="Posición"]').selectOption('top');
+  expect(await layout(1, 'label', 'text-anchor')).toBe('bottom');
+  await panel.locator('select[aria-label="Posición"]').selectOption('free');
+  expect(await layout(1, 'label', 'text-variable-anchor')).toContain('top');
+  await expect(panel.locator('input[aria-label="Desplazamiento horizontal"]')).toHaveCount(0);
+  await expect.poll(async () => (await rendered())[1]).toBe(2);
+
+  // Quitar las etiquetas
+  await panel.getByRole('button', { name: 'Quitar etiquetas' }).tap();
+  await expect(text).toHaveValue('');
+  await expect.poll(async () => (await rendered())[1]).toBe(0);
+  expect(await page.evaluate(() => window.editor.getLayers()[1]!.style.label)).toBeUndefined();
+  await panel.getByRole('tab', { name: 'Estilo' }).tap();
+  await expect(panel.locator('select[aria-label="Colorear"]')).toBeVisible();
+});
+
 test('móvil: filtro de capas con la X dentro del cuadro', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');

@@ -32,6 +32,8 @@ export interface MapEditorViewProps {
   gdalPath?: string;
   /** Teselas OSM propias para producción (al iniciar). */
   osmTileUrl?: string;
+  /** Servidor de glifos de las etiquetas; `none` las desactiva (al iniciar). */
+  glyphs?: string;
   /** Proxy CORS para servicios remotos y cuándo usarlo (al iniciar). */
   wmsProxy?: string;
   wmsProxyMode?: 'auto' | 'always' | 'never';
@@ -94,6 +96,7 @@ export const MapEditorView = forwardRef<MapEditorViewHandle, MapEditorViewProps>
     e.noAutosave = p.autosave === false;
     e.ui = p.ui ?? 'toolbar layers attributes table basemaps status search view3d';
     e.osmTileUrl = p.osmTileUrl ?? '';
+    e.glyphs = p.glyphs ?? '';
     e.sqlWasmUrl = p.sqlWasmUrl ?? '';
     e.gdalPath = p.gdalPath ?? '';
     e.workerUrl = p.workerUrl ?? '';

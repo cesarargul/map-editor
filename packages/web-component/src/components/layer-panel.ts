@@ -1,6 +1,22 @@
 import { css, html, nothing, svg } from 'lit';
-import type { GeometryKind, LayerInfo, LayerStyle, LineDash, RampName, RangeMethod, ThematicStyle } from '@map-editor/core';
-import { classCounts, formatNumber, MAX_CLASSES, RAMPS, rampColors, SUPPORTED_EXTENSIONS } from '@map-editor/core';
+import { live } from 'lit/directives/live.js';
+import type { GeometryKind, LabelJustify, LabelLinePlacement, LabelPosition, LabelStyle, LayerInfo, LayerStyle, LineDash, RampName, RangeMethod, ThematicStyle } from '@map-editor/core';
+import {
+  classCounts,
+  DEFAULT_LABEL,
+  evaluateLabel,
+  fieldRef,
+  formatNumber,
+  labelFields,
+  labelTemplateError,
+  MAX_CLASSES,
+  normalizeLabel,
+  RAMPS,
+  rampColors,
+  SUPPORTED_EXTENSIONS,
+  getLocale,
+  t as coreT,
+} from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -14,6 +30,26 @@ const kindLabel = (k: GeometryKind) => t(`layers.kind.${k}` as UiKey);
 const DASHES: LineDash[] = ['solid', 'dashed', 'dotted', 'dashdot'];
 
 type ColorMode = 'single' | ThematicStyle['kind'];
+
+const POSITIONS: LabelPosition[] = ['auto', 'free', 'center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+const JUSTIFY: LabelJustify[] = ['auto', 'left', 'center', 'right'];
+const LINE_PLACEMENTS: LabelLinePlacement[] = ['line', 'line-center'];
+
+/** Funciones de las plantillas que se ofrecen para insertar: clave, nombre en español y en inglés, y ejemplo (`f`, `g` = campos). */
+const LABEL_SNIPPETS: Array<[string, string, string, (fn: string, f: string, g: string) => string]> = [
+  ['MAYUS', 'MAYUS', 'UPPER', (fn, f) => `${fn}(${f})`],
+  ['MINUS', 'MINUS', 'LOWER', (fn, f) => `${fn}(${f})`],
+  ['REDONDEAR', 'REDONDEAR', 'ROUND', (fn, f) => `${fn}(${f}, 1)`],
+  ['IZQUIERDA', 'IZQUIERDA', 'LEFT', (fn, f) => `${fn}(${f}, 3)`],
+  ['DERECHA', 'DERECHA', 'RIGHT', (fn, f) => `${fn}(${f}, 3)`],
+  ['SI_VACIO', 'SI_VACIO', 'COALESCE', (fn, f) => `${fn}(${f}, "-")`],
+  ['CONCATENAR', 'CONCATENAR', 'CONCAT', (fn, f, g) => `${fn}(${f}, " ", ${g})`],
+];
+/** Nombre de una función de las plantillas en el idioma de la interfaz. */
+const fnName = (s: (typeof LABEL_SNIPPETS)[number]) => (getLocale() === 'es' ? s[1] : s[2]);
+const snippet = (s: (typeof LABEL_SNIPPETS)[number], f: string, g: string) => s[3](fnName(s), f, g);
+/** Referencia a un campo dentro de una función (sin las llaves). */
+const innerRef = (name: string) => fieldRef(name).slice(1, -1);
 
 /** Texto de una clase de la leyenda. */
 function classLabel(th: ThematicStyle, i: number): string {
@@ -55,8 +91,10 @@ function layerSymbol(l: LayerInfo) {
 
 /** Panel de capas: visibilidad, capa activa, estilo, orden, exportar y abrir ficheros. */
 export class MeLayerPanel extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true }, filter: { state: true }, styling: { state: true } };
+  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true }, filter: { state: true }, styling: { state: true }, styleTab: { state: true } };
   declare renaming: string | null;
+  /** Pestaña del editor de estilo: el estilo de la capa o sus etiquetas. */
+  declare styleTab: 'style' | 'labels';
   /** Capa cuyo editor de estilo está abierto. */
   declare styling: string | null;
   declare creating: boolean;
@@ -171,6 +209,126 @@ export class MeLayerPanel extends EditorConsumer {
       .style .close {
         grid-column: 1 / -1;
         justify-self: end;
+      }
+      .style .tabs {
+        grid-column: 1 / -1;
+        display: flex;
+        gap: 2px;
+        border-bottom: 1px solid var(--me-border);
+        margin: -2px 0 2px;
+      }
+      .style .tabs button {
+        flex: 1 1 0;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 4px 4px 0 0;
+        background: none;
+        padding: 8px 6px;
+        text-align: center;
+        justify-content: center;
+        color: var(--me-fg-muted);
+        font-weight: 600;
+      }
+      .style .tabs button[aria-selected='true'] {
+        color: var(--me-primary);
+        border-bottom-color: var(--me-primary);
+      }
+      .style .tabpanel,
+      .style .group .grid {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px 8px;
+      }
+      .style .wide,
+      .style .checks,
+      .style .reset,
+      .style .remove-label {
+        grid-column: 1 / -1;
+      }
+      .style label.wide {
+        display: block;
+      }
+      .style textarea {
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        resize: vertical;
+        font: 16px / 1.35 ui-monospace, Menlo, Consolas, monospace;
+        padding: 6px 8px;
+        border: 1px solid var(--me-border);
+        border-radius: 4px;
+        background: var(--me-bg);
+        color: var(--me-fg);
+      }
+      .style .inserts {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 6px;
+      }
+      .style .status {
+        margin: 0;
+        font-size: 12px;
+        color: var(--me-fg-muted);
+        overflow-wrap: anywhere;
+      }
+      .style .status.error {
+        color: var(--me-deleted);
+      }
+      .style .status q {
+        color: var(--me-fg);
+        white-space: pre-line;
+      }
+      .style .checks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+      }
+      .style label.check {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 32px;
+      }
+      .style details.group {
+        border-top: 1px solid var(--me-border);
+        padding-top: 4px;
+      }
+      .style details > summary {
+        cursor: pointer;
+        font-weight: 600;
+        padding: 6px 0;
+      }
+      .style details.group[open] > summary {
+        margin-bottom: 4px;
+      }
+      .style .help {
+        font-size: 12px;
+        color: var(--me-fg-muted);
+      }
+      .style .help summary {
+        font-weight: normal;
+        padding: 2px 0;
+      }
+      .style .help p {
+        margin: 4px 0;
+      }
+      .style .help ul {
+        margin: 0;
+        padding-left: 16px;
+      }
+      .style .help li {
+        display: list-item;
+        padding: 2px 0;
+        border: 0;
+      }
+      .style .help code {
+        overflow-wrap: anywhere;
+      }
+      .style .reset,
+      .style .remove-label {
+        justify-self: start;
       }
       .style .recalc {
         grid-column: 1 / -1;
@@ -328,6 +486,7 @@ export class MeLayerPanel extends EditorConsumer {
     super();
     this.renaming = null;
     this.styling = null;
+    this.styleTab = 'style';
     this.creating = false;
     this.filter = '';
     this.watch = ['raster-layers-changed', 'layers-changed', 'active-layer-changed', 'features-changed'];
@@ -564,7 +723,6 @@ export class MeLayerPanel extends EditorConsumer {
     const poly = kind === 'Polygon' || kind === 'Mixed';
     const lines = kind === 'LineString' || kind === 'Mixed';
     const points = kind === 'Point' || kind === 'Mixed';
-    const set = (style: Partial<LayerStyle>) => ed.updateLayer(l.id, { style });
     const value = (e: Event) => (e.target as HTMLInputElement).value;
     const num = (e: Event) => Number(value(e));
     const pct = (v: number) => `${Math.round(v * 100)} %`;
@@ -577,8 +735,35 @@ export class MeLayerPanel extends EditorConsumer {
       >`;
     const opacityLabel = t(`style.opacity.${kind}` as UiKey);
     const mode: ColorMode = st.thematic?.kind ?? 'single';
+    const tab = (id: 'style' | 'labels', text: string) =>
+      html`<button role="tab" id="tab-${id}" aria-selected=${this.styleTab === id ? 'true' : 'false'} aria-controls="tabpanel" @click=${() => (this.styleTab = id)}>${text}</button>`;
     return html`<div class="style" role="group" aria-label=${t('style.of', { name: l.name })}>
-      <label
+      <div class="tabs" role="tablist">${tab('style', t('style.tab.style'))}${tab('labels', t('style.tab.labels'))}</div>
+      <div class="tabpanel" id="tabpanel" role="tabpanel" aria-labelledby="tab-${this.styleTab}">
+        ${this.styleTab === 'labels' ? this.renderLabels(l, color, range) : this.renderLayerStyle(l, color, range, pct, px, opacityLabel, mode, poly, lines, points)}
+      </div>
+      <button class="outline close" @click=${() => (this.styling = null)}>${t('common.close')}</button>
+    </div>`;
+  }
+
+  private renderLayerStyle(
+    l: LayerInfo,
+    color: (label: string, v: string, on: (v: string) => void) => unknown,
+    range: (label: string, v: number, min: number, max: number, step: number, fmt: (v: number) => string, on: (v: number) => void) => unknown,
+    pct: (v: number) => string,
+    px: (v: number) => string,
+    opacityLabel: string,
+    mode: ColorMode,
+    poly: boolean,
+    lines: boolean,
+    points: boolean,
+  ) {
+    const ed = this.editor!;
+    const st = l.style;
+    const kind = l.geometryKind;
+    const set = (style: Partial<LayerStyle>) => ed.updateLayer(l.id, { style });
+    const value = (e: Event) => (e.target as HTMLInputElement).value;
+    return html`<label
         ><span>${t('style.thematic.mode')}</span
         ><select aria-label=${t('style.thematic.mode')} @change=${(e: Event) => this.setMode(l, value(e) as ColorMode)}>
           ${(['single', 'categories', 'ranges'] as const).map((m) => html`<option value=${m} ?selected=${mode === m} ?disabled=${m !== 'single' && !this.fieldsFor(l, m).length}>${t(`style.thematic.mode.${m}`)}</option>`)}
@@ -601,9 +786,178 @@ export class MeLayerPanel extends EditorConsumer {
         ? html`${range(t('style.pointSize'), st.pointRadius * 2, 2, 40, 1, px, (d) => set({ pointRadius: d / 2 }))}
           ${color(t('style.pointStroke'), st.pointStrokeColor, (pointStrokeColor) => set({ pointStrokeColor }))}
           ${range(t('style.pointStrokeWidth'), st.pointStrokeWidth, 0, 6, 0.5, px, (pointStrokeWidth) => set({ pointStrokeWidth }))}`
-        : nothing}
-      <button class="outline close" @click=${() => (this.styling = null)}>${t('common.close')}</button>
-    </div>`;
+        : nothing}`;
+  }
+
+  /** Pestaña de etiquetas: texto (plantilla con campos y funciones), fuente, halo y colocación. */
+  private renderLabels(
+    l: LayerInfo,
+    color: (label: string, v: string, on: (v: string) => void) => unknown,
+    range: (label: string, v: number, min: number, max: number, step: number, fmt: (v: number) => string, on: (v: number) => void) => unknown,
+  ) {
+    const ed = this.editor!;
+    const lb = l.style.label ? normalizeLabel(l.style.label) : null;
+    const kind = l.geometryKind;
+    const lines = kind === 'LineString' || kind === 'Mixed';
+    const notLines = kind !== 'LineString';
+    const set = (patch: Partial<LabelStyle>) => ed.setLayerLabel(l.id, patch);
+    const value = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value;
+    const px = (v: number) => `${formatNumber(v)} px`;
+    const em = (v: number) => `${formatNumber(v)} em`;
+    const deg = (v: number) => `${formatNumber(v)}°`;
+    const pct = (v: number) => `${Math.round(v * 100)} %`;
+    const check = (label: string, v: boolean, on: (v: boolean) => void) =>
+      html`<label class="check"><input type="checkbox" .checked=${v} @change=${(e: Event) => on((e.target as HTMLInputElement).checked)} /><span>${label}</span></label>`;
+    const select = <T extends string>(label: string, options: Array<[T, string]>, selected: T, on: (v: T) => void) =>
+      html`<label
+        ><span>${label}</span
+        ><select aria-label=${label} @change=${(e: Event) => on(value(e) as T)}>
+          ${options.map(([v, text]) => html`<option value=${v} ?selected=${v === selected}>${text}</option>`)}
+        </select><span></span
+      ></label>`;
+    const text = lb?.text ?? '';
+    const err = text ? labelTemplateError(text) : null;
+    const fields = new Set(l.fields.map((f) => f.name));
+    const unknown = err || !text ? [] : labelFields(text).filter((f) => !fields.has(f));
+    let example = '';
+    if (text && !err) {
+      for (const f of ed.store.getFeatures(l.id).slice(0, 500)) {
+        example = evaluateLabel(text, f.properties);
+        if (example.trim()) break;
+      }
+    }
+    const ex = (k: 'name' | 'code' | 'spaced' | 'number' | 'none') => t(`style.label.example.${k}`);
+    const fn = (key: string) => fnName(LABEL_SNIPPETS.find((s) => s[0] === key)!);
+    const first = l.fields[0]?.name ?? 'campo';
+    const second = l.fields[1]?.name ?? first;
+    return html`<label class="wide" for="label-text">${t('style.label.text')}</label>
+      <textarea
+        id="label-text"
+        class="wide"
+        rows="2"
+        spellcheck="false"
+        autocapitalize="off"
+        placeholder=${t('style.label.text.placeholder', { example: `{${ex('name')}} ({${ex('code')}})` })}
+        aria-describedby="label-status"
+        .value=${live(text)}
+        @input=${(e: Event) => set({ text: value(e) })}
+      ></textarea>
+      <div class="inserts wide">
+        <select
+          aria-label=${t('style.label.insertField')}
+          @change=${(e: Event) => {
+            const sel = e.target as HTMLSelectElement;
+            if (sel.value) this.insertInLabel(l, sel.value, true);
+            sel.value = '';
+          }}
+        >
+          <option value="">${t('style.label.insertField')}</option>
+          ${l.fields.map((f) => html`<option value=${f.name}>${f.name}</option>`)}
+        </select>
+        <select
+          aria-label=${t('style.label.insertFunction')}
+          @change=${(e: Event) => {
+            const sel = e.target as HTMLSelectElement;
+            const s = LABEL_SNIPPETS.find(([n]) => n === sel.value);
+            if (s) this.insertInLabel(l, snippet(s, innerRef(first), innerRef(second)), false);
+            sel.value = '';
+          }}
+        >
+          <option value="">${t('style.label.insertFunction')}</option>
+          ${LABEL_SNIPPETS.map((s) => html`<option value=${s[0]}>${fnName(s)} · ${t(`style.label.fn.${s[0]}` as UiKey)}</option>`)}
+        </select>
+      </div>
+      <p id="label-status" class="wide status ${err ? 'error' : ''}" aria-live="polite">
+        ${err
+          ? coreT(err.key, err.params)
+          : unknown.length
+            ? t('style.label.unknownFields', { fields: unknown.join(', ') })
+            : example
+              ? html`${t('style.label.example')} <q>${example}</q>`
+              : text
+                ? t('style.label.noExample')
+                : t('style.label.hint')}
+      </p>
+      <details class="wide help">
+        <summary>${t('style.label.help')}</summary>
+        <p>
+          ${t('style.label.help.text', {
+            field: `{${ex('name')}}`,
+            spaced: `{[${ex('spaced')}]}`,
+            upper: `{${fn('MAYUS')}(${ex('name')})}`,
+            coalesce: `{${fn('SI_VACIO')}(${ex('number')}, "${ex('none')}")}`,
+          })}
+        </p>
+        <ul>
+          ${LABEL_SNIPPETS.map((s) => html`<li><code>${snippet(s, t('style.label.help.arg1'), t('style.label.help.arg2'))}</code> — ${t(`style.label.fn.${s[0]}` as UiKey)}</li>`)}
+        </ul>
+      </details>
+      ${lb
+        ? html`<details class="wide group" open>
+              <summary>${t('style.label.font')}</summary>
+              <div class="grid">
+                ${select(t('style.label.typeface'), ed.labelFonts.map((f) => [f.id, f.name ?? (['sans', 'serif', 'condensed', 'mono'].includes(f.id) ? t(`style.label.font.${f.id}` as UiKey) : f.id)] as [string, string]), lb.font, (font) => set({ font }))}
+                <div class="checks">${check(t('style.label.bold'), lb.bold, (bold) => set({ bold }))} ${check(t('style.label.italic'), lb.italic, (italic) => set({ italic }))}</div>
+                ${range(t('style.label.size'), lb.size, 6, 40, 1, px, (size) => set({ size }))}
+                ${color(t('style.label.color'), lb.color, (c) => set({ color: c }))}
+                ${range(t('style.label.opacity'), lb.opacity, 0.1, 1, 0.05, pct, (opacity) => set({ opacity }))}
+              </div>
+            </details>
+            <details class="wide group">
+              <summary>${t('style.label.halo')}</summary>
+              <div class="grid">
+                ${color(t('style.label.halo.color'), lb.haloColor, (haloColor) => set({ haloColor }))}
+                ${range(t('style.label.halo.width'), lb.haloWidth, 0, 10, 0.5, px, (haloWidth) => set({ haloWidth }))}
+                ${range(t('style.label.halo.blur'), lb.haloBlur, 0, 5, 0.5, px, (haloBlur) => set({ haloBlur }))}
+              </div>
+            </details>
+            <details class="wide group">
+              <summary>${t('style.label.placement')}</summary>
+              <div class="grid">
+                ${notLines ? select(t('style.label.position'), POSITIONS.map((p) => [p, t(`style.label.position.${p}` as UiKey)]), lb.position, (position) => set({ position })) : nothing}
+                ${notLines && lb.position !== 'center' ? range(t('style.label.distance'), lb.distance, 0, 3, 0.1, em, (distance) => set({ distance })) : nothing}
+                ${lb.position !== 'free' || !notLines
+                  ? html`${range(t('style.label.offsetX'), lb.offsetX, -5, 5, 0.1, em, (offsetX) => set({ offsetX }))}
+                    ${range(t('style.label.offsetY'), lb.offsetY, -5, 5, 0.1, em, (offsetY) => set({ offsetY }))}`
+                  : nothing}
+                ${lines
+                  ? html`${select(t('style.label.linePlacement'), LINE_PLACEMENTS.map((p) => [p, t(`style.label.linePlacement.${p}` as UiKey)]), lb.linePlacement, (linePlacement) => set({ linePlacement }))}
+                    ${lb.linePlacement === 'line' ? range(t('style.label.lineSpacing'), lb.lineSpacing, 50, 1000, 50, px, (lineSpacing) => set({ lineSpacing })) : nothing}`
+                  : nothing}
+                ${range(t('style.label.rotate'), lb.rotate, -180, 180, 5, deg, (rotate) => set({ rotate }))}
+                ${select(t('style.label.justify'), JUSTIFY.map((j) => [j, t(`style.label.justify.${j}` as UiKey)]), lb.justify, (justify) => set({ justify }))}
+                ${range(t('style.label.maxWidth'), lb.maxWidth, 2, 40, 1, em, (maxWidth) => set({ maxWidth }))}
+                ${range(t('style.label.lineHeight'), lb.lineHeight, 0.8, 3, 0.1, em, (lineHeight) => set({ lineHeight }))}
+                ${range(t('style.label.letterSpacing'), lb.letterSpacing, 0, 1, 0.05, em, (letterSpacing) => set({ letterSpacing }))}
+                <div class="checks">${check(t('style.label.allowOverlap'), lb.allowOverlap, (allowOverlap) => set({ allowOverlap }))}</div>
+                <button class="outline reset" @click=${() => set({ ...DEFAULT_LABEL, text: lb.text, font: lb.font, bold: lb.bold, italic: lb.italic, size: lb.size, color: lb.color, opacity: lb.opacity, haloColor: lb.haloColor, haloWidth: lb.haloWidth, haloBlur: lb.haloBlur })}>
+                  ${t('style.label.placement.reset')}
+                </button>
+              </div>
+            </details>
+            <button class="outline remove-label" @click=${() => ed.setLayerLabel(l.id, null)}>${t('style.label.remove')}</button>`
+        : nothing}`;
+  }
+
+  /** Inserta un campo o una función en el texto de la etiqueta, donde está el cursor (o al final). */
+  private insertInLabel(l: LayerInfo, what: string, isField: boolean) {
+    const area = this.renderRoot.querySelector<HTMLTextAreaElement>('#label-text');
+    const text = area?.value ?? l.style.label?.text ?? '';
+    const focused = area && this.renderRoot instanceof ShadowRoot && this.renderRoot.activeElement === area;
+    const start = area && (focused || area.selectionStart || area.selectionEnd) ? area.selectionStart : text.length;
+    const end = area && (focused || area.selectionStart || area.selectionEnd) ? area.selectionEnd : text.length;
+    const before = text.slice(0, start);
+    // Dentro de unas llaves ya abiertas (p. ej. en los argumentos de una función) no se añaden otras
+    const inside = (before.match(/\{/g)?.length ?? 0) > (before.match(/\}/g)?.length ?? 0);
+    const piece = inside ? (isField ? innerRef(what) : what) : isField ? fieldRef(what) : `{${what}}`;
+    const next = before + piece + text.slice(end);
+    this.editor!.setLayerLabel(l.id, { text: next });
+    if (area) {
+      area.value = next;
+      const pos = start + piece.length;
+      area.focus();
+      area.setSelectionRange(pos, pos);
+    }
   }
 
   /** Campos que se pueden usar para colorear: cualquiera por categorías; con valores numéricos, por rangos. */

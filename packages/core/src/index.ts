@@ -39,6 +39,25 @@ export { Validator, checkFeature, sameGeometry, type ValidationTarget, type Feat
 export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';
 export { PART_COLOR, SELECTED_COLOR } from './map/renderer.js';
 export {
+  DEFAULT_LABEL,
+  LABEL_FONTS,
+  LABEL_FUNCTIONS,
+  LabelTemplateError,
+  evaluateLabel,
+  fieldRef,
+  labelExpression,
+  labelFields,
+  labelFontStack,
+  labelLayers,
+  labelTemplateError,
+  normalizeLabel,
+  type LabelFont,
+  type LabelJustify,
+  type LabelLinePlacement,
+  type LabelPosition,
+  type LabelStyle,
+} from './map/labels.js';
+export {
   PALETTES,
   RAMPS,
   OTHER_COLOR,
