@@ -124,7 +124,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | null;
+  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | { kind: 'processing' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -882,6 +882,7 @@ export class MapEditorElement extends LitElement {
         ${ed && this.dialog?.kind === 'paste'
           ? html`<me-paste-dialog .editor=${ed} .plan=${this.dialog.plan} @me-close-dialog=${() => (this.dialog = null)}></me-paste-dialog>`
           : nothing}
+        ${ed && this.dialog?.kind === 'processing' ? html`<me-processing-dialog .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-processing-dialog>` : nothing}
         ${ed && this.dialog?.kind === 'validation' ? html`<me-validation-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-validation-settings>` : nothing}
       </div>
       ${ed && this.issuesOpen
@@ -932,6 +933,7 @@ export class MapEditorElement extends LitElement {
                   @me-open-ogc=${() => (this.dialog = { kind: 'ogc' })}
                   @me-open-postgis=${() => (this.dialog = { kind: 'postgis' })}
                   @me-open-catalog=${() => (this.dialog = { kind: 'catalog' })}
+                  @me-open-processing=${() => (this.dialog = { kind: 'processing' })}
                 ></me-layer-panel>`
               : nothing}
             ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => (this.attrDismissed = true)}></me-attribute-panel>` : nothing}

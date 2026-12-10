@@ -43,7 +43,7 @@ function corridor(seqs: Pair[][], r: number, segments: number): PcPolygon[] {
 }
 
 /** Une muchas piezas por grupos (más rápido y estable que una sola unión enorme). */
-function unionAll(pieces: Array<PcPolygon | PcMultiPolygon>): PcMultiPolygon {
+export function unionAll(pieces: Array<PcPolygon | PcMultiPolygon>): PcMultiPolygon {
   let level = pieces.map((p) => p as PcMultiPolygon | PcPolygon);
   if (!level.length) return [];
   while (level.length > 1) {

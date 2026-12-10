@@ -511,6 +511,7 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title=${t('layers.ogc')} aria-label=${t('layers.ogc')} @click=${() => this.fire('me-open-ogc')}>${icons.cloud}</button>
           <button class="icon" title=${t('layers.postgis')} aria-label=${t('layers.postgis')} @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
           <button class="icon" title=${t('layers.catalog')} aria-label=${t('layers.catalog')} @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
+          <button class="icon" title=${t('process.title')} aria-label=${t('process.title')} @click=${() => this.fire('me-open-processing')}>${icons.toolbox}</button>
         </div>
         <input type="file" multiple accept=${SUPPORTED_EXTENSIONS.map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>

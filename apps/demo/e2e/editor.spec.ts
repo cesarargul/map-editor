@@ -1837,7 +1837,7 @@ test('PostGIS: guardar en la base de datos altas, cambios y bajas; conflictos y 
 test('panel de capas: un botón para cada forma de añadir capas', async ({ page }) => {
   await ready(page);
   const labels = await page.locator('me-layer-panel header .tools button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Añadir servicio WMTS', 'Servicio OGC API Features', 'Base de datos PostGIS', 'Catálogo de servicios']);
+  expect(labels).toEqual(['Nueva capa', 'Abrir archivos', 'Añadir servicio WMS', 'Añadir servicio WMTS', 'Servicio OGC API Features', 'Base de datos PostGIS', 'Catálogo de servicios', 'Procesos']);
   // «Abrir archivos» abre directamente el selector de ficheros
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('me-layer-panel button[aria-label="Abrir archivos"]').click()]);
   expect(chooser.isMultiple()).toBe(true);

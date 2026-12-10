@@ -2,7 +2,7 @@ import type { Feature, Geometry, MultiPolygon, Polygon, Position } from 'geojson
 import * as maplibregl from 'maplibre-gl';
 import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEvent, type StyleSpecification } from 'maplibre-gl';
 import { transformPosition } from './crs/crs.js';
-import { bbox, getSegments, linearParts, getVertex, getVertices, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
+import { bbox, getSegments, linearParts, getVertex, getVertices, inferGeometryKind, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
 import { memorySource, readFiles, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
 import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeature } from './map/renderer.js';
@@ -13,6 +13,21 @@ import { COMMANDS, type CommandContext, type CommandId, type CommandState } from
 import { isEmptyOps, type EditOps } from './edit/ops.js';
 import { acceptsGeometry, foldName, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
 import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
+import {
+  bufferLayer,
+  convexHullLayer,
+  dissolveLayer,
+  eliminatePolygons,
+  intersectLayers,
+  maskLayer,
+  ProcessCancelled,
+  unionLayers,
+  type EliminateMode,
+  type GeoprocessId,
+  type ProcessContext,
+  type ProcessLayer,
+  type ProcessOutput,
+} from './processing/geoprocessing.js';
 import { centerline } from './edit/centerline.js';
 import { mergePolygons } from './edit/merge.js';
 import { offsetLine } from './edit/offset.js';
@@ -45,7 +60,7 @@ import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, Laye
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
-import { getLocale, i18nEvents } from './i18n.js';
+import { formatNumber, getLocale, i18nEvents } from './i18n.js';
 import { computeFieldValue, type FieldCalcSource } from './table.js';
 import { buildDrops, buildLayerMesh, buildScene, layersWith3D, minZ, type BinaryDrops, type LayerMesh3D } from './view3d/scene.js';
 import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
@@ -130,6 +145,15 @@ export interface MapEditorOptions {
   /** Tipografías que se pueden elegir para las etiquetas (por defecto, `LABEL_FONTS`). */
   labelFonts?: LabelFont[];
 }
+
+/** Parámetros de `runGeoprocess`: capa de entrada (`input`), y según el proceso, la de superposición y sus opciones. */
+export type GeoprocessSpec =
+  | { id: 'buffer'; input: string; selectedOnly?: boolean; distance: number; segments?: number; dissolve?: boolean; name?: string }
+  | { id: 'clip' | 'difference' | 'intersection' | 'union' | 'symdifference'; input: string; overlay: string; selectedOnly?: boolean; overlaySelectedOnly?: boolean; name?: string }
+  | { id: 'dissolve'; input: string; selectedOnly?: boolean; fields?: string[]; separate?: boolean; name?: string }
+  | { id: 'convexhull'; input: string; selectedOnly?: boolean; all?: boolean; name?: string }
+  | { id: 'eliminate'; input: string; mode?: EliminateMode; selectedOnly?: never; name?: never };
+export type { GeoprocessId };
 
 /** Configura la URL del worker de MapLibre para todos los mapas de la página. */
 export function setMapLibreWorkerUrl(url: string): void {
@@ -1688,6 +1712,143 @@ export class MapEditor {
       label: tr('core.undo.buffer', { count: results.length }),
       add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
     });
+  }
+
+  // --- Geoprocesos sobre capas ----------------------------------------------------------------------
+
+  /** Entidades con geometría de una capa (solo las seleccionadas con `selectedOnly`). */
+  private processLayer(id: string, selectedOnly = false): ProcessLayer | null {
+    const layer = this.store.getLayer(id);
+    if (!layer) return null;
+    const selected = selectedOnly ? new Set(this.selection.filter((r) => r.layerId === id).map((r) => r.featureId)) : null;
+    const features = this.store
+      .getFeatures(id)
+      .filter((f) => f.geometry && f.status !== 'deleted' && (!selected || selected.has(f.id)))
+      .map((f) => ({ geometry: f.geometry!, properties: f.properties }));
+    return { fields: layer.fields, features };
+  }
+
+  /**
+   * Geoproceso sobre capas enteras (o sobre sus entidades seleccionadas), como las herramientas de
+   * geoproceso de QGIS. El resultado se guarda en una capa nueva en memoria con el CRS y la Z de la
+   * capa de entrada, salvo «eliminar», que funde los polígonos seleccionados con sus vecinos en la
+   * misma capa (se deshace de una vez). `signal` lo cancela y `onProgress` recibe la fracción hecha.
+   * Devuelve la capa creada (o, al eliminar, la capa modificada) y cuántas entidades tiene el
+   * resultado, o `null` si no se ha hecho (con un aviso) o se ha cancelado.
+   */
+  async runGeoprocess(spec: GeoprocessSpec, ctx: ProcessContext = {}): Promise<{ layer: LayerInfo; count: number; left?: number } | null> {
+    const warn = (key: CoreKey, params?: Record<string, string | number>) => {
+      this.message('warning', tr(key, params));
+      return null;
+    };
+    const layer = this.store.getLayer(spec.input);
+    if (!layer) return warn('core.layer.missing');
+    if (spec.id === 'eliminate') return this.eliminateSelected(layer, spec.mode ?? 'boundary', ctx);
+    const input = this.processLayer(layer.id, spec.selectedOnly);
+    if (!input?.features.length) return warn(spec.selectedOnly ? 'core.process.noSelected' : 'core.process.noFeatures', { layer: layer.name });
+    let overlay: ProcessLayer | null = null;
+    let overlayName = '';
+    if ('overlay' in spec) {
+      const ov = this.store.getLayer(spec.overlay);
+      if (!ov) return warn('core.layer.missing');
+      overlayName = ov.name;
+      overlay = this.processLayer(ov.id, spec.overlaySelectedOnly);
+      if (!overlay?.features.some((f) => f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')) return warn('core.process.overlayPolygons', { layer: ov.name });
+    }
+    const polygonsOnly = spec.id === 'union' || spec.id === 'symdifference';
+    if (polygonsOnly && !input.features.some((f) => f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')) return warn('core.process.inputPolygons', { layer: layer.name });
+    if (spec.id === 'buffer' && (!Number.isFinite(spec.distance) || spec.distance === 0)) return warn('core.distance.nonZero');
+    let out: ProcessOutput;
+    try {
+      switch (spec.id) {
+        case 'buffer':
+          out = await bufferLayer(input, { distance: spec.distance, ...(spec.segments ? { segments: spec.segments } : {}), dissolve: !!spec.dissolve }, ctx);
+          break;
+        case 'clip':
+        case 'difference':
+          out = await maskLayer(input, overlay!, spec.id === 'clip', ctx);
+          break;
+        case 'intersection':
+          out = await intersectLayers(input, overlay!, ctx);
+          break;
+        case 'union':
+        case 'symdifference':
+          out = await unionLayers(input, overlay!, spec.id === 'symdifference', ctx);
+          break;
+        case 'dissolve':
+          out = await dissolveLayer(input, { fields: spec.fields ?? [], separate: !!spec.separate, countField: tr('core.process.countField') }, ctx);
+          break;
+        case 'convexhull':
+          out = await convexHullLayer(input, { all: !!spec.all }, ctx);
+          break;
+      }
+    } catch (err) {
+      if (err instanceof ProcessCancelled) {
+        this.message('info', tr('core.process.cancelled'));
+        return null;
+      }
+      throw err;
+    }
+    ctx.onProgress?.(1);
+    if (!out.features.length) return warn('core.process.empty');
+    const zRule = { hasZ: layer.source.hasZ, memory: false, defaultZ: layer.defaultZ };
+    const features = out.features.map((f) => ({ geometry: resolveGeometryZ(f.geometry, zRule).geometry, properties: f.properties }));
+    const name =
+      spec.name?.trim() ||
+      tr(`core.process.layer.${spec.id}` as CoreKey, { layer: layer.name, overlay: overlayName, distance: spec.id === 'buffer' ? formatNumber(spec.distance) : '' });
+    const created = this.store.addLayer({
+      name,
+      source: { format: 'memory', crs: layer.source.crs, ...(layer.source.crsWkt ? { crsWkt: layer.source.crsWkt } : {}), hasZ: layer.source.hasZ },
+      fields: out.fields,
+      features,
+      geometryKind: inferGeometryKind(features.map((f) => f.geometry)),
+    });
+    this.setActiveLayer(created.id);
+    this.message('info', tr('core.process.done', { layer: created.name, count: features.length }));
+    return { layer: created, count: features.length };
+  }
+
+  /** «Eliminar polígonos seleccionados»: los funde con el vecino elegido, en la misma capa y en un solo paso. */
+  private async eliminateSelected(layer: LayerInfo, mode: EliminateMode, ctx: ProcessContext): Promise<{ layer: LayerInfo; count: number; left?: number } | null> {
+    if (!layer.editable || !layer.visible) {
+      this.message('warning', tr('core.layer.lockedOrHidden', { layer: layer.name }));
+      return null;
+    }
+    const selected = new Set(this.selection.filter((r) => r.layerId === layer.id).map((r) => r.featureId));
+    const feats = this.store.getFeatures(layer.id).filter((f) => f.geometry && f.status !== 'deleted');
+    const remove = feats.filter((f) => selected.has(f.id) && (f.geometry!.type === 'Polygon' || f.geometry!.type === 'MultiPolygon'));
+    if (!remove.length) {
+      this.message('warning', tr('core.process.eliminate.select', { layer: layer.name }));
+      return null;
+    }
+    const keep = feats.filter((f) => !selected.has(f.id));
+    let res: Awaited<ReturnType<typeof eliminatePolygons>>;
+    try {
+      res = await eliminatePolygons(
+        keep.map((f) => ({ id: f.id, geometry: f.geometry! })),
+        remove.map((f) => ({ id: f.id, geometry: f.geometry! })),
+        mode,
+        ctx,
+      );
+    } catch (err) {
+      if (err instanceof ProcessCancelled) {
+        this.message('info', tr('core.process.cancelled'));
+        return null;
+      }
+      throw err;
+    }
+    ctx.onProgress?.(1);
+    if (!res.merged.length) {
+      this.message('warning', tr('core.process.eliminate.none'));
+      return null;
+    }
+    this.applyEdit({
+      label: tr('core.undo.eliminate', { count: res.merged.length }),
+      update: [...res.updated].map(([featureId, geometry]) => ({ layerId: layer.id, featureId, geometry })),
+      remove: res.merged.map((featureId) => ({ layerId: layer.id, featureId })),
+    });
+    this.message(res.left.length ? 'warning' : 'info', tr(res.left.length ? 'core.process.eliminate.partial' : 'core.process.eliminate.done', { count: res.merged.length, left: res.left.length }));
+    return { layer: this.store.getLayer(layer.id)!, count: res.merged.length, left: res.left.length };
   }
 
   /** Por qué no se pueden generar los ejes de la selección (o `null` si se puede). */
