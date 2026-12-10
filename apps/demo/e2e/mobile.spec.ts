@@ -976,3 +976,91 @@ test('móvil: vista 3D con relieve, ajustes y vuelta al mapa plano', async ({ pa
   await expect(page.locator('map-editor')).toContainText('sin memoria gráfica');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('móvil: tabla con búsqueda, orden por columnas, filtro por la vista, seleccionar filas y calcular campo', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const fields = [
+      { name: 'codigo', type: 'string' as const },
+      { name: 'material', type: 'string' as const },
+      { name: 'diametro', type: 'number' as const },
+      { name: 'longitud', type: 'number' as const },
+    ];
+    const layer = window.editor.createLayer('tuberias', 'LineString', { fields });
+    const rows: Array<[string, string, number, number]> = [
+      ['T-10', 'PEAD', 110, 0.001],
+      ['T-2', 'Fundición', 300, 0.002],
+      ['T-3', 'PEAD', 90, 0.003],
+      ['T-4', 'PEAD', 160, 0.004],
+    ];
+    window.editor.store.transact('prueba', (tx) => {
+      for (const [codigo, material, diametro, d] of rows) tx.add(layer.id, { type: 'LineString', coordinates: [[-3.7, 40.2], [-3.7 + d, 40.2]] }, { codigo, material, diametro, longitud: null });
+    });
+  });
+  await page.locator('map-editor button', { hasText: 'Tabla' }).tap();
+  const table = page.locator('me-attribute-table');
+  const vp = page.viewportSize()!.width;
+  // Los controles de la cabecera caben en la pantalla
+  for (const b of await table.locator('header button, header select, header input').all()) {
+    const box = (await b.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(vp);
+  }
+  const column = (i: number) => table.locator('tbody tr').evaluateAll((trs, i) => trs.map((tr) => tr.children[i]!.textContent!.trim()), i);
+
+  // Orden: ascendente, descendente y sin orden; el texto en orden natural (T-2 antes que T-10)
+  await table.getByRole('button', { name: /^diametro/ }).tap();
+  expect(await column(3)).toEqual(['90', '110', '160', '300']);
+  await expect(table.locator('th[aria-sort="ascending"]')).toHaveCount(1);
+  await table.getByRole('button', { name: /^diametro/ }).tap();
+  expect(await column(3)).toEqual(['300', '160', '110', '90']);
+  await table.getByRole('button', { name: /^diametro/ }).tap();
+  await table.getByRole('button', { name: /^codigo/ }).tap();
+  expect(await column(1)).toEqual(['T-2', 'T-3', 'T-4', 'T-10']);
+
+  // Búsqueda sin acentos ni mayúsculas, y borrar la búsqueda
+  const search = table.getByRole('searchbox', { name: 'Buscar en la tabla' });
+  await search.fill('fundicion');
+  expect(await column(1)).toEqual(['T-2']);
+  await expect(table.getByRole('status')).toHaveText('1 filas');
+  await table.getByRole('button', { name: 'Borrar la búsqueda' }).tap();
+  await expect(table.locator('tbody tr')).toHaveCount(4);
+
+  // Calcular la longitud en todas las filas, en un solo paso de deshacer
+  await table.getByRole('button', { name: 'Calcular campo' }).tap();
+  const calc = table.getByRole('group', { name: 'Dar valor a un campo en varias filas a la vez' });
+  await expect(calc).toBeVisible();
+  await calc.getByLabel('Campo', { exact: true }).selectOption('longitud');
+  await calc.getByLabel('Valor', { exact: true }).selectOption('length');
+  await calc.getByLabel('Decimales', { exact: true }).fill('0');
+  await calc.getByLabel('Decimales', { exact: true }).dispatchEvent('change');
+  await calc.getByLabel('En', { exact: true }).selectOption('rows');
+  await calc.getByRole('button', { name: 'Aplicar a 4' }).tap();
+  await expect(calc).toBeHidden();
+  const lengths = () => page.evaluate(() => window.editor.store.getFeatures(window.editor.getActiveLayerId()!).map((f) => f.properties['longitud']));
+  expect(await lengths()).toEqual([85, 170, 255, 340]);
+  await page.evaluate(() => window.editor.undo());
+  expect(await lengths()).toEqual([null, null, null, null]);
+
+  // Buscar «PEAD», seleccionar esas filas y darles un valor fijo
+  await search.fill('pead');
+  await table.getByRole('button', { name: 'Seleccionar filas' }).tap();
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(3);
+  await table.getByRole('button', { name: 'Calcular campo' }).tap();
+  await calc.getByLabel('Campo', { exact: true }).selectOption('material');
+  await calc.getByLabel('Valor', { exact: true }).selectOption('value');
+  await calc.locator('label', { hasText: 'Nuevo valor' }).locator('input').fill('PE100');
+  await calc.locator('label', { hasText: 'Nuevo valor' }).locator('input').dispatchEvent('change');
+  await expect(calc.getByLabel('En', { exact: true })).toHaveValue('selected');
+  await calc.getByRole('button', { name: 'Aplicar a 3' }).tap();
+  expect(await page.evaluate(() => window.editor.store.getFeatures(window.editor.getActiveLayerId()!).map((f) => f.properties['material']))).toEqual(['PE100', 'Fundición', 'PE100', 'PE100']);
+
+  // Filtro «En la vista del mapa»: sigue al mapa
+  await table.getByRole('button', { name: 'Borrar la búsqueda' }).tap();
+  await table.getByLabel('Filtro').selectOption('extent');
+  await page.evaluate(() => void window.editor.map.jumpTo({ center: [2.17, 41.38], zoom: 14 }));
+  await expect(table.locator('tbody tr')).toHaveCount(0);
+  await page.evaluate(() => void window.editor.map.jumpTo({ center: [-3.7, 40.2], zoom: 14 }));
+  await expect(table.locator('tbody tr')).toHaveCount(4);
+});

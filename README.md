@@ -20,6 +20,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Round trip without losses:** the original CRS (e.g. ETRS89 / UTM 30N) and the Z coordinate are kept; UTM is inferred when a file declares no CRS. Download the whole layer or only the changes, in the same or another format and CRS.
 - **Change tracking** per feature (new / modified / deleted), unlimited undo/redo and **autosave** in the browser (IndexedDB): layers, changes, undo history and map view are recovered when the page is reopened.
 - **Editing:** select (click, Shift, rectangle), draw points, lines and polygons, edit vertices, move, delete, attributes (form, table and fields), vertex table with editable coordinates.
+- **Attribute table:** search, sort by any column, filter by selection, changes or map view, select the rows shown and calculate a field in many rows at once (fixed value, another field, length, area, Z or vertex count).
 - **Geometry tools:** reverse, continue and split lines, rotate, scale, merge, cut polygons, parallel offset, buffer, polygon centerlines, copy and paste between layers with attribute mapping, distance and bearing input while drawing, measure.
 - **Snapping** to vertices, endpoints, edges, midpoints and intersections, with a configurable matrix of source and target layers. In 3D, new vertices inherit or interpolate the Z of what they snap to, and crossings in plan that do not match in elevation are flagged.
 - **Geometry validation** with an issues panel, automatic fixes and XY and Z tolerances.
@@ -193,6 +194,18 @@ While drawing a line or polygon, the bottom bar has **Distance** (metres from th
 - When snapping to a feature with elevation, the new vertex inherits its Z (or interpolates it along an edge).
 - Otherwise it **continues at the elevation of the previous vertex**. With no snap at all, the layer's **Default Z** is used (set in the layers panel for 3D layers).
 - A **new** 2D layer that snaps to features with elevation becomes 3D; a 2D layer **from a file** discards the elevation (with a warning).
+
+### Attribute table
+
+The **Table** button opens the attributes of the active layer, 100 rows per page. Double-click (or double-tap) a cell to edit it; click a row to select the feature and double-click it to zoom to it.
+
+- **Search:** the box finds rows with any value containing the text, ignoring case and accents (`fundicion` finds *Fundición*).
+- **Sort:** tap a column header to sort ascending, again for descending, and a third time to go back to the original order. Numbers sort as numbers, text in natural order (*T-2* before *T-10*), and empty values always go last.
+- **Filter:** all rows, the selected ones, the ones with changes, or the ones **in the map view** (the table follows the map while you move it).
+- **Select rows** selects on the map every row shown with the current filter and search, on every page.
+- **Calculate field** sets a field in the selected features or in every row shown, in a single undo step. The value can be fixed, copied from another field, or measured from the geometry: length of lines or perimeter of polygons (m), area (m²), minimum or maximum Z, or number of vertices, with the chosen number of decimals. Values are converted to the field type; those that do not fit are left empty.
+
+From code: `editor.calculateField(layerId, featureIds, 'longitud', { kind: 'length' }, { decimals: 2 })` returns how many features changed. The helpers `searchRows`, `sortRows`, `intersectsBounds` and `computeFieldValue` are exported too.
 
 ### Vertex table
 
