@@ -5,7 +5,7 @@ import { transformPosition } from './crs/crs.js';
 import { bbox, getSegments, linearParts, getVertex, getVertices, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
 import { memorySource, readFiles, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
-import { FID, OVERLAY_SOURCE, Renderer, sourceId, toRenderFeature } from './map/renderer.js';
+import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeature } from './map/renderer.js';
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
@@ -44,6 +44,8 @@ import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
 import { getLocale, i18nEvents } from './i18n.js';
+import { buildScene, layersWith3D } from './view3d/scene.js';
+import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
 import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
 
 /** Colocación de las capas cargadas: por tipo de geometría o en el orden de carga. */
@@ -110,6 +112,8 @@ export interface MapEditorOptions {
   layerOrder?: LayerOrderMode;
   /** Buscador de lugares: servicios que consulta (por defecto los tres) y sus direcciones. */
   search?: SearchOptions;
+  /** Vista 3D: relieve, exageración, líneas verticales y teselas de elevación. */
+  view3d?: Partial<View3DSettings>;
   /**
    * URL del worker de MapLibre (`maplibre-gl/dist/maplibre-gl-worker.mjs`). Necesaria cuando la
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
@@ -186,6 +190,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'feature-info': { lngLat: Position | null; loading: boolean; results: FeatureInfoResult[]; catastro?: CatastroInfo | null };
   /** Lugar mostrado en el mapa con el buscador (`null` al quitarlo). */
   'search-result-changed': { result: SearchResult | null };
+  /** Vista 3D activada o desactivada, o cambiado su ajuste. */
+  'view3d-changed': { enabled: boolean; settings: View3DSettings };
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -306,6 +312,27 @@ export class MapEditor {
     this.tool = this.tools.select;
 
     this.bindStore();
+    this.view3d = new View3D(this.map, normalizeView3DSettings(options.view3d));
+    // Vista 3D: se redibuja con los cambios de entidades, capas y selección
+    for (const ev of ['features-changed', 'layers-changed', 'selection-changed'] as const) this.disposers.push(this.events.on(ev, () => this.schedule3D()));
+    // Las líneas verticales necesitan el terreno cargado bajo cada punto
+    // y, con relieve, su altura cambia al llegar teselas más detalladas: al terminar de cargar se
+    // comprueba el suelo bajo unos cuantos puntos y, si ha cambiado, se redibuja
+    let groundTimer: ReturnType<typeof setTimeout> | null = null;
+    const checkGround = () => {
+      groundTimer = null;
+      if (this.view3d.isActive() && this.groundSignature() !== this.groundSig) this.schedule3D();
+    };
+    const onTerrainData = (e: { sourceId?: string; tile?: unknown }) => {
+      if (e.sourceId === TERRAIN_SOURCE && e.tile && !groundTimer) groundTimer = setTimeout(checkGround, 250);
+    };
+    this.map.on('sourcedata', onTerrainData);
+    this.map.on('idle', checkGround);
+    this.disposers.push(() => {
+      this.map.off('sourcedata', onTerrainData);
+      this.map.off('idle', checkGround);
+      if (groundTimer) clearTimeout(groundTimer);
+    });
     // Al cambiar de idioma: incidencias, herramientas y acciones con los textos nuevos
     this.disposers.push(
       i18nEvents.on('locale-changed', () => {
@@ -876,6 +903,87 @@ export class MapEditor {
       this.message('info', tr(existing ? 'core.catastro.parcelExists' : 'core.catastro.parcelAdded', { rc: parcelRc(rc), layer: name }));
       return ref;
     });
+  }
+
+  // --- Vista 3D --------------------------------------------------------------------------------
+
+  private readonly view3d: View3D;
+  private view3dTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Vista 3D activa. */
+  is3DView(): boolean {
+    return this.view3d.isActive();
+  }
+
+  get3DSettings(): View3DSettings {
+    return this.view3d.getSettings();
+  }
+
+  /**
+   * Activa o desactiva la vista 3D: relieve del terreno, mapa inclinado y capas con Z dibujadas a su
+   * cota (deck.gl, que se carga la primera vez). Devuelve si ha quedado activa.
+   */
+  async set3DView(on: boolean): Promise<boolean> {
+    if (on === this.view3d.isActive()) return on;
+    if (!on) {
+      this.view3d.disable();
+      this.renderer.setDimmed(new Set());
+      this.events.emit('view3d-changed', { enabled: false, settings: this.view3d.getSettings() });
+      return false;
+    }
+    try {
+      await this.withBusy(tr('core.busy.view3d'), () => this.view3d.enable());
+    } catch (err) {
+      this.message('error', err instanceof Error && err.message === 'webgl2' ? tr('core.view3d.noWebgl') : tr('core.view3d.loadError', { error: err instanceof Error ? err.message : String(err) }));
+      return false;
+    }
+    this.refresh3D();
+    if (!layersWith3D(this.store.getLayers()).length) this.message('info', tr('core.view3d.noZLayers'));
+    this.events.emit('view3d-changed', { enabled: true, settings: this.view3d.getSettings() });
+    return true;
+  }
+
+  /** Cambia el ajuste de la vista 3D (relieve, exageración, líneas verticales, teselas de elevación). */
+  set3DSettings(settings: Partial<View3DSettings>): void {
+    this.view3d.update(normalizeView3DSettings(settings, this.view3d.getSettings()));
+    this.refresh3D();
+    this.events.emit('view3d-changed', { enabled: this.view3d.isActive(), settings: this.view3d.getSettings() });
+  }
+
+  private schedule3D(): void {
+    if (!this.view3d.isActive() || this.view3dTimer) return;
+    this.view3dTimer = setTimeout(() => {
+      this.view3dTimer = null;
+      this.refresh3D();
+    }, 60);
+  }
+
+  /** Vuelve a dibujar las capas con Z en 3D. */
+  private refresh3D(): void {
+    if (!this.view3d.isActive()) return;
+    const st = this.view3d.getSettings();
+    const items = layersWith3D(this.store.getLayers()).map((layer) => ({ layer, features: this.store.getFeatures(layer.id) }));
+    this.renderer.setDimmed(new Set(items.map((i) => i.layer.id)));
+    const scene = buildScene(items, {
+      terrain: st.terrain,
+      exaggeration: st.exaggeration,
+      dropLines: st.dropLines,
+      ground: (lng, lat) => this.view3d.groundAt(lng, lat),
+      selected: new Set(this.selection.map((r) => `${r.layerId}/${r.featureId}`)),
+      selectedColor: SELECTED_COLOR,
+    });
+    this.view3d.render(scene);
+    // Muestra de puntos para saber si el suelo cambia al cargar el relieve
+    const step = Math.max(1, Math.floor(scene.drops.length / 16));
+    this.groundSamples = st.terrain && st.dropLines ? [...scene.drops.filter((_, i) => i % step === 0).map((d) => d.to), ...(scene.pendingGround ? scene.points.slice(0, 4).map((p) => p.position) : [])].slice(0, 20) : [];
+    this.groundSig = this.groundSignature();
+  }
+
+  private groundSamples: Position[] = [];
+  private groundSig = '';
+
+  private groundSignature(): string {
+    return this.groundSamples.map((p) => this.view3d.groundAt(p[0]!, p[1]!)?.toFixed(1) ?? '-').join(',');
   }
 
   // --- Buscador de lugares ------------------------------------------------------------------------
@@ -2136,6 +2244,8 @@ export class MapEditor {
       for (const r of this.selection) this.setFeatureState(r, { selected: true });
       this.renderIssues();
       this.redraw();
+      this.view3d.styleChanged();
+      this.schedule3D();
     });
     this.map.setStyle(this.styleFor(id), { diff: false });
     this.events.emit('basemap-changed', { id });
@@ -2227,6 +2337,7 @@ export class MapEditor {
     void this.autosaver?.flush();
     this.autosaver?.dispose();
     this.tool.deactivate();
+    if (this.view3dTimer) clearTimeout(this.view3dTimer);
     this.disposers.forEach((d) => d());
     this.events.removeAllListeners();
     this.store.events.removeAllListeners();

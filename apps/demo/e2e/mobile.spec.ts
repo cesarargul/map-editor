@@ -1,5 +1,6 @@
 import { devices, expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 
 const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
 test.use(pixel);
@@ -871,4 +872,94 @@ test('móvil: buscador de lugares (CartoCiudad, NGBE, Nominatim, coordenadas y r
   expect(await page.evaluate(() => window.editor.getSearchResult())).toBeNull();
   await search.getByRole('button', { name: 'Cerrar el buscador' }).tap();
   await expect(search.getByRole('button', { name: 'Buscar un lugar' })).toBeVisible();
+});
+
+/** PNG de 256×256 de un solo color (para simular las teselas de relieve «terrarium») */
+function solidPng(r: number, g: number, b: number): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const x of buf) c = crcTable[(c ^ x) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(256, 0);
+  ihdr.writeUInt32BE(256, 4);
+  ihdr[8] = 8; // bits por canal
+  ihdr[9] = 2; // RGB
+  const row = Buffer.alloc(1 + 256 * 3);
+  for (let i = 0; i < 256; i++) row.set([r, g, b], 1 + i * 3);
+  const raw = Buffer.concat(Array.from({ length: 256 }, () => row));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('móvil: vista 3D con relieve, ajustes y vuelta al mapa plano', async ({ page }) => {
+  // Relieve simulado: 650 m en todas partes (terrarium: (R·256 + G + B/256) − 32768)
+  const tile = solidPng(130, 138, 0);
+  await page.context().route('https://s3.amazonaws.com/elevation-tiles-prod/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: tile, headers: { 'access-control-allow-origin': '*' } }));
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+
+  const view = page.locator('me-view3d');
+  const toggle = view.getByRole('button', { name: '3D', exact: true });
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForFunction(() => window.editor.is3DView() && window.editor.map.getPitch() > 30, undefined, { timeout: 20_000 });
+  await page.waitForFunction(() => !!window.editor.map.getLayer('deck-layer-group-last'));
+  const state = await page.evaluate(() => ({ terrain: window.editor.map.getTerrain(), source: !!window.editor.map.getSource('me-terrain') }));
+  expect(state.terrain).toMatchObject({ source: 'me-terrain', exaggeration: 1 });
+  expect(state.source).toBe(true);
+  // El relieve simulado llega al mapa
+  await page.waitForFunction(() => {
+    const c = window.editor.map.getCenter();
+    const h = window.editor.map.queryTerrainElevation(c);
+    return h != null && Math.abs(h - 650) < 1;
+  }, undefined, { timeout: 20_000 });
+
+  // Botones dentro de la pantalla
+  const vp = page.viewportSize()!;
+  const inside = async (loc: ReturnType<typeof page.locator>) => {
+    const box = (await loc.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+  };
+  await inside(toggle);
+
+  // Ajustes: exageración vertical, sin relieve y sin líneas verticales
+  const gear = view.getByRole('button', { name: 'Ajustes de la vista 3D' });
+  await gear.tap();
+  const settings = view.getByRole('group', { name: 'Ajustes de la vista 3D' });
+  await expect(settings).toBeVisible();
+  await inside(settings);
+  await settings.locator('select').selectOption('2');
+  await page.waitForFunction(() => window.editor.map.getTerrain()?.exaggeration === 2);
+  expect(await page.evaluate(() => window.editor.get3DSettings().exaggeration)).toBe(2);
+  await settings.getByLabel('Relieve del terreno').tap();
+  await page.waitForFunction(() => !window.editor.map.getTerrain());
+  await expect(settings).toContainText('la Z se mide desde la cota mínima');
+  await settings.getByLabel('Líneas verticales hasta el suelo').tap();
+  expect(await page.evaluate(() => window.editor.get3DSettings())).toMatchObject({ terrain: false, dropLines: false, exaggeration: 2 });
+
+  // Volver al mapa plano
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await page.waitForFunction(() => !window.editor.is3DView() && window.editor.map.getPitch() === 0, undefined, { timeout: 20_000 });
+  expect(await page.evaluate(() => ({ terrain: window.editor.map.getTerrain(), deck: !!window.editor.map.getLayer('deck-layer-group-last') }))).toEqual({ terrain: null, deck: false });
+  await expect(gear).toBeHidden();
 });

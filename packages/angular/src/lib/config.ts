@@ -23,6 +23,9 @@ export interface MapEditorConfig {
   layerOrder?: LayerOrderMode;
   /** Servicios del buscador de lugares (por defecto `cartociudad`, `ngbe` y `nominatim`). */
   searchSources?: SearchProvider[];
+  /** Teselas de elevación de la vista 3D (plantilla `{z}/{x}/{y}`) y su codificación. */
+  terrainUrl?: string;
+  terrainEncoding?: 'terrarium' | 'mapbox';
   /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
   lang?: string;
 }

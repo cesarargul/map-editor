@@ -36,8 +36,12 @@ const POINT: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['P
 /** Patrón de trazo en múltiplos del grosor (con extremos redondeados, que alargan cada trazo medio grosor por lado). */
 const DASH: Record<LineDash, number[] | undefined> = { solid: undefined, dashed: [2, 3], dotted: [0, 2], dashdot: [3, 3, 0, 3] };
 
-/** Propiedades de pintado de las capas de MapLibre de una capa del editor según su estilo. */
-export function layerPaint(style: LayerStyle) {
+/**
+ * Propiedades de pintado de las capas de MapLibre de una capa del editor según su estilo. `dim`
+ * multiplica las opacidades (en la vista 3D, la «sombra» en el suelo de las capas con Z).
+ */
+export function layerPaint(base: LayerStyle, dim = 1) {
+  const style = dim === 1 ? base : { ...base, opacity: base.opacity * dim, fillOpacity: base.fillOpacity * dim };
   const selected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
   const hover: ExpressionSpecification = ['boolean', ['feature-state', 'hover'], false];
   const w = style.lineWidth;
@@ -199,7 +203,7 @@ export class Renderer {
     const ids = renderLayerIds(layer.id);
     const before = this.firstOverlayLayer();
     const vis = layer.visible ? 'visible' : 'none';
-    const paint = layerPaint(layer.style);
+    const paint = layerPaint(layer.style, this.dimFor(layer.id));
     if (!map.getLayer(ids.fill)) {
       map.addLayer(
         {
@@ -259,13 +263,28 @@ export class Renderer {
     if (this.map.getSource(sourceId(layerId))) this.map.removeSource(sourceId(layerId));
   }
 
+  /** Capas atenuadas (vista 3D: su versión en el suelo). */
+  private dimmed = new Set<string>();
+
+  private dimFor(layerId: string): number {
+    return this.dimmed.has(layerId) ? 0.3 : 1;
+  }
+
+  /** Atenúa estas capas (y quita la atenuación de las demás). */
+  setDimmed(ids: ReadonlySet<string>): void {
+    const changed = new Set([...ids, ...this.dimmed].filter((id) => ids.has(id) !== this.dimmed.has(id)));
+    if (!changed.size) return;
+    this.dimmed = new Set(ids);
+    for (const layer of this.store.getLayers()) if (changed.has(layer.id)) this.applyStyle(layer);
+  }
+
   applyStyle(layer: LayerInfo): void {
     const map = this.map;
     const ids = renderLayerIds(layer.id);
     if (!map.getLayer(ids.line)) return this.ensureLayer(layer);
     const vis = layer.visible ? 'visible' : 'none';
     for (const id of Object.values(ids)) map.setLayoutProperty(id, 'visibility', vis);
-    const paint = layerPaint(layer.style);
+    const paint = layerPaint(layer.style, this.dimFor(layer.id));
     for (const key of Object.keys(paint) as Array<keyof typeof paint>) {
       for (const [prop, value] of Object.entries(paint[key])) map.setPaintProperty(ids[key], prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
     }
