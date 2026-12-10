@@ -338,9 +338,18 @@ export class MapEditor {
     };
     this.map.on('sourcedata', onTerrainData);
     this.map.on('idle', checkGround);
+    // Si el dispositivo se queda sin memoria gráfica, el navegador pierde el contexto WebGL: se vuelve
+    // al mapa plano (MapLibre lo recupera solo; deck.gl y el relieve, no) y se avisa
+    const onContextLost = () => {
+      if (!this.view3d.isActive()) return;
+      void this.set3DView(false);
+      this.message('error', tr('core.view3d.contextLost'));
+    };
+    this.map.on('webglcontextlost', onContextLost);
     this.disposers.push(() => {
       this.map.off('sourcedata', onTerrainData);
       this.map.off('idle', checkGround);
+      this.map.off('webglcontextlost', onContextLost);
       if (groundTimer) clearTimeout(groundTimer);
     });
     // Al cambiar de idioma: incidencias, herramientas y acciones con los textos nuevos

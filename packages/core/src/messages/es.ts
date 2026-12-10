@@ -351,6 +351,7 @@ export const es = {
   "core.vertex.notNumber": "El valor no es un número válido.",
   "core.vertex.outOfRange": "Las coordenadas quedan fuera de rango.",
   "core.vertex.tooFew": "No se puede borrar: la geometría quedaría con muy pocos vértices.",
+  "core.view3d.contextLost": "El dispositivo se ha quedado sin memoria gráfica y se ha vuelto al mapa plano. Prueba la vista 3D sin relieve o con menos capas visibles.",
   "core.view3d.loadError": "No se ha podido cargar la vista 3D: {error}",
   "core.view3d.noWebgl": "Este navegador no admite la vista 3D (necesita WebGL 2).",
   "core.view3d.noZLayers": "No hay capas visibles con Z: se ven pegadas al terreno. Las capas 3D se dibujan a su cota.",
