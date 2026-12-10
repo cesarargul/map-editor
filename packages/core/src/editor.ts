@@ -13,21 +13,11 @@ import { COMMANDS, type CommandContext, type CommandId, type CommandState } from
 import { isEmptyOps, type EditOps } from './edit/ops.js';
 import { acceptsGeometry, foldName, mapProperties, planPaste, type ClipboardData, type PastePlan } from './edit/clipboard.js';
 import { bufferDissolved, bufferGeometry } from './edit/buffer.js';
-import {
-  bufferLayer,
-  convexHullLayer,
-  dissolveLayer,
-  eliminatePolygons,
-  intersectLayers,
-  maskLayer,
-  ProcessCancelled,
-  unionLayers,
-  type EliminateMode,
-  type GeoprocessId,
-  type ProcessContext,
-  type ProcessLayer,
-  type ProcessOutput,
-} from './processing/geoprocessing.js';
+import { eliminatePolygons, ProcessCancelled, type EliminateMode, type ProcessContext, type ProcessLayer } from './processing/geoprocessing.js';
+import { algorithmTitle, getAlgorithm, paramLabel, type AlgorithmResult, type ParamDef, type SelectionMethod } from './processing/algorithms.js';
+import type { ProcessReport } from './processing/analysis.js';
+import { familyOf } from './processing/geom.js';
+import { resolveCrs } from './crs/crs.js';
 import { centerline } from './edit/centerline.js';
 import { mergePolygons } from './edit/merge.js';
 import { offsetLine } from './edit/offset.js';
@@ -146,14 +136,19 @@ export interface MapEditorOptions {
   labelFonts?: LabelFont[];
 }
 
-/** Parámetros de `runGeoprocess`: capa de entrada (`input`), y según el proceso, la de superposición y sus opciones. */
-export type GeoprocessSpec =
-  | { id: 'buffer'; input: string; selectedOnly?: boolean; distance: number; segments?: number; dissolve?: boolean; name?: string }
-  | { id: 'clip' | 'difference' | 'intersection' | 'union' | 'symdifference'; input: string; overlay: string; selectedOnly?: boolean; overlaySelectedOnly?: boolean; name?: string }
-  | { id: 'dissolve'; input: string; selectedOnly?: boolean; fields?: string[]; separate?: boolean; name?: string }
-  | { id: 'convexhull'; input: string; selectedOnly?: boolean; all?: boolean; name?: string }
-  | { id: 'eliminate'; input: string; mode?: EliminateMode; selectedOnly?: never; name?: never };
-export type { GeoprocessId };
+/**
+ * Valor de un parámetro de `runProcess`: una capa es su id (o `{ layer, selectedOnly }` para usar
+ * solo lo seleccionado); una extensión, `'view'` (la vista del mapa), el id de una capa o
+ * [oeste, sur, este, norte] en lon/lat; el resto, número, texto, booleano o lista.
+ */
+export type ProcessParamValue = string | number | boolean | null | undefined | string[] | { layer: string; selectedOnly?: boolean } | Array<string | { layer: string; selectedOnly?: boolean }> | [number, number, number, number];
+
+/** Resultado de `runProcess`. */
+export type ProcessRunResult =
+  | { kind: 'layers'; layers: LayerInfo[]; count: number }
+  | { kind: 'selection'; count: number }
+  | { kind: 'report'; report: ProcessReport; title: string }
+  | { kind: 'edit'; layer: LayerInfo; count: number; left: number };
 
 /** Configura la URL del worker de MapLibre para todos los mapas de la página. */
 export function setMapLibreWorkerUrl(url: string): void {
@@ -1716,7 +1711,7 @@ export class MapEditor {
 
   // --- Geoprocesos sobre capas ----------------------------------------------------------------------
 
-  /** Entidades con geometría de una capa (solo las seleccionadas con `selectedOnly`). */
+  /** Entidades con geometría de una capa (solo las seleccionadas con `selectedOnly`), con su id, nombre y CRS. */
   private processLayer(id: string, selectedOnly = false): ProcessLayer | null {
     const layer = this.store.getLayer(id);
     if (!layer) return null;
@@ -1724,88 +1719,178 @@ export class MapEditor {
     const features = this.store
       .getFeatures(id)
       .filter((f) => f.geometry && f.status !== 'deleted' && (!selected || selected.has(f.id)))
-      .map((f) => ({ geometry: f.geometry!, properties: f.properties }));
-    return { fields: layer.fields, features };
+      .map((f) => ({ id: f.id, geometry: f.geometry!, properties: f.properties }));
+    let crs = 'EPSG:4326';
+    try {
+      crs = resolveCrs(layer.source.crsWkt ?? layer.source.crs);
+    } catch {
+      // CRS desconocido: las coordenadas se dan en lon/lat
+    }
+    return { id, name: layer.name, crs, fields: layer.fields, features };
   }
 
   /**
-   * Geoproceso sobre capas enteras (o sobre sus entidades seleccionadas), como las herramientas de
-   * geoproceso de QGIS. El resultado se guarda en una capa nueva en memoria con el CRS y la Z de la
-   * capa de entrada, salvo «eliminar», que funde los polígonos seleccionados con sus vecinos en la
-   * misma capa (se deshace de una vez). `signal` lo cancela y `onProgress` recibe la fracción hecha.
-   * Devuelve la capa creada (o, al eliminar, la capa modificada) y cuántas entidades tiene el
-   * resultado, o `null` si no se ha hecho (con un aviso) o se ha cancelado.
+   * Ejecuta un algoritmo de la caja de procesos (`ALGORITHMS`, como los de QGIS) con los valores de
+   * sus parámetros (`ProcessParamValue`, por nombre de parámetro; los que faltan toman el valor
+   * por defecto). Según el algoritmo, crea capas nuevas en memoria (con el CRS y la Z de la capa de
+   * entrada), cambia la selección, devuelve un informe o edita la capa en su sitio («eliminar», que
+   * se deshace de una vez). `signal` lo cancela, `onProgress` recibe la fracción hecha y `name` da
+   * nombre a la capa creada. Devuelve `null` si no se ha hecho (con un aviso) o se ha cancelado.
    */
-  async runGeoprocess(spec: GeoprocessSpec, ctx: ProcessContext = {}): Promise<{ layer: LayerInfo; count: number; left?: number } | null> {
+  async runProcess(id: string, values: Record<string, ProcessParamValue>, ctx: ProcessContext & { name?: string } = {}): Promise<ProcessRunResult | null> {
     const warn = (key: CoreKey, params?: Record<string, string | number>) => {
       this.message('warning', tr(key, params));
       return null;
     };
-    const layer = this.store.getLayer(spec.input);
-    if (!layer) return warn('core.layer.missing');
-    if (spec.id === 'eliminate') return this.eliminateSelected(layer, spec.mode ?? 'boundary', ctx);
-    const input = this.processLayer(layer.id, spec.selectedOnly);
-    if (!input?.features.length) return warn(spec.selectedOnly ? 'core.process.noSelected' : 'core.process.noFeatures', { layer: layer.name });
-    let overlay: ProcessLayer | null = null;
-    let overlayName = '';
-    if ('overlay' in spec) {
-      const ov = this.store.getLayer(spec.overlay);
-      if (!ov) return warn('core.layer.missing');
-      overlayName = ov.name;
-      overlay = this.processLayer(ov.id, spec.overlaySelectedOnly);
-      if (!overlay?.features.some((f) => f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')) return warn('core.process.overlayPolygons', { layer: ov.name });
-    }
-    const polygonsOnly = spec.id === 'union' || spec.id === 'symdifference';
-    if (polygonsOnly && !input.features.some((f) => f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')) return warn('core.process.inputPolygons', { layer: layer.name });
-    if (spec.id === 'buffer' && (!Number.isFinite(spec.distance) || spec.distance === 0)) return warn('core.distance.nonZero');
-    let out: ProcessOutput;
-    try {
-      switch (spec.id) {
-        case 'buffer':
-          out = await bufferLayer(input, { distance: spec.distance, ...(spec.segments ? { segments: spec.segments } : {}), dissolve: !!spec.dissolve }, ctx);
+    const alg = getAlgorithm(id);
+    if (!alg) return warn('core.process.unknown', { id });
+    const params: Record<string, unknown> = {};
+    const inputs: LayerInfo[] = [];
+    const visible = (d: ParamDef) => !d.showIf || d.showIf.values.includes(params[d.showIf.param]);
+    for (const d of alg.params) {
+      const label = paramLabel(id, d.name);
+      let v: unknown = values[d.name];
+      if (!visible(d)) v = undefined;
+      const empty = v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+      if (empty) {
+        const def = d.default;
+        if (def !== undefined && (d.type !== 'extent' || visible(d))) v = Array.isArray(def) ? [...def] : def;
+        else if (!d.optional && visible(d) && d.type !== 'boolean') return warn('core.process.missing', { param: label });
+        else {
+          params[d.name] = d.type === 'fields' || d.type === 'enums' ? [] : d.type === 'boolean' ? false : null;
+          continue;
+        }
+      }
+      switch (d.type) {
+        case 'layer':
+        case 'layers': {
+          const refs = (d.type === 'layers' ? (Array.isArray(v) ? v : [v]) : [v]) as Array<string | { layer: string; selectedOnly?: boolean }>;
+          const out: ProcessLayer[] = [];
+          for (const ref of refs) {
+            const layerId = typeof ref === 'string' ? ref : ref.layer;
+            const selectedOnly = typeof ref === 'object' && !!ref.selectedOnly && d.selectable !== false;
+            const info = this.store.getLayer(layerId);
+            if (!info) return warn('core.layer.missing');
+            if (d.editable && (!info.editable || !info.visible)) return warn('core.layer.lockedOrHidden', { layer: info.name });
+            const pl = this.processLayer(layerId, selectedOnly)!;
+            if (d.geometry) pl.features = pl.features.filter((f) => d.geometry!.includes(familyOf(f.geometry)!));
+            if (!pl.features.length && alg.output !== 'edit') {
+              if (selectedOnly) return warn('core.process.noSelected', { layer: info.name });
+              return warn(d.geometry ? 'core.process.wrongGeometry' : 'core.process.noFeatures', { layer: info.name, types: (d.geometry ?? []).map((g) => tr(`core.process.family.${g}` as CoreKey)).join(' / ') });
+            }
+            out.push(pl);
+            inputs.push(info);
+          }
+          params[d.name] = d.type === 'layers' ? out : out[0];
           break;
-        case 'clip':
-        case 'difference':
-          out = await maskLayer(input, overlay!, spec.id === 'clip', ctx);
+        }
+        case 'field':
+        case 'fields': {
+          const parent = params[d.parent ?? 'INPUT'] as ProcessLayer | null;
+          const names = (Array.isArray(v) ? v : [v]).map(String);
+          const known = names.filter((n) => parent?.fields.some((f) => f.name === n));
+          if (known.length < names.length) return warn('core.process.badField', { param: label, field: names.find((n) => !known.includes(n))! });
+          params[d.name] = d.type === 'fields' ? known : known[0];
           break;
-        case 'intersection':
-          out = await intersectLayers(input, overlay!, ctx);
+        }
+        case 'number':
+        case 'integer': {
+          const n = typeof v === 'number' ? v : Number(String(v).replace(',', '.'));
+          if (!Number.isFinite(n) || (d.min !== undefined && n < d.min) || (d.max !== undefined && n > d.max)) return warn('core.process.badNumber', { param: label });
+          params[d.name] = d.type === 'integer' ? Math.round(n) : n;
           break;
-        case 'union':
-        case 'symdifference':
-          out = await unionLayers(input, overlay!, spec.id === 'symdifference', ctx);
+        }
+        case 'boolean':
+          params[d.name] = !!v;
           break;
-        case 'dissolve':
-          out = await dissolveLayer(input, { fields: spec.fields ?? [], separate: !!spec.separate, countField: tr('core.process.countField') }, ctx);
+        case 'enum':
+          if (!d.options!.includes(String(v))) return warn('core.process.badNumber', { param: label });
+          params[d.name] = String(v);
           break;
-        case 'convexhull':
-          out = await convexHullLayer(input, { all: !!spec.all }, ctx);
+        case 'enums':
+          params[d.name] = (Array.isArray(v) ? v : [v]).map(String).filter((x) => d.options!.includes(x));
+          if (!(params[d.name] as string[]).length && !d.optional) return warn('core.process.missing', { param: label });
+          break;
+        case 'string':
+          params[d.name] = String(v);
+          break;
+        case 'extent': {
+          const b = v === 'view' ? this.map.getBounds().toArray().flat() : typeof v === 'string' ? this.layerBounds(v) : (v as number[]);
+          if (!b || b.length !== 4 || !b.every(Number.isFinite) || b[0] === b[2] || b[1] === b[3]) return warn('core.process.badExtent');
+          params[d.name] = [Math.max(-180, b[0]!), Math.max(-85, b[1]!), Math.min(180, b[2]!), Math.min(85, b[3]!)];
+          break;
+        }
+        case 'crs':
+          if (v === 'auto') params[d.name] = 'auto';
+          else {
+            try {
+              params[d.name] = resolveCrs(String(v));
+            } catch (err) {
+              this.message('warning', (err as Error).message);
+              return null;
+            }
+          }
           break;
       }
+    }
+    if (alg.output === 'edit') {
+      const layer = inputs[0]!;
+      const res = await this.eliminateSelected(layer, (params['MODE'] as EliminateMode) ?? 'boundary', ctx);
+      return res && { kind: 'edit', layer: res.layer, count: res.count, left: res.left ?? 0 };
+    }
+    let result: AlgorithmResult;
+    try {
+      result = await alg.run!(params, ctx);
     } catch (err) {
-      if (err instanceof ProcessCancelled) {
+      if (err instanceof ProcessCancelled || (err as Error)?.name === 'AbortError') {
         this.message('info', tr('core.process.cancelled'));
         return null;
       }
-      throw err;
+      if (!(err instanceof Error)) throw err;
+      this.message('warning', err.message);
+      return null;
     }
     ctx.onProgress?.(1);
-    if (!out.features.length) return warn('core.process.empty');
-    const zRule = { hasZ: layer.source.hasZ, memory: false, defaultZ: layer.defaultZ };
-    const features = out.features.map((f) => ({ geometry: resolveGeometryZ(f.geometry, zRule).geometry, properties: f.properties }));
-    const name =
-      spec.name?.trim() ||
-      tr(`core.process.layer.${spec.id}` as CoreKey, { layer: layer.name, overlay: overlayName, distance: spec.id === 'buffer' ? formatNumber(spec.distance) : '' });
-    const created = this.store.addLayer({
-      name,
-      source: { format: 'memory', crs: layer.source.crs, ...(layer.source.crsWkt ? { crsWkt: layer.source.crsWkt } : {}), hasZ: layer.source.hasZ },
-      fields: out.fields,
-      features,
-      geometryKind: inferGeometryKind(features.map((f) => f.geometry)),
-    });
-    this.setActiveLayer(created.id);
-    this.message('info', tr('core.process.done', { layer: created.name, count: features.length }));
-    return { layer: created, count: features.length };
+    const title = algorithmTitle(id);
+    const first = inputs[0];
+    if (result.kind === 'report') return { kind: 'report', report: result.report, title };
+    if (result.kind === 'selection') {
+      const pl = params[result.layer] as ProcessLayer;
+      const ids = new Set(result.indices.map((i) => pl.features[i]!.id!));
+      const layerId = pl.id!;
+      const current = this.selection.filter((r) => r.layerId === layerId).map((r) => r.featureId);
+      const method: SelectionMethod = result.method;
+      const chosen = method === 'add' ? [...new Set([...current, ...ids])] : method === 'remove' ? current.filter((f) => !ids.has(f)) : method === 'intersect' ? current.filter((f) => ids.has(f)) : [...ids];
+      this.setSelection(chosen.map((featureId) => ({ layerId, featureId })));
+      this.message(chosen.length ? 'info' : 'warning', tr('core.process.selected', { count: chosen.length, layer: first?.name ?? '' }));
+      return { kind: 'selection', count: chosen.length };
+    }
+    const outputs = result.kind === 'layer' ? [{ name: '', output: result.output }] : result.layers;
+    if (!outputs.some((o) => o.output.features.length)) return warn('core.process.empty');
+    const crs = result.kind === 'layer' && result.crs ? result.crs : (first?.source.crs ?? 'EPSG:4326');
+    const crsWkt = result.kind === 'layer' && result.crs ? undefined : first?.source.crsWkt;
+    const hasZ = result.kind === 'layer' && result.hasZ !== undefined ? result.hasZ : !!first?.source.hasZ;
+    const zRule = { hasZ, memory: false, defaultZ: first?.defaultZ ?? 0 };
+    const base = ctx.name?.trim() || (first ? tr('core.process.layer', { alg: title, layer: first.name }) : title);
+    const created: LayerInfo[] = [];
+    for (const o of outputs) {
+      if (!o.output.features.length) continue;
+      const features = o.output.features.map((f) => ({ geometry: resolveGeometryZ(f.geometry, zRule).geometry, properties: f.properties }));
+      created.push(
+        this.store.addLayer({
+          name: o.name ? `${base} · ${o.name}` : base,
+          source: { format: 'memory', crs, ...(crsWkt ? { crsWkt } : {}), hasZ },
+          fields: o.output.fields,
+          features,
+          geometryKind: inferGeometryKind(features.map((f) => f.geometry)),
+        }),
+      );
+    }
+    const count = created.reduce((s, l) => s + this.store.getFeatures(l.id).length, 0);
+    this.setActiveLayer(created[0]!.id);
+    if (created.length === 1) this.message('info', tr('core.process.done', { layer: created[0]!.name, count }));
+    else this.message('info', tr('core.process.doneLayers', { count: created.length }));
+    return { kind: 'layers', layers: created, count };
   }
 
   /** «Eliminar polígonos seleccionados»: los funde con el vecino elegido, en la misma capa y en un solo paso. */

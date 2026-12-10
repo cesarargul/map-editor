@@ -459,37 +459,79 @@ test('móvil: caja de procesos: buscar, intersección con los campos de las dos 
 
   await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
   const dialog = page.locator('me-processing-dialog');
-  await expect(dialog.locator('button[data-process]')).toHaveCount(9);
-  await dialog.locator('input[type="search"]').fill('inter');
-  await expect(dialog.locator('button[data-process]')).toHaveCount(1);
+  // Grupos plegables: el de geoproceso abierto con sus 9 herramientas
+  await expect(dialog.locator('details[open] button[data-process]')).toHaveCount(9);
+  expect(await dialog.locator('button[data-process]').count()).toBeGreaterThan(80);
+  await dialog.locator('input[type="search"]').fill('intersecc');
+  await expect(dialog.locator('button[data-process]')).toHaveCount(2);
 
-  // Intersección: Zonas × Usos
+  // Intersección: Zonas × Usos. La capa de superposición ofrece todas las demás capas, también la de líneas
   await dialog.locator('button[data-process="intersection"]').tap();
-  await dialog.locator('select#input').selectOption({ label: 'Zonas' });
-  await dialog.locator('select#overlay').selectOption({ label: 'Usos' });
+  await dialog.locator('select#p-INPUT').selectOption({ label: 'Zonas' });
+  await expect(dialog.locator('select#p-OVERLAY option', { hasText: 'Tubería' })).toHaveCount(1);
+  await dialog.locator('select#p-OVERLAY').selectOption({ label: 'Usos' });
   await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
   await expect(dialog).toHaveCount(0);
-  const inter = await layerByName('Intersección de Zonas y Usos');
+  const inter = await layerByName('Intersección · Zonas');
   expect(inter?.fields).toEqual(['nombre', 'nombre_2', 'uso']);
   expect(inter?.crs).toBe('EPSG:25830');
   expect(inter?.features.map((f) => f.props['nombre'])).toEqual(['Z1', 'astilla', 'Z2']);
   expect(inter?.features[0]!.props).toEqual({ nombre: 'Z1', nombre_2: 'U1', uso: 'verde' });
 
+  // Intersección de polígonos con líneas: el resultado son las líneas dentro de cada zona
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  await dialog.locator('input[type="search"]').fill('');
+  await dialog.locator('button[data-process="intersection"]').tap();
+  await dialog.locator('select#p-INPUT').selectOption({ label: 'Zonas' });
+  await dialog.locator('select#p-OVERLAY').selectOption({ label: 'Tubería' });
+  await dialog.locator('input#name').fill('Tubería por zonas');
+  await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
+  await expect(dialog).toHaveCount(0);
+  const byZone = await layerByName('Tubería por zonas');
+  expect(byZone?.features.map((f) => [f.type, f.props['nombre'], f.props['codigo']])).toEqual([
+    ['LineString', 'Z1', 'T1'],
+    ['LineString', 'astilla', 'T1'],
+    ['LineString', 'Z2', 'T1'],
+  ]);
+
   // Cortar la tubería con Usos, con nombre propio para la capa nueva
   await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
   await dialog.locator('button[data-process="clip"]').tap();
-  await dialog.locator('select#input').selectOption({ label: 'Tubería' });
-  await dialog.locator('select#overlay').selectOption({ label: 'Usos' });
+  await dialog.locator('select#p-INPUT').selectOption({ label: 'Tubería' });
+  await dialog.locator('select#p-OVERLAY').selectOption({ label: 'Usos' });
   await dialog.locator('input#name').fill('Tubería en Usos');
   await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
   await expect(dialog).toHaveCount(0);
   const clipped = await layerByName('Tubería en Usos');
   expect(clipped?.features).toEqual([{ type: 'LineString', props: { codigo: 'T1' } }]);
 
+  // Seleccionar por localización: las zonas que cruza la tubería que también tocan Usos
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  await dialog.locator('input[type="search"]').fill('seleccionar por loc');
+  await dialog.locator('button[data-process="selectbylocation"]').tap();
+  await dialog.locator('select#p-INPUT').selectOption({ label: 'Zonas' });
+  await dialog.locator('select#p-INTERSECT').selectOption({ label: 'Usos' });
+  await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(3);
+  await page.evaluate(() => window.editor.setSelection([]));
+
+  // Informe de valores únicos, que se ve en una tabla
+  await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  await dialog.locator('input[type="search"]').fill('valores únicos');
+  await dialog.locator('button[data-process="listuniquevalues"]').tap();
+  await dialog.locator('select#p-INPUT').selectOption({ label: 'Zonas' });
+  await dialog.locator('[data-param="FIELDS"] input').first().check();
+  await dialog.getByRole('button', { name: 'Ejecutar' }).tap();
+  await expect(dialog.locator('.report tbody tr')).toHaveCount(3);
+  await expect(dialog.getByRole('button', { name: 'Descargar CSV' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar' }).first().tap();
+
   // Eliminar la astilla: sin selección no se puede ejecutar
   await page.locator('map-editor .map-buttons button[aria-label="Procesos"]').tap();
+  await dialog.locator('input[type="search"]').fill('');
   await dialog.locator('button[data-process="eliminate"]').tap();
-  await dialog.locator('select#input').selectOption({ label: 'Zonas' });
+  await dialog.locator('select#p-INPUT').selectOption({ label: 'Zonas' });
   await expect(dialog.getByRole('button', { name: 'Ejecutar' })).toBeDisabled();
   await page.evaluate(() => {
     const l = window.editor.getLayers().find((x) => x.name === 'Zonas')!;

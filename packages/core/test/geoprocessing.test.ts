@@ -10,6 +10,7 @@ import {
   maskLayer,
   ProcessCancelled,
   singleParts,
+  symDifferenceLayers,
   unionLayers,
   type ProcessLayer,
 } from '../src/processing/geoprocessing.js';
@@ -97,15 +98,19 @@ describe('geoprocesos', () => {
   });
 
   it('unión y diferencia simétrica', async () => {
-    const union = await unionLayers(layer([[A, { nombre: 'a' }]]), layer([[B, { nombre: 'b' }]]), false);
+    const union = await unionLayers(layer([[A, { nombre: 'a' }]]), layer([[B, { nombre: 'b' }]]));
     expect(union.features.map((f) => [f.properties['nombre'], f.properties['nombre_2']])).toEqual([
       ['a', 'b'],
       ['a', null],
       [null, 'b'],
     ]);
     for (const f of union.features) expect(areaM2(f.geometry) / unit).toBeCloseTo(1, 3);
-    const sym = await unionLayers(layer([[A, { nombre: 'a' }]]), layer([[B, { nombre: 'b' }]]), true);
+    const sym = await symDifferenceLayers(layer([[A, { nombre: 'a' }]]), layer([[B, { nombre: 'b' }]]));
     expect(sym.features).toHaveLength(2);
+    // Sin capa de superposición: trocea los solapes de la propia capa
+    const self = await unionLayers(layer([[A, { nombre: 'a' }], [B, { nombre: 'b' }]]), null);
+    expect(self.features).toHaveLength(4);
+    expect(self.features.reduce((s, f) => s + areaM2(f.geometry), 0) / unit).toBeCloseTo(4, 2);
   });
 
   it('disolver por un campo, con el número de entidades y partes separadas', async () => {
@@ -119,7 +124,7 @@ describe('geoprocesos', () => {
       ['tipo'],
     );
     const out = await dissolveLayer(input, { fields: ['tipo'], countField: 'n' });
-    expect(out.fields.map((f) => f.name)).toEqual(['tipo', 'n']);
+    expect(out.fields.map((f) => f.name)).toEqual(['tipo', 'n']); // todos los campos (con los valores de la primera) y el recuento
     expect(out.features.map((f) => [f.properties['tipo'], f.properties['n'], f.geometry.type])).toEqual([
       ['a', 3, 'MultiPolygon'],
       ['b', 1, 'Polygon'],
@@ -130,7 +135,7 @@ describe('geoprocesos', () => {
     expect(sep.features).toHaveLength(3);
     const all = await dissolveLayer(input, {});
     expect(all.features).toHaveLength(1);
-    expect(all.features[0]!.properties).toEqual({ count: 4 });
+    expect(all.features[0]!.properties).toEqual({ tipo: 'a' });
     expect(singleParts({ type: 'MultiPoint', coordinates: [[0, 0], [1, 1]] })).toHaveLength(2);
   });
 
@@ -149,7 +154,32 @@ describe('geoprocesos', () => {
     expect((await bufferLayer(pts, { distance: 10 })).features).toHaveLength(2);
     const one = await bufferLayer(pts, { distance: 10, dissolve: true });
     expect(one.features).toHaveLength(1);
-    expect(one.fields).toEqual([]);
+    expect(one.fields.map((f) => f.name)).toEqual(['nombre']);
+    expect(one.features[0]!.properties).toEqual({ nombre: 'a' });
+    // Extremos planos: una línea de 100 m con 10 m a cada lado da un rectángulo de 100 × 20 m
+    const line = layer([[{ type: 'LineString', coordinates: [[0, 40], [0.001174, 40]] }, {}]]);
+    const flat = await bufferLayer(line, { distance: 10, endCap: 'flat' });
+    const round = await bufferLayer(line, { distance: 10 });
+    const len = 0.001174 * 111320 * Math.cos((40 * Math.PI) / 180);
+    expect(areaM2(flat.features[0]!.geometry) / (len * 20)).toBeCloseTo(1, 2);
+    expect(areaM2(round.features[0]!.geometry)).toBeGreaterThan(areaM2(flat.features[0]!.geometry) + 300);
+    // Distancia de un campo y polígono encogido con distancia negativa
+    const byField = await bufferLayer(layer([[A, { d: 20 }]], ['d']), { distance: 1, distanceField: 'd' });
+    const shrunk = await bufferLayer(layer([[A, {}]]), { distance: -50 });
+    expect(areaM2(byField.features[0]!.geometry)).toBeGreaterThan(areaM2(A));
+    expect(areaM2(shrunk.features[0]!.geometry)).toBeLessThan(areaM2(A));
+  });
+
+  it('intersección de polígonos con líneas y puntos: el resultado tiene la dimensión menor', async () => {
+    const lines = layer([[{ type: 'LineString', coordinates: [[-0.01, 40.005], [0.05, 40.005]] }, { nombre: 'l' }]]);
+    const out = await intersectLayers(layer([[A, { nombre: 'a' }]]), lines);
+    expect(out.features).toHaveLength(1);
+    expect(out.features[0]!.geometry.type).toBe('LineString');
+    const pts = await intersectLayers(layer([[A, { nombre: 'a' }]]), layer([[{ type: 'Point', coordinates: [0.005, 40.005] }, { nombre: 'p' }]]));
+    expect(pts.features.map((f) => f.geometry.type)).toEqual(['Point']);
+    // Diferencia: las líneas no restan área a los polígonos
+    const diff = await maskLayer(layer([[A, {}]]), lines, false);
+    expect(areaM2(diff.features[0]!.geometry)).toBeCloseTo(areaM2(A), 0);
   });
 
   it('eliminar: funde la astilla con el vecino del borde común más largo (o el de mayor área)', async () => {
