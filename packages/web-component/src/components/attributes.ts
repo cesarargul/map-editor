@@ -1,6 +1,6 @@
 import { css, html, nothing } from 'lit';
-import type { EditorFeature, FieldDef, FieldType, LayerInfo } from '@map-editor/core';
-import { areaM2, formatArea, formatLength, getVertices, hasZ, lengthOf } from '@map-editor/core';
+import type { EditorFeature, FieldCalcSource, FieldDef, FieldType, LayerInfo, SortDir } from '@map-editor/core';
+import { areaM2, formatArea, formatLength, getVertices, hasZ, intersectsBounds, lengthOf, searchRows, sortRows } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -217,12 +217,37 @@ export class MeAttributePanel extends EditorConsumer {
 }
 
 /** Tabla de atributos de la capa activa, con edición en línea y paginación. */
+type CalcKind = FieldCalcSource['kind'];
+const CALC_KINDS: CalcKind[] = ['value', 'field', 'length', 'area', 'zmin', 'zmax', 'vertices'];
+
+/**
+ * Tabla de atributos de la capa activa: búsqueda, filtros (selección, cambios, vista del mapa),
+ * orden por columnas, seleccionar las filas filtradas y calcular un campo en varias filas a la vez.
+ */
 export class MeAttributeTable extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, page: { state: true }, filter: { state: true }, editing: { state: true } };
+  static override properties = {
+    ...EditorConsumer.properties,
+    page: { state: true },
+    filter: { state: true },
+    editing: { state: true },
+    query: { state: true },
+    sortField: { state: true },
+    sortDir: { state: true },
+    calcOpen: { state: true },
+    calc: { state: true },
+  };
   declare page: number;
-  declare filter: 'all' | 'selected' | 'changes';
+  declare filter: 'all' | 'selected' | 'changes' | 'extent';
   declare editing: string | null;
+  /** Texto buscado en cualquier campo. */
+  declare query: string;
+  declare sortField: string | null;
+  declare sortDir: SortDir;
+  /** Panel «Calcular campo» abierto. */
+  declare calcOpen: boolean;
+  declare calc: { field: string; target: 'selected' | 'rows'; kind: CalcKind; value: unknown; source: string; decimals: number };
   private pageSize = 100;
+  private offMove: (() => void) | null = null;
 
   static override styles = [
     theme,
@@ -247,6 +272,56 @@ export class MeAttributeTable extends EditorConsumer {
       }
       header .spacer {
         flex: 1;
+      }
+      .search {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        flex: 0 1 200px;
+        min-width: 120px;
+      }
+      .search input {
+        width: 100%;
+        padding-right: 28px;
+      }
+      .search button {
+        position: absolute;
+        right: 2px;
+        width: 26px;
+        height: 26px;
+        min-width: 0;
+        padding: 0;
+        border: none;
+        background: none;
+      }
+      .calc {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: 8px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--me-border);
+        background: var(--me-bg-alt);
+      }
+      .calc label {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 12px;
+        color: var(--me-fg-muted);
+        min-width: 0;
+      }
+      .calc label > * {
+        font-size: 14px;
+        color: var(--me-fg);
+      }
+      .calc input[type='number'] {
+        width: 80px;
+      }
+      .calc .note {
+        flex-basis: 100%;
+        font-size: 12px;
+        color: var(--me-fg-muted);
       }
       .scroll {
         overflow: auto;
@@ -279,6 +354,26 @@ export class MeAttributeTable extends EditorConsumer {
         background: var(--me-bg-alt);
         font-weight: 600;
         z-index: 1;
+        padding: 0;
+      }
+      th button.sort {
+        all: unset;
+        box-sizing: border-box;
+        display: flex;
+        align-items: baseline;
+        gap: 4px;
+        width: 100%;
+        min-height: 32px;
+        padding: 6px 8px;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      th button.sort:focus-visible {
+        outline: 2px solid var(--me-primary);
+        outline-offset: -2px;
+      }
+      th .arrow {
+        color: var(--me-primary);
       }
       th small {
         font-weight: normal;
@@ -305,7 +400,54 @@ export class MeAttributeTable extends EditorConsumer {
     this.page = 0;
     this.filter = 'all';
     this.editing = null;
+    this.query = '';
+    this.sortField = null;
+    this.sortDir = 'asc';
+    this.calcOpen = false;
+    this.calc = { field: '', target: 'selected', kind: 'value', value: null, source: '', decimals: 2 };
     this.watch = ['active-layer-changed', 'features-changed', 'selection-changed', 'layers-changed'];
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.offMove?.();
+    this.offMove = null;
+  }
+
+  /** Con el filtro «En la vista», la tabla sigue al mapa. */
+  private followMap(on: boolean): void {
+    this.offMove?.();
+    this.offMove = null;
+    const map = this.editor?.map;
+    if (!on || !map) return;
+    const fn = () => this.requestUpdate();
+    map.on('moveend', fn);
+    this.offMove = () => map.off('moveend', fn);
+  }
+
+  /** Filas de la capa con el filtro, la búsqueda y el orden actuales. */
+  private rows(layer: LayerInfo, selected: ReadonlySet<string>): readonly Readonly<EditorFeature>[] {
+    const ed = this.editor!;
+    let rows = ed.store.getFeatures(layer.id, { includeDeleted: this.filter === 'changes' });
+    if (this.filter === 'selected') rows = rows.filter((f) => selected.has(f.id));
+    if (this.filter === 'changes') rows = rows.filter((f) => f.status !== 'original');
+    if (this.filter === 'extent') {
+      const b = ed.map.getBounds();
+      const bounds = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] as const;
+      rows = rows.filter((f) => intersectsBounds(f.geometry, bounds));
+    }
+    if (this.query.trim()) rows = searchRows(rows, layer.fields, this.query);
+    const sortField = layer.fields.find((f) => f.name === this.sortField);
+    if (sortField) rows = sortRows(rows, sortField, this.sortDir);
+    return [...rows];
+  }
+
+  /** Orden al tocar una columna: ascendente → descendente → sin orden. */
+  private toggleSort(name: string): void {
+    if (this.sortField !== name) [this.sortField, this.sortDir] = [name, 'asc'];
+    else if (this.sortDir === 'asc') this.sortDir = 'desc';
+    else this.sortField = null;
+    this.page = 0;
   }
 
   override render() {
@@ -314,35 +456,71 @@ export class MeAttributeTable extends EditorConsumer {
     const layer = layerId ? ed!.getLayer(layerId) : null;
     if (!ed || !layer) return html`<header><h3>${t('table.title')}</h3><span class="muted">${t('table.noLayer')}</span></header>`;
     const selected = new Set(ed.getSelection().filter((r) => r.layerId === layer.id).map((r) => r.featureId));
-    let rows = ed.store.getFeatures(layer.id, { includeDeleted: this.filter === 'changes' });
-    if (this.filter === 'selected') rows = rows.filter((f) => selected.has(f.id));
-    if (this.filter === 'changes') rows = rows.filter((f) => f.status !== 'original');
+    const rows = this.rows(layer, selected);
     const pages = Math.max(1, Math.ceil(rows.length / this.pageSize));
     const page = Math.min(this.page, pages - 1);
     const slice = rows.slice(page * this.pageSize, (page + 1) * this.pageSize);
+    const live = rows.filter((f) => f.status !== 'deleted');
     return html`
       <header>
         <h3>${layer.name}</h3>
-        <span class="muted">${rows.length} filas</span>
-        <select aria-label=${t('table.filter')} .value=${this.filter} @change=${(e: Event) => ((this.filter = (e.target as HTMLSelectElement).value as never), (this.page = 0))}>
+        <span class="muted" role="status">${t('table.rows', { count: rows.length })}</span>
+        <span class="search">
+          <input
+            type="search"
+            enterkeyhint="search"
+            placeholder=${t('table.search')}
+            aria-label=${t('table.search')}
+            .value=${this.query}
+            @input=${(e: Event) => ((this.query = (e.target as HTMLInputElement).value), (this.page = 0))}
+          />
+          ${this.query ? html`<button class="icon" title=${t('table.search.clear')} aria-label=${t('table.search.clear')} @click=${() => ((this.query = ''), (this.page = 0))}>${icons.close}</button>` : nothing}
+        </span>
+        <select
+          aria-label=${t('table.filter')}
+          .value=${this.filter}
+          @change=${(e: Event) => {
+            this.filter = (e.target as HTMLSelectElement).value as never;
+            this.page = 0;
+            this.followMap(this.filter === 'extent');
+          }}
+        >
           <option value="all">${t('table.filter.all')}</option>
           <option value="selected">${t('table.filter.selected')}</option>
           <option value="changes">${t('table.filter.changes')}</option>
+          <option value="extent">${t('table.filter.extent')}</option>
         </select>
+        <button ?disabled=${!live.length} title=${t('table.selectRows.title')} @click=${() => ed.setSelection(live.map((f) => ({ layerId: layer.id, featureId: f.id })))}>${t('table.selectRows')}</button>
+        <button
+          aria-expanded=${this.calcOpen}
+          ?disabled=${!layer.editable || !layer.fields.length}
+          title=${layer.editable ? t('table.calc.title') : t('table.calc.readonly')}
+          @click=${() => this.openCalc(layer, selected.size)}
+        >
+          ${t('table.calc.button')}
+        </button>
         <span class="spacer"></span>
         ${pages > 1
-          ? html`<button ?disabled=${page === 0} @click=${() => (this.page = page - 1)}>‹</button>
+          ? html`<button ?disabled=${page === 0} aria-label=${t('table.page.previous')} @click=${() => (this.page = page - 1)}>‹</button>
               <span>${page + 1} / ${pages}</span>
-              <button ?disabled=${page >= pages - 1} @click=${() => (this.page = page + 1)}>›</button>`
+              <button ?disabled=${page >= pages - 1} aria-label=${t('table.page.next')} @click=${() => (this.page = page + 1)}>›</button>`
           : nothing}
         <button class="icon" title=${t('table.close')} aria-label=${t('table.close')} @click=${() => this.fire('me-close-table')}>${icons.close}</button>
       </header>
+      ${this.calcOpen ? this.renderCalc(layer, selected, live) : nothing}
       <div class="scroll">
         <table>
           <thead>
             <tr>
               <th></th>
-              ${layer.fields.map((f) => html`<th>${f.name} <small>${typeLabel(f.type)}</small></th>`)}
+              ${layer.fields.map((f) => {
+                const sorted = this.sortField === f.name;
+                return html`<th aria-sort=${sorted ? (this.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                  <button class="sort" title=${t('table.sort', { field: f.name })} @click=${() => this.toggleSort(f.name)}>
+                    ${f.name} <small>${typeLabel(f.type)}</small>${sorted ? html`<span class="arrow" aria-hidden="true">${this.sortDir === 'asc' ? '▲' : '▼'}</span>` : nothing}
+                  </button>
+                </th>`;
+              })}
             </tr>
           </thead>
           <tbody>
@@ -351,6 +529,67 @@ export class MeAttributeTable extends EditorConsumer {
         </table>
       </div>
     `;
+  }
+
+  private openCalc(layer: LayerInfo, selectedCount: number): void {
+    this.calcOpen = !this.calcOpen;
+    if (!this.calcOpen) return;
+    const field = layer.fields.some((f) => f.name === this.calc.field) ? this.calc.field : layer.fields[0]!.name;
+    this.calc = { ...this.calc, field, target: selectedCount ? 'selected' : 'rows', source: layer.fields.find((f) => f.name !== field)?.name ?? field };
+  }
+
+  private renderCalc(layer: LayerInfo, selected: ReadonlySet<string>, live: readonly Readonly<EditorFeature>[]) {
+    const ed = this.editor!;
+    const c = this.calc;
+    const target = layer.fields.find((f) => f.name === c.field) ?? layer.fields[0]!;
+    const ids = c.target === 'selected' ? [...selected].filter((id) => ed.store.getFeature(layer.id, id)?.status !== 'deleted') : live.map((f) => f.id);
+    const set = (patch: Partial<MeAttributeTable['calc']>) => (this.calc = { ...this.calc, ...patch });
+    const measure = c.kind === 'length' || c.kind === 'area' || c.kind === 'zmin' || c.kind === 'zmax';
+    const apply = () => {
+      const source: FieldCalcSource = c.kind === 'value' ? { kind: 'value', value: c.value } : c.kind === 'field' ? { kind: 'field', field: c.source } : { kind: c.kind };
+      const n = ed.calculateField(layer.id, ids, target.name, source, { decimals: c.decimals });
+      ed.message('info', t('table.calc.done', { count: n }));
+      this.calcOpen = false;
+    };
+    return html`<div class="calc" role="group" aria-label=${t('table.calc.title')}>
+      <label
+        >${t('table.calc.field')}
+        <select aria-label=${t('table.calc.field')} .value=${target.name} @change=${(e: Event) => set({ field: (e.target as HTMLSelectElement).value, value: null })}>
+          ${layer.fields.map((f) => html`<option value=${f.name} ?selected=${f.name === target.name}>${f.name}</option>`)}
+        </select>
+      </label>
+      <label
+        >${t('table.calc.source')}
+        <select aria-label=${t('table.calc.source')} .value=${c.kind} @change=${(e: Event) => set({ kind: (e.target as HTMLSelectElement).value as CalcKind })}>
+          ${CALC_KINDS.map((k) => html`<option value=${k} ?selected=${k === c.kind}>${t(`table.calc.source.${k}` as UiKey)}</option>`)}
+        </select>
+      </label>
+      ${c.kind === 'value' ? html`<label>${t('table.calc.value')} ${fieldInput(target, c.value, (v) => set({ value: v }))}</label>` : nothing}
+      ${c.kind === 'field'
+        ? html`<label
+            >${t('table.calc.from')}
+            <select aria-label=${t('table.calc.from')} .value=${c.source} @change=${(e: Event) => set({ source: (e.target as HTMLSelectElement).value })}>
+              ${layer.fields.map((f) => html`<option value=${f.name} ?selected=${f.name === c.source}>${f.name}</option>`)}
+            </select>
+          </label>`
+        : nothing}
+      ${measure && target.type !== 'integer' && target.type !== 'boolean'
+        ? html`<label
+            >${t('table.calc.decimals')}
+            <input type="number" min="0" max="6" step="1" aria-label=${t('table.calc.decimals')} .value=${String(c.decimals)} @change=${(e: Event) => set({ decimals: Math.max(0, Math.min(6, Number((e.target as HTMLInputElement).value) || 0)) })} />
+          </label>`
+        : nothing}
+      <label
+        >${t('table.calc.target')}
+        <select aria-label=${t('table.calc.target')} .value=${c.target} @change=${(e: Event) => set({ target: (e.target as HTMLSelectElement).value as 'selected' | 'rows' })}>
+          <option value="selected" ?selected=${c.target === 'selected'}>${t('table.calc.target.selected', { count: [...selected].length })}</option>
+          <option value="rows" ?selected=${c.target === 'rows'}>${t('table.calc.target.rows', { count: live.length })}</option>
+        </select>
+      </label>
+      <button class="primary" ?disabled=${!ids.length} @click=${apply}>${t('table.calc.apply', { count: ids.length })}</button>
+      <button @click=${() => (this.calcOpen = false)}>${t('common.cancel')}</button>
+      <span class="note">${t('table.calc.note')}</span>
+    </div>`;
   }
 
   private renderRow(layer: LayerInfo, f: Readonly<EditorFeature>, isSelected: boolean) {

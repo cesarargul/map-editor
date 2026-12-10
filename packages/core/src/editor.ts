@@ -44,6 +44,7 @@ import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
 import { getLocale, i18nEvents } from './i18n.js';
+import { computeFieldValue, type FieldCalcSource } from './table.js';
 import { buildDrops, buildLayerMesh, buildScene, layersWith3D, minZ, type BinaryDrops, type LayerMesh3D } from './view3d/scene.js';
 import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
 import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
@@ -488,6 +489,25 @@ export class MapEditor {
   /** Atributos: modifica las propiedades de una entidad (con deshacer). */
   setFeatureProperties(layerId: string, featureId: string, properties: Record<string, unknown>, merge = true): void {
     this.store.transact('Editar atributos', (tx) => tx.setProperties(layerId, featureId, properties, merge));
+  }
+
+  /**
+   * Calcula un campo en varias entidades a la vez (un solo paso de deshacer): un valor fijo, otro
+   * campo o una medida de la geometría (longitud, área, cotas, vértices). Devuelve cuántas cambian.
+   */
+  calculateField(layerId: string, featureIds: readonly string[], field: string, source: FieldCalcSource, opts: { decimals?: number } = {}): number {
+    const layer = this.store.getLayer(layerId);
+    const target = layer?.fields.find((f) => f.name === field);
+    if (!layer || !target || !layer.editable) return 0;
+    const changes: Array<[string, unknown]> = [];
+    for (const id of featureIds) {
+      const f = this.store.getFeature(layerId, id);
+      if (!f || f.status === 'deleted') continue;
+      const v = computeFieldValue(f, target, source, opts.decimals);
+      if ((f.properties[field] ?? null) !== v) changes.push([id, v]);
+    }
+    if (changes.length) this.store.transact('Calcular campo', (tx) => changes.forEach(([id, v]) => tx.setProperties(layerId, id, { [field]: v }, true)));
+    return changes.length;
   }
 
   /** Esquema de atributos de la capa (con deshacer). Al renombrar se mueven los valores. */
