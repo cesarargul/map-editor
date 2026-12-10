@@ -146,6 +146,23 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
     }
   };
 
+  /** Picos de cota: vértices que quedan por encima (o por debajo) de sus dos vecinos más que el salto configurado. */
+  const zJumps = (kept: Kept[], prefix: number[], cyclic: boolean) => {
+    const n = kept.length;
+    if (n < 3) return;
+    for (let k = cyclic ? 0 : 1; k < (cyclic ? n : n - 1); k++) {
+      const a = kept[(k - 1 + n) % n]!.p;
+      const b = kept[k]!;
+      const c = kept[(k + 1) % n]!.p;
+      if (!hasValidZ(a) || !hasValidZ(b.p) || !hasValidZ(c)) continue;
+      const da = b.p[2]! - a[2]!;
+      const dc = b.p[2]! - c[2]!;
+      if (Math.sign(da) !== Math.sign(dc)) continue;
+      const dz = Math.min(Math.abs(da), Math.abs(dc));
+      if (dz > cfg.zJump && dz > cfg.zTolerance) push('z-jump', b.p, tr(da > 0 ? 'core.issue.zJumpUp' : 'core.issue.zJumpDown', { dz: fmt(dz, 'm') }), { path: [...prefix, b.i] });
+    }
+  };
+
   const segsOf = (kept: Kept[], ring: number, closed: boolean): Seg[] => {
     const n = kept.length;
     const count = closed ? n : n - 1;
@@ -170,6 +187,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
       for (let k = 1; k < kept.length; k++) length += Math.hypot(kept[k]!.l[0] - kept[k - 1]!.l[0], kept[k]!.l[1] - kept[k - 1]!.l[1]);
       if (length < cfg.minLength) push('tiny-geometry', kept[0]!.p, tr('core.issue.tinyLine', { length: fmt(length, 'm'), min: fmt(cfg.minLength, 'm') }), { part: prefix });
       spikes(kept, prefix, false);
+      zJumps(kept, prefix, false);
       const closedLine = kept.length > 2 && planDistance(frame, kept[0]!.p, kept[kept.length - 1]!.p) <= tol;
       const segs = segsOf(kept, pi, false).map((s) => ({ ...s, closed: closedLine }));
       const seen = new Set<string>();
@@ -231,6 +249,7 @@ export function checkGeometry(g: Geometry | null, ctx: CheckContext): GeometryIs
         }
       });
       spikes(kept, part, true);
+      zJumps(kept, part, true);
       allSegs.push(...segsOf(kept, gid, true));
     });
   });
@@ -374,6 +393,56 @@ function ringAt(g: Geometry, part: number[]): Position[] | undefined {
   return undefined;
 }
 
+/** Secuencia de vértices (línea o anillo) que contiene el vértice `path`, y su índice en ella. */
+function sequenceAt(g: Geometry, path: number[]): { coords: Position[]; i: number; ring: boolean } | undefined {
+  const [a, b, c] = path;
+  switch (g.type) {
+    case 'LineString':
+      return path.length === 1 ? { coords: g.coordinates, i: a!, ring: false } : undefined;
+    case 'MultiLineString':
+      return path.length === 2 && g.coordinates[a!] ? { coords: g.coordinates[a!]!, i: b!, ring: false } : undefined;
+    case 'Polygon':
+      return path.length === 2 && g.coordinates[a!] ? { coords: g.coordinates[a!]!, i: b!, ring: true } : undefined;
+    case 'MultiPolygon':
+      return path.length === 3 && g.coordinates[a!]?.[b!] ? { coords: g.coordinates[a!]![b!]!, i: c!, ring: true } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** Da al vértice la cota interpolada entre sus vecinos (por distancia en planta). Modifica `g`. */
+function interpolateZ(g: Geometry, path: number[], tol: number): boolean {
+  const seq = sequenceAt(g, path);
+  if (!seq) return false;
+  const { coords, i, ring } = seq;
+  const b = coords[i];
+  if (!b) return false;
+  const frame = localFrame(b);
+  const closed = ring && coords.length > 1 && planDistance(frame, coords[0]!, coords[coords.length - 1]!) <= tol;
+  const n = closed ? coords.length - 1 : coords.length;
+  if (i >= n) return false;
+  // Vecino más cercano en cada sentido que no coincida en planta con el vértice
+  const neighbour = (step: number): Position | undefined => {
+    for (let k = 1; k < n; k++) {
+      let j = i + step * k;
+      if (ring) j = ((j % n) + n) % n;
+      else if (j < 0 || j >= n) return undefined;
+      const p = coords[j]!;
+      if (planDistance(frame, p, b) > tol) return p;
+    }
+    return undefined;
+  };
+  const a = neighbour(-1);
+  const c = neighbour(1);
+  if (!a || !c || !hasValidZ(a) || !hasValidZ(c)) return false;
+  const da = planDistance(frame, a, b);
+  const dc = planDistance(frame, b, c);
+  const z = da + dc > 0 ? a[2]! + ((c[2]! - a[2]!) * da) / (da + dc) : (a[2]! + c[2]!) / 2;
+  b[2] = Math.round(z * 1000) / 1000;
+  if (closed && i === 0) coords[coords.length - 1]![2] = b[2];
+  return true;
+}
+
 /**
  * Aplica el arreglo automático de una incidencia sobre una copia de la geometría.
  * Devuelve la geometría nueva, `null` si la entidad debe borrarse, o `undefined` si no se puede.
@@ -407,13 +476,15 @@ export function applyFix(geometry: Geometry | null, issue: Pick<GeometryIssue, '
     }
     case 'missing-z':
       return fillMissingZ(g, ctx.defaultZ);
+    case 'z-jump':
+      return issue.path && interpolateZ(g, issue.path, ctx.config.xyTolerance) ? g : undefined;
     default:
       return undefined;
   }
 }
 
 /** Orden en que se aplican los arreglos de una misma entidad (unos cambian lo que detectan otros). */
-export const FIX_ORDER: RuleId[] = ['unclosed-ring', 'duplicate-vertex', 'spike', 'too-few-vertices', 'tiny-geometry', 'ring-orientation', 'missing-z'];
+export const FIX_ORDER: RuleId[] = ['unclosed-ring', 'duplicate-vertex', 'spike', 'too-few-vertices', 'tiny-geometry', 'ring-orientation', 'missing-z', 'z-jump'];
 
 /** Compara rutas para aplicar arreglos de atrás hacia delante (los índices anteriores no cambian). */
 export function comparePathDesc(a: number[] = [], b: number[] = []): number {

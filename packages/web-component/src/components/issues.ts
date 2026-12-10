@@ -335,12 +335,13 @@ export class MeIssuesPanel extends EditorConsumer {
   private lastFocused: string | null = null;
 }
 
-const NUMBERS: Array<{ key: 'xyTolerance' | 'zTolerance' | 'minLength' | 'minArea' | 'spikeAngle'; unit: string }> = [
+const NUMBERS: Array<{ key: 'xyTolerance' | 'zTolerance' | 'minLength' | 'minArea' | 'spikeAngle' | 'zJump'; unit: string }> = [
   { key: 'xyTolerance', unit: 'm' },
   { key: 'zTolerance', unit: 'm' },
   { key: 'minLength', unit: 'm' },
   { key: 'minArea', unit: 'm²' },
   { key: 'spikeAngle', unit: '°' },
+  { key: 'zJump', unit: 'm' },
 ];
 
 /** Configuración de la validación: tolerancias XY y Z, mínimos y reglas activas. */

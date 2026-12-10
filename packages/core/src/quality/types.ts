@@ -19,6 +19,7 @@ export type RuleId =
   | 'line-self-intersection'
   | 'tiny-geometry'
   | 'missing-z'
+  | 'z-jump'
   | 'duplicate-feature';
 
 export interface RuleInfo {
@@ -65,6 +66,7 @@ export const RULES: readonly RuleInfo[] = [
   rule('line-self-intersection', 'warning'),
   rule('tiny-geometry', 'warning', true),
   rule('missing-z', 'warning', true),
+  rule('z-jump', 'warning', true),
   rule('duplicate-feature', 'warning', true),
 ];
 
@@ -81,6 +83,8 @@ export interface ValidationConfig {
   minArea: number;
   /** Ángulo (grados) por debajo del cual un vértice se considera un pico. */
   spikeAngle: number;
+  /** Salto de cota (metros): un vértice que queda por encima o por debajo de sus dos vecinos más que esto es un pico de cota. */
+  zJump: number;
   /** Reglas desactivadas (`false`). Por defecto todas activas. */
   rules: Partial<Record<RuleId, boolean>>;
 }
@@ -91,6 +95,7 @@ export const DEFAULT_VALIDATION_CONFIG: ValidationConfig = {
   minLength: 0.01,
   minArea: 0.01,
   spikeAngle: 1,
+  zJump: 10,
   rules: {},
 };
 
@@ -104,6 +109,7 @@ export function normalizeValidationConfig(c: Partial<ValidationConfig> | undefin
     minLength: nonNegative(c?.minLength, d.minLength),
     minArea: nonNegative(c?.minArea, d.minArea),
     spikeAngle: Math.min(90, nonNegative(c?.spikeAngle, d.spikeAngle)),
+    zJump: nonNegative(c?.zJump, d.zJump),
     rules: { ...(c?.rules ?? {}) },
   };
 }

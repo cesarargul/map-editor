@@ -378,6 +378,8 @@ export const es = {
   "validation.cfg.minArea.hint": "Anillos con menos área se marcan como minúsculos.",
   "validation.cfg.spikeAngle": "Ángulo de pico",
   "validation.cfg.spikeAngle.hint": "Vértices con un ángulo menor se marcan como picos.",
+  "validation.cfg.zJump": "Salto de cota",
+  "validation.cfg.zJump.hint": "Vértices que quedan más que esto por encima o por debajo de sus dos vecinos.",
   "validation.rules": "Reglas",
   "validation.error": "Error",
   "validation.warning": "Aviso",

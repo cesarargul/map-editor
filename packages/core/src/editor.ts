@@ -196,7 +196,7 @@ export interface EditorEvents extends Record<string, unknown> {
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
-const POINT_RULES = new Set(['duplicate-vertex', 'stacked-vertex', 'spike', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
+const POINT_RULES = new Set(['duplicate-vertex', 'stacked-vertex', 'spike', 'z-jump', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
 
 const DRAW_KIND: Partial<Record<ToolId, Exclude<GeometryKind, 'Mixed'>>> = {
   'draw-point': 'Point',
