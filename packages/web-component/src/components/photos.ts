@@ -28,6 +28,7 @@ export class MeFeaturePhotos extends EditorConsumer {
     css`
       :host {
         display: block;
+        position: relative;
         margin-top: 10px;
       }
       h4 {
@@ -72,6 +73,8 @@ export class MeFeaturePhotos extends EditorConsumer {
       }
       /* Botones que abren el selector de ficheros (el <input> va dentro, oculto) */
       label.button {
+        position: relative;
+        overflow: hidden;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -89,6 +92,8 @@ export class MeFeaturePhotos extends EditorConsumer {
       }
       label.button input {
         position: absolute;
+        left: 0;
+        top: 0;
         width: 1px;
         height: 1px;
         opacity: 0;
