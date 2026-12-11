@@ -21,6 +21,8 @@ export class DrawTool implements Tool {
   private coords: Position[] = [];
   private hover: Position | null = null;
   private layerId: string | null = null;
+  /** Algún vértice del boceto viene del GPS. */
+  private fromGps = false;
   /** Último clic (en pantalla): el segundo clic de un doble clic no debe añadir otro vértice, aunque el snap lo haya movido. */
   private lastClick: { x: number; y: number; t: number } | null = null;
 
@@ -135,6 +137,29 @@ export class DrawTool implements Tool {
     this.changed();
   }
 
+  /**
+   * Añade una posición del GPS: en puntos crea la entidad; en líneas y polígonos añade un vértice
+   * (empieza el boceto si no lo hay). Devuelve `false` si no hay capa donde dibujar.
+   */
+  addPosition(coord: Position): boolean {
+    const layerId = this.layerId ?? this.ctx.drawTarget(this.kind);
+    if (!layerId) return false;
+    this.layerId = layerId;
+    this.fromGps = true;
+    if (this.kind === 'Point') {
+      this.commit({ type: 'Point', coordinates: [...coord] });
+      return true;
+    }
+    this.coords.push([...coord]);
+    this.changed();
+    return true;
+  }
+
+  /** Último vértice del boceto (o `null`). */
+  lastVertex(): Position | null {
+    return this.coords[this.coords.length - 1] ?? null;
+  }
+
   /** Quita el último vértice del boceto. */
   removeLast(): void {
     if (!this.coords.length) return;
@@ -170,8 +195,11 @@ export class DrawTool implements Tool {
     if (!layerId) return;
     const finalGeometry = this.ctx.finalizeGeometry(layerId, geometry);
     const id = this.ctx.store.transact(tr(LABEL[this.kind]), (tx) => tx.add(layerId, finalGeometry, {}));
-    this.ctx.setSelection([{ layerId, featureId: id }]);
+    const ref = { layerId, featureId: id };
+    const gps = this.fromGps;
+    this.ctx.setSelection([ref]);
     this.reset();
+    this.ctx.created(ref, { gps });
     this.changed();
   }
 
@@ -179,6 +207,7 @@ export class DrawTool implements Tool {
     this.coords = [];
     this.hover = null;
     this.layerId = null;
+    this.fromGps = false;
   }
 }
 

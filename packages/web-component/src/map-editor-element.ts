@@ -35,7 +35,7 @@ interface Toast {
 /** Tiempo mínimo que se muestra el aviso de ocupado (ms). */
 const MIN_BUSY_MS = 450;
 
-const ALL_UI = ['toolbar', 'layers', 'attributes', 'table', 'basemaps', 'status', 'search', 'view3d'] as const;
+const ALL_UI = ['toolbar', 'layers', 'attributes', 'table', 'basemaps', 'status', 'search', 'view3d', 'gps'] as const;
 type UiPart = (typeof ALL_UI)[number];
 
 /**
@@ -81,6 +81,7 @@ export class MapEditorElement extends LitElement {
     narrow: { state: true },
     attrDismissed: { state: true },
     attrExpanded: { state: true },
+    quickAttrs: { state: true },
     recoverable: { state: true },
     issuesOpen: { state: true },
     geometryOpen: { state: true },
@@ -141,6 +142,8 @@ export class MapEditorElement extends LitElement {
   declare attrDismissed: boolean;
   /** Hoja de atributos desplegada (móvil): por defecto solo se ve su cabecera. */
   declare attrExpanded: boolean;
+  /** Formulario de atributos abierto tras crear una entidad con el GPS (también con la herramienta de dibujo activa). */
+  declare quickAttrs: boolean;
   private mq: MediaQueryList | null = null;
   private onMq = (e: MediaQueryListEvent) => (this.narrow = e.matches);
   declare recoverable: SessionSummary | null;
@@ -589,6 +592,7 @@ export class MapEditorElement extends LitElement {
     this.panelOpen = !this.narrow;
     this.attrDismissed = false;
     this.attrExpanded = false;
+    this.quickAttrs = false;
     this.recoverable = null;
     this.issuesOpen = false;
     this.issuesCollapsed = false;
@@ -671,7 +675,16 @@ export class MapEditorElement extends LitElement {
       ed.on('paste-mapping-needed', (plan) => (this.dialog = { kind: 'paste', plan })),
       ed.on('selection-changed', () => {
         this.attrDismissed = false; // una selección nueva vuelve a mostrar los atributos
+        this.quickAttrs = false;
         this.requestUpdate();
+      }),
+      // Entidad tomada con el GPS: se piden sus atributos sin dejar la herramienta de dibujo
+      ed.on('feature-drawn', (e) => {
+        if (!e.gps || !ed.getGpsState().settings.askAttributes || !this.has('attributes')) return;
+        this.quickAttrs = true;
+        this.attrDismissed = false;
+        this.attrExpanded = true;
+        if (!this.narrow) this.panelOpen = true;
       }),
       ed.on('features-changed', (e) => this.emit('editor-change', e)),
       ed.on('selection-changed', (e) => this.emit('selection-change', e)),
@@ -832,12 +845,13 @@ export class MapEditorElement extends LitElement {
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
-              ${this.has('view3d') || this.has('toolbar')
+              ${this.has('view3d') || this.has('toolbar') || this.has('gps')
                 ? html`<div class="map-buttons">
                     ${this.has('view3d') ? html`<me-view3d .editor=${ed}></me-view3d>` : nothing}
                     ${this.has('toolbar')
                       ? html`<button class="panel icon processing" title=${t('process.title')} aria-label=${t('process.title')} aria-haspopup="dialog" @click=${() => (this.dialog = { kind: 'processing' })}>${icons.toolbox}</button>`
                       : nothing}
+                    ${this.has('gps') ? html`<me-gps .editor=${ed}></me-gps>` : nothing}
                   </div>`
                 : nothing}
               ${this.has('search')
@@ -862,7 +876,7 @@ export class MapEditorElement extends LitElement {
 
             `
           : nothing}
-        ${ed && this.has('toolbar') ? html`<me-edit-actions class="actions" .editor=${ed}></me-edit-actions>` : nothing}
+        ${ed && this.has('toolbar') && !this.quickFormShown(ed) ? html`<me-edit-actions class="actions" .editor=${ed}></me-edit-actions>` : nothing}
         ${this.renderRecovery()} ${this.renderToasts()}
         ${this.busyLabel
           ? html`<div class="busy" role="status" aria-live="polite" aria-busy="true">
@@ -921,6 +935,11 @@ export class MapEditorElement extends LitElement {
     </div>`;
   }
 
+  /** En el móvil, el formulario rápido de atributos (GPS) ocupa el sitio de la barra de acciones. */
+  private quickFormShown(ed: MapEditor): boolean {
+    return this.narrow && this.quickAttrs && !this.attrDismissed && ed.getSelection().length > 0 && this.has('attributes');
+  }
+
   /**
    * Paneles laterales. En escritorio, capas y atributos van en una columna, cada uno con su scroll.
    * En pantallas estrechas son una hoja inferior: las capas bajo el botón y los atributos aparecen
@@ -933,7 +952,7 @@ export class MapEditorElement extends LitElement {
     const tool = ed.getTool();
     const selected = ed.getSelection().length > 0;
     const showLayers = hasLayers && this.panelOpen;
-    const showAttrs = hasAttrs && (this.narrow ? selected && !this.attrDismissed && (tool === 'select' || tool === 'move') : this.panelOpen);
+    const showAttrs = hasAttrs && (this.narrow ? selected && !this.attrDismissed && (tool === 'select' || tool === 'move' || this.quickAttrs) : this.panelOpen);
     return html`
       <button class="panel side-toggle icon" title=${t(this.panelOpen ? 'panels.hide' : 'panels.show')} aria-label=${t('panels.label')} aria-expanded=${this.panelOpen} @click=${() => (this.panelOpen = !this.panelOpen)}>
         ${this.panelOpen ? icons.close : icons.layers}
@@ -952,7 +971,7 @@ export class MapEditorElement extends LitElement {
                   @me-open-catalog=${() => (this.dialog = { kind: 'catalog' })}
                 ></me-layer-panel>`
               : nothing}
-            ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => (this.attrDismissed = true)}></me-attribute-panel>` : nothing}
+            ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => ((this.attrDismissed = true), (this.quickAttrs = false))}></me-attribute-panel>` : nothing}
           </div>`
         : nothing}
     `;

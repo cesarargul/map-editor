@@ -35,6 +35,7 @@ import { FeatureStore, type StoreEvents } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
+import { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';
 import { MeasureTool } from './tools/measure.js';
 import { InfoTool } from './tools/info.js';
 import { alternativeInfoFormats, isInfoFormatError, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
@@ -122,6 +123,8 @@ export interface MapEditorOptions {
   search?: SearchOptions;
   /** Vista 3D: relieve, exageración, líneas verticales y teselas de elevación. */
   view3d?: Partial<View3DSettings>;
+  /** GPS: seguir la posición, precisión máxima, promedio, distancia al grabar, altitud como Z y formulario de atributos. */
+  gps?: Partial<GpsSettings>;
   /**
    * URL del worker de MapLibre (`maplibre-gl/dist/maplibre-gl-worker.mjs`). Necesaria cuando la
    * aplicación empaqueta MapLibre con un bundler (Vite, Angular CLI, webpack…).
@@ -221,6 +224,10 @@ export interface EditorEvents extends Record<string, unknown> {
   'search-result-changed': { result: SearchResult | null };
   /** Vista 3D activada o desactivada, o cambiado su ajuste. */
   'view3d-changed': { enabled: boolean; settings: View3DSettings };
+  /** Ha cambiado la posición, el estado o los ajustes del GPS. */
+  'gps-changed': GpsState;
+  /** Se ha dibujado una entidad (`gps`: tomada con el GPS, para pedir sus atributos). */
+  'feature-drawn': FeatureRef & { gps: boolean };
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -342,6 +349,7 @@ export class MapEditor {
 
     this.bindStore();
     this.view3d = new View3D(this.map, normalizeView3DSettings(options.view3d));
+    this.gpsSettings = normalizeGpsSettings(options.gps ?? {});
     // Vista 3D: se redibuja con los cambios de entidades, capas y selección
     // (cada capa se rehace solo cuando cambian sus entidades: contador de cambios por capa)
     this.disposers.push(
@@ -724,6 +732,8 @@ export class MapEditor {
     }
     this.tool.deactivate();
     this.tool = next;
+    if (this.gpsRecording && (!(next instanceof DrawTool) || next.kind === 'Point')) this.setGpsRecording(false);
+    if (this.gpsAverage) this.cancelGpsAverage();
     this.highlightedPart = null;
     this.tool.activate(this.context);
     this.lastSnap = null;
@@ -1153,6 +1163,278 @@ export class MapEditor {
 
   private groundSignature(): string {
     return this.groundSamples.map((p) => this.view3d.groundAt(p[0]!, p[1]!)?.toFixed(1) ?? '-').join(',');
+  }
+
+  // --- GPS (captura en campo) -----------------------------------------------------------------------
+
+  private gpsSettings: GpsSettings = DEFAULT_GPS_SETTINGS;
+  private gpsStatus: GpsStatus = 'off';
+  private gpsFix: GpsFix | null = null;
+  private gpsError: string | null = null;
+  private gpsWatch: number | null = null;
+  /** La próxima lectura es la primera desde que se encendió (acerca el mapa). */
+  private gpsFirst = false;
+  private gpsRecording = false;
+  /** Al grabar, el boceto ya tiene algún vértice (si se queda vacío, se ha terminado o cancelado). */
+  private gpsRecorded = false;
+  private gpsAverage: { fixes: GpsFix[]; total: number } | null = null;
+  private gpsWakeLock: { release(): Promise<void> } | null = null;
+  private gpsCleanup: Array<() => void> = [];
+
+  /** El navegador tiene geolocalización. */
+  isGpsSupported(): boolean {
+    return typeof navigator !== 'undefined' && !!navigator.geolocation;
+  }
+
+  /**
+   * Enciende el GPS: pide permiso al navegador y sigue la posición del dispositivo, que se dibuja con
+   * su círculo de precisión. Con `follow` el mapa se mantiene centrado en ella.
+   */
+  startGps(): void {
+    if (this.gpsWatch !== null || this.destroyed) return;
+    if (!this.isGpsSupported()) return this.gpsFailed(tr('core.gps.unsupported'));
+    if (typeof window !== 'undefined' && window.isSecureContext === false) return this.gpsFailed(tr('core.gps.insecure'));
+    this.gpsStatus = 'searching';
+    this.gpsError = null;
+    this.gpsFix = null;
+    this.gpsFirst = true;
+    this.gpsWatch = navigator.geolocation.watchPosition(
+      (p) => this.onGpsFix(toGpsFix(p)),
+      (e) => this.onGpsError(e),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 },
+    );
+    // Mover el mapa a mano deja de seguir la posición
+    const onDrag = () => {
+      if (!this.gpsSettings.follow) return;
+      this.gpsSettings = { ...this.gpsSettings, follow: false };
+      this.emitGps();
+    };
+    // Al volver a la página (la pantalla se apagó) se pide otra vez que no se apague mientras se graba
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && this.gpsRecording) void this.keepScreenOn(true);
+    };
+    this.map.on('dragstart', onDrag);
+    document.addEventListener('visibilitychange', onVisible);
+    this.gpsCleanup = [() => this.map.off('dragstart', onDrag), () => document.removeEventListener('visibilitychange', onVisible)];
+    this.emitGps();
+  }
+
+  /** Apaga el GPS (y deja de grabar). */
+  stopGps(): void {
+    this.setGpsRecording(false);
+    this.gpsAverage = null;
+    if (this.gpsWatch !== null) navigator.geolocation.clearWatch(this.gpsWatch);
+    this.gpsWatch = null;
+    this.gpsCleanup.forEach((d) => d());
+    this.gpsCleanup = [];
+    this.gpsStatus = 'off';
+    this.gpsFix = null;
+    this.gpsError = null;
+    this.renderGps();
+    this.emitGps();
+  }
+
+  getGpsState(): GpsState {
+    return {
+      status: this.gpsStatus,
+      fix: this.gpsFix,
+      error: this.gpsError,
+      recording: this.gpsRecording,
+      averaging: this.gpsAverage ? { done: this.gpsAverage.fixes.length, total: this.gpsAverage.total } : null,
+      settings: { ...this.gpsSettings },
+    };
+  }
+
+  setGpsSettings(patch: Partial<GpsSettings>): void {
+    const follow = patch.follow === true && !this.gpsSettings.follow;
+    this.gpsSettings = normalizeGpsSettings(patch, this.gpsSettings);
+    if (follow) this.centerOnGps();
+    this.emitGps();
+  }
+
+  /** Centra el mapa en la posición del GPS y vuelve a seguirla. */
+  centerOnGps(): void {
+    const fix = this.gpsFix;
+    if (!fix) return;
+    if (!this.gpsSettings.follow) this.gpsSettings = { ...this.gpsSettings, follow: true };
+    this.map.easeTo({ center: fix.lngLat, zoom: Math.max(this.map.getZoom(), 18), duration: 500 });
+    this.emitGps();
+  }
+
+  /**
+   * Por qué ahora no se puede tomar la posición del GPS (`null` si se puede): hace falta el GPS con
+   * señal y una herramienta de dibujo (punto, línea o polígono) con su capa.
+   */
+  getGpsCaptureAvailability(): string | null {
+    if (this.gpsStatus === 'off') return tr('core.gps.off');
+    if (!this.gpsFix) return tr('core.gps.noFix');
+    if (!(this.tool instanceof DrawTool)) return tr('core.gps.chooseTool');
+    if (this.gpsAverage) return tr('core.gps.averaging');
+    return null;
+  }
+
+  /**
+   * Toma la posición del GPS: con «Punto» crea un punto; con «Línea» o «Polígono» añade un vértice al
+   * boceto. Con promedio, espera a reunir las lecturas indicadas en los ajustes.
+   */
+  captureGpsPosition(): void {
+    const reason = this.getGpsCaptureAvailability();
+    if (reason) {
+      this.message('warning', reason);
+      return;
+    }
+    if (this.gpsSettings.average > 1) {
+      this.gpsAverage = { fixes: [], total: this.gpsSettings.average };
+      this.emitGps();
+      return;
+    }
+    this.addGpsPosition(this.gpsFix!);
+  }
+
+  /** Cancela la captura con promedio en curso. */
+  cancelGpsAverage(): void {
+    if (!this.gpsAverage) return;
+    this.gpsAverage = null;
+    this.emitGps();
+  }
+
+  /** Por qué no se puede grabar un recorrido (`null` si se puede): GPS encendido y dibujando una línea o un polígono. */
+  getGpsRecordingAvailability(): string | null {
+    if (this.gpsStatus === 'off') return tr('core.gps.off');
+    if (!(this.tool instanceof DrawTool) || this.tool.kind === 'Point') return tr('core.gps.recordTool');
+    return null;
+  }
+
+  /**
+   * Graba el recorrido: mientras está activo, cada lectura a más de `minDistance` metros del último
+   * vértice (y con precisión mejor que `maxAccuracy`) se añade a la línea o el polígono en curso.
+   * La pantalla se mantiene encendida (el navegador deja de dar posiciones con ella apagada).
+   */
+  setGpsRecording(on: boolean): void {
+    if (on === this.gpsRecording) return;
+    if (on) {
+      const reason = this.getGpsRecordingAvailability();
+      if (reason) {
+        this.message('warning', reason);
+        return;
+      }
+    }
+    this.gpsRecording = on;
+    this.gpsRecorded = false;
+    void this.keepScreenOn(on);
+    if (on && this.gpsFix && !this.gpsAverage) this.recordGpsFix(this.gpsFix);
+    this.renderGps();
+    this.emitGps();
+  }
+
+  private gpsFailed(error: string): void {
+    this.gpsStatus = 'error';
+    this.gpsError = error;
+    this.message('error', error);
+    this.emitGps();
+  }
+
+  private onGpsFix(fix: GpsFix): void {
+    if (this.destroyed || this.gpsWatch === null) return;
+    this.gpsFix = fix;
+    this.gpsStatus = 'active';
+    this.gpsError = null;
+    if (this.gpsSettings.follow) {
+      const zoom = this.gpsFirst ? Math.max(this.map.getZoom(), 18) : this.map.getZoom();
+      this.map.easeTo({ center: fix.lngLat, zoom, duration: this.gpsFirst ? 800 : 300 });
+    }
+    this.gpsFirst = false;
+    const avg = this.gpsAverage;
+    if (avg) {
+      avg.fixes.push(fix);
+      if (avg.fixes.length >= avg.total) {
+        this.gpsAverage = null;
+        const mean = averageFixes(avg.fixes);
+        if (mean && this.tool instanceof DrawTool) this.addGpsPosition(mean);
+      }
+    } else if (this.gpsRecording) {
+      this.recordGpsFix(fix);
+    }
+    this.renderGps();
+    this.emitGps();
+  }
+
+  private onGpsError(e: GeolocationPositionError): void {
+    if (this.gpsWatch === null) return;
+    if (e.code === e.PERMISSION_DENIED) {
+      this.stopGps();
+      this.gpsFailed(tr('core.gps.denied'));
+      return;
+    }
+    // Sin señal o tiempo agotado: el navegador sigue intentándolo
+    this.gpsError = tr(e.code === e.TIMEOUT ? 'core.gps.timeout' : 'core.gps.unavailable');
+    if (!this.gpsFix) this.gpsStatus = 'error';
+    this.emitGps();
+  }
+
+  private recordGpsFix(fix: GpsFix): void {
+    const tool = this.tool;
+    if (!(tool instanceof DrawTool) || tool.kind === 'Point') return;
+    if (shouldRecord(tool.lastVertex(), fix, this.gpsSettings)) tool.addPosition(fixPosition(fix, this.gpsUsesAltitude()));
+  }
+
+  private addGpsPosition(fix: GpsFix): void {
+    const tool = this.tool;
+    if (!(tool instanceof DrawTool)) return;
+    const accuracy = formatNumber(fix.accuracy, { maximumFractionDigits: 1 });
+    if (fix.accuracy > this.gpsSettings.maxAccuracy) this.message('warning', tr('core.gps.lowAccuracy', { accuracy, max: formatNumber(this.gpsSettings.maxAccuracy) }));
+    if (!tool.addPosition(fixPosition(fix, this.gpsUsesAltitude()))) return;
+    if (tool.kind === 'Point') this.message('info', tr('core.gps.pointAdded', { accuracy }));
+  }
+
+  /** La altitud del GPS se guarda como Z si se ha pedido y la capa donde se dibuja es 3D (no se convierte una capa 2D). */
+  private gpsUsesAltitude(): boolean {
+    const layer = this.activeLayer ? this.store.getLayer(this.activeLayer) : null;
+    return this.gpsSettings.useAltitude && !!layer?.source.hasZ;
+  }
+
+  /** El boceto se ha terminado o cancelado: deja de grabar. */
+  private checkGpsRecording(sketchVertices: number): void {
+    if (!this.gpsRecording) return;
+    if (sketchVertices > 0) this.gpsRecorded = true;
+    else if (this.gpsRecorded) this.setGpsRecording(false);
+  }
+
+  private async keepScreenOn(on: boolean): Promise<void> {
+    if (!on) {
+      const lock = this.gpsWakeLock;
+      this.gpsWakeLock = null;
+      await lock?.release().catch(() => undefined);
+      return;
+    }
+    const wake = (navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    if (!wake) return;
+    try {
+      const lock = await wake.request('screen');
+      if (this.gpsRecording) {
+        await this.gpsWakeLock?.release().catch(() => undefined);
+        this.gpsWakeLock = lock;
+      } else await lock.release();
+    } catch {
+      /* sin permiso (p. ej. batería baja): la grabación sigue */
+    }
+  }
+
+  private renderGps(): void {
+    const fix = this.gpsFix;
+    if (!fix || this.gpsStatus === 'off') {
+      this.renderer.setGps([]);
+      return;
+    }
+    const features: Feature[] = [{ type: 'Feature', geometry: accuracyCircle(fix), properties: { kind: 'gps-accuracy' } }];
+    const last = this.tool instanceof DrawTool && this.tool.kind !== 'Point' ? this.tool.lastVertex() : null;
+    if (last && this.gpsRecording) features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [last, fix.lngLat] }, properties: { kind: 'gps-track' } });
+    features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: fix.lngLat }, properties: { kind: 'gps-point' } });
+    this.renderer.setGps(features);
+  }
+
+  private emitGps(): void {
+    this.events.emit('gps-changed', this.getGpsState());
   }
 
   // --- Buscador de lugares ------------------------------------------------------------------------
@@ -2545,7 +2827,10 @@ export class MapEditor {
   }
 
   private emitEditState(): void {
-    this.events.emit('edit-state-changed', this.getEditState());
+    const state = this.getEditState();
+    this.checkGpsRecording(state.sketchVertices);
+    this.events.emit('edit-state-changed', state);
+    if (this.gpsRecording) this.renderGps();
   }
 
   getSelection(): FeatureRef[] {
@@ -2733,6 +3018,7 @@ export class MapEditor {
     this.destroyed = true;
     void this.autosaver?.flush();
     this.autosaver?.dispose();
+    this.stopGps();
     this.tool.deactivate();
     if (this.view3dTimer) clearTimeout(this.view3dTimer);
     this.disposers.forEach((d) => d());
@@ -2776,6 +3062,7 @@ export class MapEditor {
       setTool: (id) => self.setTool(id),
       message: (lvl, t) => self.message(lvl, t),
       stateChanged: () => self.emitEditState(),
+      created: (ref, info) => self.events.emit('feature-drawn', { ...ref, gps: info.gps }),
       applyEdit: (ops) => self.applyEdit(ops),
       identify: (p) => void self.identify(p),
     };

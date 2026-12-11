@@ -1345,3 +1345,108 @@ test('móvil: tabla con búsqueda, orden por columnas, filtro por la vista, sele
   await page.evaluate(() => void window.editor.map.jumpTo({ center: [-3.7, 40.2], zoom: 14 }));
   await expect(table.locator('tbody tr')).toHaveCount(4);
 });
+
+test('móvil: captura en campo con el GPS (punto con sus atributos, promedio y recorrido grabado)', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 40.4, longitude: -3.7, accuracy: 4 });
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => void window.editor.createLayer('Arquetas', 'Point', { fields: [{ name: 'nombre', type: 'string' }] }));
+  const gps = page.locator('me-gps');
+  const actions = page.locator('me-edit-actions');
+  const attrs = page.locator('me-attribute-panel');
+
+  // Encender el GPS: el mapa se centra en la posición y la dibuja con su círculo de precisión
+  await gps.getByRole('button', { name: 'GPS', exact: true }).tap();
+  await expect(gps.getByRole('button', { name: 'GPS', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForFunction(() => window.editor.getGpsState().status === 'active');
+  await page.waitForFunction(() => {
+    const c = window.editor.map.getCenter();
+    return Math.abs(c.lng + 3.7) < 1e-5 && Math.abs(c.lat - 40.4) < 1e-5 && window.editor.map.getZoom() >= 18;
+  });
+  await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-gps-point'] }).length === 1);
+
+  // Estado y ajustes, dentro de la pantalla
+  await gps.getByRole('button', { name: 'Estado y ajustes del GPS' }).tap();
+  const settings = gps.locator('.settings');
+  await expect(settings).toContainText('Precisión ±4 m');
+  const box = (await settings.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await gps.getByRole('button', { name: 'Estado y ajustes del GPS' }).tap();
+
+  // Punto en mi posición con la herramienta Punto: se abre su formulario y la barra deja sitio
+  await expect(actions.getByRole('button', { name: 'Punto aquí' })).toHaveCount(0);
+  await page.locator('me-toolbar button[aria-label="Dibujar punto"]').tap();
+  await expect(actions).toContainText('±4 m');
+  await actions.getByRole('button', { name: 'Punto aquí' }).tap();
+  const points = () => page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers()[0]!.id).map((f) => (f.geometry as unknown as { coordinates: number[] }).coordinates));
+  await expect.poll(points).toEqual([[-3.7, 40.4]]);
+  await expect(attrs).toBeVisible();
+  await expect(page.locator('me-edit-actions')).toHaveCount(0);
+  const name = attrs.locator('input[aria-label="nombre"]');
+  await expect(name).toBeInViewport();
+  await name.fill('A-1');
+  await name.press('Enter');
+  await name.blur();
+  await expect.poll(() => page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers()[0]!.id)[0]!.properties['nombre'])).toBe('A-1');
+  // Al cerrar el formulario vuelve la barra, sin dejar la herramienta de dibujo
+  await attrs.locator('button[aria-label="Cerrar atributos"]').tap();
+  await expect(attrs).toHaveCount(0);
+  await expect(actions.getByRole('button', { name: 'Punto aquí' })).toBeVisible();
+  expect(await page.evaluate(() => window.editor.getTool())).toBe('draw-point');
+
+  // Con promedio: espera a reunir las lecturas y usa su media
+  await page.evaluate(() => window.editor.setGpsSettings({ average: 3, askAttributes: false }));
+  await actions.getByRole('button', { name: 'Punto aquí' }).tap();
+  await expect(actions).toContainText('Promediando 0/3');
+  for (const lng of [-3.69, -3.6902, -3.6904]) {
+    await context.setGeolocation({ latitude: 40.41, longitude: lng, accuracy: 4 });
+    await page.waitForFunction((x) => window.editor.getGpsState().fix?.lngLat[0] === x, lng);
+  }
+  await expect.poll(async () => (await points()).length).toBe(2);
+  const mean = (await points())[1]!;
+  expect(mean[0]).toBeCloseTo(-3.6902, 6);
+  expect(mean[1]).toBeCloseTo(40.41, 6);
+  await expect(attrs).toHaveCount(0);
+
+  // Recorrido: una línea grabando un vértice cada 5 m al moverse; las lecturas con poca precisión no cuentan
+  await page.evaluate(() => {
+    window.editor.setGpsSettings({ average: 1, minDistance: 5, maxAccuracy: 10, askAttributes: true });
+    window.editor.createLayer('Senda', 'LineString');
+  });
+  await page.locator('me-toolbar button[aria-label="Dibujar línea"]').tap();
+  await actions.getByRole('button', { name: 'Grabar' }).tap();
+  await expect(actions.getByRole('button', { name: 'Pausar' })).toHaveAttribute('aria-pressed', 'true');
+  const sketch = () => page.evaluate(() => window.editor.getEditState().sketchVertices);
+  await expect.poll(sketch).toBe(1);
+  // ~8,5 m al este por paso (a 40,41° de latitud, 0,0001° ≈ 8,5 m); 2 m no basta; ±30 m se descarta
+  const steps: Array<[number, number, number]> = [[-3.6903, 4, 2], [-3.69028, 4, 2], [-3.6902, 30, 2], [-3.6901, 30, 2], [-3.6900, 5, 3], [-3.6899, 5, 4]];
+  for (const [lng, accuracy, expected] of steps) {
+    await context.setGeolocation({ latitude: 40.41, longitude: lng, accuracy });
+    await page.waitForFunction(([x, a]) => window.editor.getGpsState().fix?.lngLat[0] === x && window.editor.getGpsState().fix?.accuracy === a, [lng, accuracy]);
+    await expect.poll(sketch).toBe(expected);
+  }
+  // Tramo provisional hasta la posición mientras se graba
+  await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-gps-track'] }).length > 0);
+  // Pausar: moverse ya no añade vértices, pero se puede añadir uno a mano
+  await actions.getByRole('button', { name: 'Pausar' }).tap();
+  await context.setGeolocation({ latitude: 40.41, longitude: -3.6897, accuracy: 4 });
+  await page.waitForFunction(() => window.editor.getGpsState().fix?.lngLat[0] === -3.6897);
+  expect(await sketch()).toBe(4);
+  await actions.getByRole('button', { name: 'Vértice aquí' }).tap();
+  await expect.poll(sketch).toBe(5);
+  await actions.getByRole('button', { name: 'Grabar' }).tap();
+  await actions.getByRole('button', { name: 'Terminar' }).tap();
+  // Terminar deja de grabar y abre el formulario de la línea nueva
+  await expect.poll(() => page.evaluate(() => window.editor.getGpsState().recording)).toBe(false);
+  const line = await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().at(-1)!.id)[0]!.geometry as unknown as { coordinates: number[][] });
+  expect(line.coordinates.map((c) => c[0])).toEqual([-3.6904, -3.6903, -3.69, -3.6899, -3.6897]);
+  await expect(attrs).toBeVisible();
+
+  // Apagar el GPS quita la posición del mapa
+  await gps.getByRole('button', { name: 'GPS', exact: true }).tap();
+  await expect.poll(() => page.evaluate(() => window.editor.getGpsState().status)).toBe('off');
+  await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-gps-point'] }).length === 0);
+  await expect(actions.getByRole('button', { name: 'Vértice aquí' })).toHaveCount(0);
+});

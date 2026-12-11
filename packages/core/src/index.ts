@@ -216,3 +216,4 @@ export {
 export type { ProcessReport } from './processing/analysis.js';
 export { computeStats, type StatId } from './processing/stats.js';
 export { PREDICATES, type Predicate, type Family } from './processing/geom.js';
+export { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';

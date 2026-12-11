@@ -1,9 +1,10 @@
 import { css, html, nothing } from 'lit';
-import { getLocale, type Position, type SnapResult, type ToolId } from '@map-editor/core';
+import { formatNumber, getLocale, type GpsState, type Position, type SnapResult, type ToolId } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { toolText } from './toolbar.js';
+import { accuracyText } from './gps.js';
 import { t, type UiKey } from '../i18n/index.js';
 
 /** Selector de mapa base. */
@@ -220,12 +221,26 @@ export class MeEditActions extends EditorConsumer {
         width: 8.5em;
         min-height: 40px;
       }
+      .acc {
+        font-variant-numeric: tabular-nums;
+        padding: 0 4px;
+      }
+      .acc.bad {
+        color: var(--me-modified);
+        font-weight: 600;
+      }
+      button.rec svg {
+        color: var(--me-deleted);
+      }
+      button.rec[aria-pressed='true'] svg {
+        color: inherit;
+      }
     `,
   ];
 
   constructor() {
     super();
-    this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed'];
+    this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed', 'gps-changed'];
   }
 
   /** Lleva el foco a la distancia con un primer carácter (p. ej. al empezar a teclear un número mientras se dibuja). */
@@ -261,18 +276,44 @@ export class MeEditActions extends EditorConsumer {
     </form>`;
   }
 
+  /** Captura con el GPS mientras se dibuja: punto o vértice en la posición, grabar el recorrido y promedio en curso. */
+  private gpsControls(g: GpsState, linear: boolean) {
+    const ed = this.editor!;
+    const fix = g.fix;
+    const accuracy = fix
+      ? html`<span class="acc ${fix.accuracy > g.settings.maxAccuracy ? 'bad' : ''}" title=${t('gps.accuracy', { accuracy: accuracyText(fix.accuracy) })}>${accuracyText(fix.accuracy)}</span>`
+      : html`<span class="acc">${t('gps.searching')}</span>`;
+    if (g.averaging) {
+      return html`<span class="acc" role="status">${t('gps.averaging', { done: g.averaging.done, total: g.averaging.total })}</span>
+        <button class="outline" @click=${() => ed.cancelGpsAverage()}>${icons.close} ${t('common.cancel')}</button>`;
+    }
+    return html`${accuracy}
+      <button class=${linear ? 'outline' : 'primary'} ?disabled=${!fix} @click=${() => ed.captureGpsPosition()}>${icons.location} ${t(linear ? 'gps.vertexHere' : 'gps.pointHere')}</button>
+      ${linear
+        ? html`<button class="outline rec" aria-pressed=${g.recording} title=${t(g.recording ? 'gps.pause.title' : 'gps.record.title', { distance: formatNumber(g.settings.minDistance) })} @click=${() => ed.setGpsRecording(!g.recording)}>
+            ${g.recording ? icons.pause : icons.record} ${t(g.recording ? 'gps.pause' : 'gps.record')}
+          </button>`
+        : nothing}`;
+  }
+
   override render() {
     const ed = this.editor;
     if (!ed) return nothing;
     const s = ed.getEditState();
     const drawing = s.tool === 'draw-line' || s.tool === 'draw-polygon';
+    const gps = ed.getGpsState();
+    const withGps = gps.status !== 'off' && (drawing || s.tool === 'draw-point');
     if (drawing && s.sketchVertices > 0) {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.drawing')}>
-        ${s.numericInput ? this.numericForm() : nothing}
+        ${withGps ? this.gpsControls(gps, drawing) : nothing}
+        ${s.numericInput && !(withGps && gps.recording) ? this.numericForm() : nothing}
         <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ ${t('actions.finish')}</button>
         <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>
         <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} ${t('common.cancel')}</button>
       </div>`;
+    }
+    if (withGps) {
+      return html`<div class="bar panel op gps" role="toolbar" aria-label=${t('gps.actions')}>${this.gpsControls(gps, drawing)}</div>`;
     }
     // Herramientas de operación (dividir, cortar, rotar…): instrucción, Aplicar y Cancelar
     if (s.hint || s.canApply || s.canCancel) {
