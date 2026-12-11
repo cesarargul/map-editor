@@ -1683,3 +1683,76 @@ test('móvil: visibilidad por escala de una capa y de sus etiquetas', async ({ p
   await expect(panel.locator('details.scale p.status').first()).toContainText('las etiquetas se ven');
   await expect.poll(() => drawn('label-line'), { timeout: 10_000 }).toBeGreaterThan(0);
 });
+
+test('móvil: herramientas CAD con toques (rectángulo con ancho escrito y dibujo ortogonal) sin desbordar la barra', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    window.editor.createLayer('Lindes', 'LineString');
+    window.editor.createLayer('Parcelas', 'Polygon');
+    window.editor.map.fitBounds([...ll(-10, -10), ...ll(110, 110)] as [number, number, number, number], { padding: 20, animate: false });
+  });
+  const screen = (x: number, y: number) =>
+    page.evaluate(([x, y]) => {
+      const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+      const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+      const c = window.mapEditorCore.fromMercator([ox! + x! * k, oy! + y! * k]) as [number, number];
+      const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+      const p = window.editor.map.project(c);
+      return { x: rect.left + p.x, y: rect.top + p.y };
+    }, [x, y]);
+  const tap = async (x: number, y: number) => {
+    const p = await screen(x, y);
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(200);
+  };
+  const local = (name: string) =>
+    page.evaluate((name) => {
+      const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+      const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+      const l = window.editor.getLayers().find((x) => x.name === name)!;
+      const g = window.editor.store.getFeatures(l.id)[0]?.geometry as unknown as { coordinates: unknown } | undefined;
+      const flat = (g ? (name === 'Parcelas' ? (g.coordinates as number[][][])[0]! : (g.coordinates as number[][])) : []) as Array<[number, number]>;
+      return flat.map((c) => {
+        const [x, y] = window.mapEditorCore.toMercator(c);
+        return [Math.round((x! - ox!) / k) + 0, Math.round((y! - oy!) / k) + 0];
+      });
+    }, name);
+  const fits = () =>
+    page.locator('me-edit-actions .bar').evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      return b.scrollWidth <= b.clientWidth + 1 && r.left >= 0 && r.right <= window.innerWidth + 1;
+    });
+
+  // Rectángulo: dos vértices de un lado, ancho escrito y toque en el lado
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').tap();
+  await page.locator('me-geometry-menu button[data-tool="draw-rectangle"]').tap();
+  await tap(0, 0);
+  await tap(60, 0);
+  const width = page.locator('me-edit-actions input[data-input="width"]');
+  await expect(width).toBeVisible();
+  expect(await fits()).toBe(true);
+  await width.fill('30');
+  await width.press('Enter');
+  await tap(30, 20);
+  await expect.poll(async () => (await local('Parcelas')).slice(0, 4)).toEqual([[0, 0], [60, 0], [60, 30], [0, 30]]);
+
+  // Dibujo de una línea con el botón 90°
+  await page.evaluate(() => window.editor.setActiveLayer(window.editor.getLayers().find((l) => l.name === 'Lindes')!.id));
+  await page.locator('me-toolbar button[aria-label="Dibujar línea"]').tap();
+  await tap(0, 60);
+  await tap(50, 60);
+  const ortho = page.locator('me-edit-actions button.ortho');
+  await expect(ortho).toBeVisible();
+  expect(await fits()).toBe(true);
+  await ortho.tap();
+  await expect(ortho).toHaveAttribute('aria-pressed', 'true');
+  await tap(56, 90);
+  await page.locator('me-edit-actions button', { hasText: 'Terminar' }).tap();
+  await expect.poll(async () => (await local('Lindes')).length).toBe(3);
+  const c = await local('Lindes');
+  expect(Math.abs(c[2]![0]! - 50)).toBeLessThanOrEqual(1);
+});
