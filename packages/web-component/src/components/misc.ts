@@ -259,7 +259,7 @@ export class MeEditActions extends EditorConsumer {
 
   constructor() {
     super();
-    this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed', 'gps-changed', 'features-changed', 'snap-config-changed'];
+    this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed', 'gps-changed', 'features-changed', 'snap-config-changed', 'active-layer-changed', 'layers-changed'];
   }
 
   /** Lleva el foco a la distancia con un primer carácter (p. ej. al empezar a teclear un número mientras se dibuja). */
@@ -352,6 +352,15 @@ export class MeEditActions extends EditorConsumer {
         : nothing}`;
   }
 
+  /** Casilla «Nodos en cruces» de las herramientas que la admiten. */
+  private nodeToggle(s: EditState) {
+    if (s.nodeCrossings === null) return nothing;
+    return html`<label class="tin check" title=${t('actions.nodeCrossings.title')}
+      ><input type="checkbox" data-input="nodeCrossings" .checked=${s.nodeCrossings} @change=${(e: Event) => this.editor!.setNodeCrossings((e.target as HTMLInputElement).checked)} />
+      ${t('actions.nodeCrossings')}</label
+    >`;
+  }
+
   override render() {
     const ed = this.editor;
     if (!ed) return nothing;
@@ -363,6 +372,7 @@ export class MeEditActions extends EditorConsumer {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.drawing')}>
         ${withGps ? this.gpsControls(gps, drawing) : nothing}
         ${s.numericInput && !(withGps && gps.recording) ? this.numericForm(this.orthoButton(s)) : this.orthoButton(s)}
+        ${this.nodeToggle(s)}
         <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ ${t('actions.finish')}</button>
         <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>
         <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} ${t('common.cancel')}</button>
@@ -376,6 +386,7 @@ export class MeEditActions extends EditorConsumer {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.operation')}>
         ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
         ${this.toolInputs(s)}
+        ${this.nodeToggle(s)}
         ${s.numericInput ? this.numericForm(this.orthoButton(s)) : this.orthoButton(s)}
         ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ ${s.applyLabel ?? t('common.apply')}</button>` : nothing}
         ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>` : nothing}
@@ -383,8 +394,9 @@ export class MeEditActions extends EditorConsumer {
       </div>`;
     }
     const canDelete = s.tool === 'select' && s.activeVertex;
-    if (canDelete || s.sharedVertices) {
-      return html`<div class="bar panel" role="toolbar" aria-label=${t('actions.vertex')}>
+    if (canDelete || s.sharedVertices || s.nodeCrossings !== null) {
+      return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.vertex')}>
+        ${this.nodeToggle(s)}
         ${s.sharedVertices
           ? html`<label class="tin check" title=${t('actions.linkShared.title')}
               ><input type="checkbox" data-input="linkShared" .checked=${s.linkShared} @change=${(e: Event) => ed.setLinkSharedVertices((e.target as HTMLInputElement).checked)} />

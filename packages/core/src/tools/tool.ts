@@ -152,6 +152,8 @@ export interface EditState {
   sharedVertices: boolean;
   /** Los vértices compartidos se mueven juntos (si no, cada entidad se edita por separado). */
   linkShared: boolean;
+  /** «Nodos en cruces» (casilla de las herramientas que lo admiten), o `null` si no se aplica ahora. */
+  nodeCrossings: boolean | null;
 }
 
 export interface Tool {

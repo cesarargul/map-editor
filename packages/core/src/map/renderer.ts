@@ -1,4 +1,4 @@
-import type { Feature, FeatureCollection, Geometry } from 'geojson';
+import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import type { ExpressionSpecification, GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 import type { FeatureStore } from '../store/store.js';
 import type { EditorFeature, LayerInfo, LayerStyle, LineDash } from '../types.js';
@@ -8,13 +8,14 @@ import { thematicExpression } from './thematic.js';
 import { zoomRangeFor, type ScaleRange } from './scale.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
+export const FLASH_SOURCE = 'me-flash';
 export const ISSUES_SOURCE = 'me-issues';
 export const SEARCH_SOURCE = 'me-search';
 export const GPS_SOURCE = 'me-gps';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-removed', 'me-overlay-guide', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-removed', 'me-overlay-guide', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-flash', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
 /** Color de la parte resaltada desde la tabla de vértices. */
@@ -256,6 +257,14 @@ export class Renderer {
         'circle-stroke-width': ['case', ['boolean', ['get', 'shared'], false], 3, 2],
       },
     });
+    // Nodos recién creados en los cruces (resalte de medio segundo)
+    if (!map.getSource(FLASH_SOURCE)) map.addSource(FLASH_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    add({
+      id: 'me-flash',
+      type: 'circle',
+      source: FLASH_SOURCE,
+      paint: { 'circle-radius': this.coarse ? 16 : 12, 'circle-color': '#8e24aa', 'circle-opacity': 0.35, 'circle-stroke-color': '#8e24aa', 'circle-stroke-width': 3 },
+    });
     add({
       id: 'me-overlay-snap',
       type: 'circle',
@@ -456,6 +465,20 @@ export class Renderer {
     this.gps = { type: 'FeatureCollection', features };
     const src = this.map.getSource(GPS_SOURCE) as GeoJSONSource | undefined;
     void src?.setData(this.gps);
+  }
+
+  private flashTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Resalta unos puntos durante medio segundo (p. ej. los nodos creados en los cruces). */
+  flashNodes(points: Position[]): void {
+    const src = this.map.getSource(FLASH_SOURCE) as GeoJSONSource | undefined;
+    if (!src) return;
+    void src.setData({ type: 'FeatureCollection', features: points.map((p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: p }, properties: {} })) });
+    if (this.flashTimer) clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => {
+      this.flashTimer = null;
+      void (this.map.getSource(FLASH_SOURCE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
+    }, 500);
   }
 
   setOverlay(features: Feature[]): void {
