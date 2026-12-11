@@ -1,4 +1,4 @@
-export { MapEditor, type GeoprocessSpec, type GeoprocessId, setMapLibreWorkerUrl, orderByGeometry, type LayerOrderMode, type MapEditorOptions, type SearchOptions, type SearchResponse, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
+export { MapEditor, type ProcessParamValue, type ProcessRunResult, setMapLibreWorkerUrl, orderByGeometry, type LayerOrderMode, type MapEditorOptions, type SearchOptions, type SearchResponse, type EditorEvents, type MessageLevel, type ValidationScope } from './editor.js';
 export { t, setLocale, getLocale, detectLocale, registerMessages, hasMessage, formatNumber, compareText, i18nEvents, SUPPORTED_LOCALES, LOCALE_NAMES, type Message, type Messages, type MessageParams, type SupportedLocale } from './i18n.js';
 export * from './types.js';
 export { FeatureStore, inferFields, type HistoryEntry, type StoreEvents, type NewLayerInput, Transaction } from './store/store.js';
@@ -174,21 +174,45 @@ export {
 export { DEFAULT_VIEW3D, DEFAULT_TERRAIN_URL, normalizeView3DSettings, type View3DSettings } from './view3d/view3d.js';
 export { buildDrops, buildLayerMesh, buildScene, layersWith3D, meshIsEmpty, minZ, toRgba, type BinaryDrops, type BinaryPaths, type BinaryPoints, type LayerMesh3D, type MeshOptions, type Scene, type SceneOptions } from './view3d/scene.js';
 export {
-  GEOPROCESSES,
   ProcessCancelled,
   bufferLayer,
   clipLineToPolygon,
   combineFields,
   convexHullLayer,
+  differenceLayer,
   dissolveLayer,
   eliminatePolygons,
   intersectLayers,
   maskLayer,
   singleParts,
+  symDifferenceLayers,
   unionLayers,
+  type BufferOptions,
   type EliminateMode,
+  type EndCapStyle,
+  type JoinStyle,
   type ProcessContext,
   type ProcessFeature,
   type ProcessLayer,
   type ProcessOutput,
 } from './processing/geoprocessing.js';
+export * as processing from './processing/public.js';
+export {
+  ALGORITHMS,
+  PROCESS_GROUPS,
+  algorithmDescription,
+  algorithmTitle,
+  getAlgorithm,
+  groupTitle,
+  optionLabel,
+  paramLabel,
+  type AlgorithmDef,
+  type AlgorithmResult,
+  type ParamDef,
+  type ParamType,
+  type ProcessGroup,
+  type SelectionMethod,
+} from './processing/algorithms.js';
+export type { ProcessReport } from './processing/analysis.js';
+export { computeStats, type StatId } from './processing/stats.js';
+export { PREDICATES, type Predicate, type Family } from './processing/geom.js';

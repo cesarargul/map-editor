@@ -1,14 +1,16 @@
-import { css, html, nothing, svg } from 'lit';
-import type { EditorEvents, EliminateMode, GeoprocessId, GeoprocessSpec, LayerInfo } from '@map-editor/core';
-import { GEOPROCESSES } from '@map-editor/core';
+import { css, html, nothing, svg, type TemplateResult } from 'lit';
+import type { AlgorithmDef, EditorEvents, Family, LayerInfo, ParamDef, ProcessGroup, ProcessParamValue, ProcessReport } from '@map-editor/core';
+import { ALGORITHMS, KNOWN_CRS, PROCESS_GROUPS, algorithmDescription, algorithmTitle, downloadBlob, getLocale, groupTitle, optionLabel, paramLabel } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
-import { t, type UiKey } from '../i18n/index.js';
+import { t } from '../i18n/index.js';
 import { dialogStyles } from './dialogs.js';
 
 /** Texto comparable: minúsculas y sin tildes. */
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+const pictoSvg = (content: unknown) => html`<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${content}</svg>`;
 
 /** Pictograma de dos figuras (entrada A y superposición B) con el resultado relleno, como en QGIS. */
 function venn(kind: 'clip' | 'difference' | 'intersection' | 'union' | 'symdifference') {
@@ -22,10 +24,10 @@ function venn(kind: 'clip' | 'difference' | 'intersection' | 'union' | 'symdiffe
     union: svg`<circle cx="9" cy="12" r="6" class="fill"/><circle cx="15" cy="12" r="6" class="fill"/>`,
     symdifference: svg`<mask id="${id}"><rect width="24" height="24" fill="white"/><clipPath id="${id}c"><circle cx="15" cy="12" r="6"/></clipPath><circle cx="9" cy="12" r="6" clip-path="url(#${id}c)" fill="black"/></mask><g mask="url(#${id})"><circle cx="9" cy="12" r="6" class="fill"/><circle cx="15" cy="12" r="6" class="fill"/></g>`,
   }[kind];
-  return html`<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${fill}${a}${kind === 'clip' ? svg`<circle cx="15" cy="12" r="6" stroke-dasharray="2 2"/>` : b}</svg>`;
+  return pictoSvg(svg`${fill}${a}${kind === 'clip' ? svg`<circle cx="15" cy="12" r="6" stroke-dasharray="2 2"/>` : b}`);
 }
 
-const PICTO: Record<GeoprocessId, () => unknown> = {
+const PICTO: Record<string, () => unknown> = {
   buffer: () => icons.buffer,
   clip: () => venn('clip'),
   difference: () => venn('difference'),
@@ -33,49 +35,71 @@ const PICTO: Record<GeoprocessId, () => unknown> = {
   union: () => venn('union'),
   symdifference: () => venn('symdifference'),
   dissolve: () => icons.merge,
-  convexhull: () => html`<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"
-    ><path d="M4 18L7 5l10-1 4 9-6 7z" class="fill" /><circle cx="9" cy="10" r="1.2" fill="currentColor" /><circle cx="14" cy="14" r="1.2" fill="currentColor" /><circle cx="12" cy="8" r="1.2" fill="currentColor"
-  /></svg>`,
-  eliminate: () => html`<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"
-    ><path d="M3 5h8v14H3zM13 5h8v14h-8z" /><path d="M11 5h2v14h-2z" class="fill"
-  /></svg>`,
+  convexhull: () => pictoSvg(svg`<path d="M4 18L7 5l10-1 4 9-6 7z" class="fill" /><circle cx="9" cy="10" r="1.2" fill="currentColor" /><circle cx="14" cy="14" r="1.2" fill="currentColor" /><circle cx="12" cy="8" r="1.2" fill="currentColor" />`),
+  eliminate: () => pictoSvg(svg`<path d="M3 5h8v14H3zM13 5h8v14h-8z" /><path d="M11 5h2v14h-2z" class="fill" />`),
+  centroids: () => icons.point,
+  pointonsurface: () => icons.point,
+  extractvertices: () => icons.vertices,
+  extractspecificvertices: () => icons.vertices,
+  explodelines: () => icons.split,
+  multiparttosingleparts: () => icons.split,
+  collect: () => icons.merge,
+  polygonstolines: () => icons.line,
+  linestopolygons: () => icons.polygon,
+  reverselinedirection: () => icons.reverse,
+  mergelines: () => icons.merge,
+  offsetline: () => icons.offset,
+  translategeometry: () => icons.move,
+  rotatefeatures: () => icons.rotate,
+  splitwithlines: () => icons.cut,
+  splitlinesbylength: () => icons.split,
+  creategrid: () => icons.tiles,
+  voronoipolygons: () => icons.polygon,
+  delaunaytriangulation: () => pictoSvg(svg`<path d="M4 18L12 4l8 14zM12 4l-2 14" />`),
+  mergevectorlayers: () => icons.layers,
+  splitvectorlayer: () => icons.layers,
+  reprojectlayer: () => icons.globe,
+};
+
+const GROUP_PICTO: Record<ProcessGroup, () => unknown> = {
+  geoprocessing: () => icons.toolbox,
+  geometry: () => icons.geometry,
+  analysis: () => icons.ruler,
+  selection: () => icons.select,
+  creation: () => icons.plus,
+  general: () => icons.table,
 };
 
 const BACK = html`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>`;
 
-interface FormState {
-  input: string;
-  overlay: string;
-  selectedOnly: boolean;
-  overlaySelectedOnly: boolean;
-  distance: string;
-  segments: string;
-  dissolve: boolean;
-  fields: string[];
-  separate: boolean;
-  all: boolean;
-  mode: EliminateMode;
-  name: string;
-}
+const FAMILY_KIND: Record<Family, LayerInfo['geometryKind']> = { point: 'Point', line: 'LineString', polygon: 'Polygon' };
+const UNIT: Record<NonNullable<ParamDef['unit']>, string> = { m: 'm', m2: 'm²', deg: '°', '%': '%', km: 'km' };
+
+type FormValue = string | boolean | string[];
 
 /**
- * Caja de herramientas de procesos: lista con buscador y, al elegir uno, su formulario. Se ejecuta
- * con barra de progreso y se puede cancelar.
+ * Caja de herramientas de procesos (como la de QGIS): lista por grupos con buscador y, al elegir
+ * un algoritmo, su formulario hecho a partir de los parámetros del registro (`ALGORITHMS`). Se
+ * ejecuta con barra de progreso y se puede cancelar; los informes se ven en una tabla.
  */
 export class MeProcessingDialog extends EditorConsumer {
   static override properties = {
     ...EditorConsumer.properties,
     query: { state: true },
     current: { state: true },
-    form: { state: true },
+    values: { state: true },
     progress: { state: true },
+    report: { state: true },
   };
   declare query: string;
-  declare current: GeoprocessId | null;
-  declare form: FormState;
+  declare current: AlgorithmDef | null;
+  /** Valores del formulario por nombre de parámetro (las capas, con `<nombre>:sel` para «solo seleccionadas»). */
+  declare values: Record<string, FormValue>;
   /** Fracción hecha mientras se ejecuta (`null` = parado). */
   declare progress: number | null;
+  declare report: { title: string; report: ProcessReport } | null;
   private abort: AbortController | null = null;
+  private name = '';
 
   protected override watch: Array<keyof EditorEvents> = ['layers-changed', 'selection-changed', 'features-changed'];
 
@@ -93,17 +117,50 @@ export class MeProcessingDialog extends EditorConsumer {
         box-sizing: border-box;
         margin-bottom: 8px;
       }
-      h3 {
-        margin: 8px 0 4px;
-        font-size: 12px;
+      details.group {
+        margin: 2px 0;
+      }
+      details.group > summary {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 40px;
+        cursor: pointer;
+        font-size: 13px;
         font-weight: 600;
+        color: var(--me-fg-muted);
         text-transform: uppercase;
         letter-spacing: 0.04em;
-        color: var(--me-fg-muted);
+      }
+      details > summary {
+        list-style: none;
+      }
+      details > summary::-webkit-details-marker {
+        display: none;
+      }
+      details > summary::before {
+        content: '';
+        width: 0;
+        height: 0;
+        border-left: 5px solid currentColor;
+        border-top: 4px solid transparent;
+        border-bottom: 4px solid transparent;
+        transition: transform 0.15s;
+        flex: none;
+      }
+      details[open] > summary::before {
+        transform: rotate(90deg);
+      }
+      details.advanced > summary {
+        gap: 8px;
+      }
+      details.group > summary .count {
+        font-weight: 400;
+        text-transform: none;
       }
       ul.list {
         list-style: none;
-        margin: 0;
+        margin: 0 0 8px;
         padding: 0;
         display: grid;
         gap: 4px;
@@ -150,22 +207,47 @@ export class MeProcessingDialog extends EditorConsumer {
       .grid .full {
         grid-column: 1 / -1;
       }
+      .num {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .num input {
+        flex: 1;
+      }
       label.check {
         grid-column: 2;
         display: flex;
         align-items: center;
         gap: 6px;
+        min-height: 32px;
       }
-      .fields {
+      .checks {
         display: flex;
         flex-wrap: wrap;
         gap: 2px 14px;
+        max-height: 160px;
+        overflow: auto;
       }
-      .fields label {
+      .checks label {
         display: inline-flex;
         align-items: center;
         gap: 6px;
         min-height: 32px;
+      }
+      details.advanced {
+        grid-column: 1 / -1;
+      }
+      details.advanced > summary {
+        cursor: pointer;
+        min-height: 36px;
+        display: flex;
+        align-items: center;
+        color: var(--me-fg-muted);
+      }
+      details.advanced > .grid {
+        margin-top: 4px;
       }
       .running {
         display: grid;
@@ -185,6 +267,33 @@ export class MeProcessingDialog extends EditorConsumer {
         gap: 4px;
         min-width: 0;
       }
+      .report {
+        overflow: auto;
+        max-height: 55vh;
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+      }
+      .report table {
+        border-collapse: collapse;
+        font-size: 13px;
+        width: 100%;
+      }
+      .report th,
+      .report td {
+        padding: 4px 8px;
+        border-bottom: 1px solid var(--me-border);
+        text-align: left;
+        white-space: nowrap;
+      }
+      .report td.n {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .report th {
+        position: sticky;
+        top: 0;
+        background: var(--me-bg);
+      }
       @media (max-width: 480px) {
         .grid {
           grid-template-columns: 1fr;
@@ -200,8 +309,9 @@ export class MeProcessingDialog extends EditorConsumer {
     super();
     this.query = '';
     this.current = null;
+    this.values = {};
     this.progress = null;
-    this.form = { input: '', overlay: '', selectedOnly: false, overlaySelectedOnly: false, distance: '', segments: '32', dissolve: false, fields: [], separate: false, all: false, mode: 'boundary', name: '' };
+    this.report = null;
   }
 
   override disconnectedCallback(): void {
@@ -209,56 +319,114 @@ export class MeProcessingDialog extends EditorConsumer {
     this.abort?.abort();
   }
 
-  /** Capas válidas como entrada (o como superposición) de un proceso. */
-  private layersFor(id: GeoprocessId, role: 'input' | 'overlay'): LayerInfo[] {
-    const def = GEOPROCESSES.find((p) => p.id === id)!;
-    const kinds: string[] = role === 'input' ? def.input : (def.overlay ?? []);
+  /** Todas las capas por orden alfabético (sin distinguir mayúsculas ni tildes; «Capa 2» antes que «Capa 10»). */
+  private sortedLayers(): LayerInfo[] {
+    const collator = new Intl.Collator(getLocale(), { numeric: true, sensitivity: 'base' });
     return this.editor!.getLayers()
       .slice()
-      .reverse()
-      .filter((l) => l.geometryKind === 'Mixed' || kinds.includes(l.geometryKind))
-      .filter((l) => (id === 'eliminate' ? l.editable && l.visible : true));
+      .sort((a, b) => collator.compare(a.name, b.name));
+  }
+
+  /** Capas que valen para un parámetro de capa: todas las de un tipo de geometría admitido, por orden alfabético. */
+  private layersFor(def: ParamDef): LayerInfo[] {
+    const kinds = def.geometry?.map((f) => FAMILY_KIND[f]);
+    return this.sortedLayers()
+      .filter((l) => !kinds || l.geometryKind === 'Mixed' || kinds.includes(l.geometryKind))
+      .filter((l) => (def.editable ? l.editable && l.visible : true));
   }
 
   private selectedIn(layerId: string): number {
     return this.editor!.getSelection().filter((r) => r.layerId === layerId).length;
   }
 
-  private open(id: GeoprocessId) {
-    const ed = this.editor!;
-    const inputs = this.layersFor(id, 'input');
-    const active = ed.getActiveLayerId();
-    const input = inputs.find((l) => l.id === active)?.id ?? inputs[0]?.id ?? '';
-    const overlay = this.layersFor(id, 'overlay').find((l) => l.id !== input)?.id ?? '';
-    this.form = { ...this.form, input, overlay, selectedOnly: false, overlaySelectedOnly: false, fields: [], name: '' };
-    this.current = id;
+  /** ¿Se muestra el parámetro con los valores actuales? */
+  private visible(def: ParamDef): boolean {
+    if (!def.showIf) return true;
+    return def.showIf.values.some((v) => v === this.values[def.showIf!.param]);
   }
 
-  private set(patch: Partial<FormState>) {
-    this.form = { ...this.form, ...patch };
+  private fieldsFor(def: ParamDef, values = this.values) {
+    const layer = this.editor!.getLayer(String(values[def.parent ?? 'INPUT'] ?? ''));
+    return (layer?.fields ?? []).filter((f) => !def.numeric || f.type === 'number' || f.type === 'integer');
+  }
+
+  private open(alg: AlgorithmDef) {
+    const ed = this.editor!;
+    const values: Record<string, FormValue> = {};
+    const used: string[] = [];
+    const active = ed.getActiveLayerId();
+    for (const p of alg.params) {
+      switch (p.type) {
+        case 'layer': {
+          const list = this.layersFor(p);
+          // La capa activa para la primera; para las siguientes, otra distinta de las ya elegidas
+          const pick = p.optional ? undefined : (!used.length && list.find((l) => l.id === active)) || list.find((l) => !used.includes(l.id)) || list[0];
+          values[p.name] = pick?.id ?? '';
+          values[`${p.name}:sel`] = false;
+          if (pick) used.push(pick.id);
+          break;
+        }
+        case 'layers':
+          values[p.name] = this.layersFor(p).map((l) => l.id);
+          break;
+        case 'field':
+          values[p.name] = p.optional ? '' : (this.fieldsFor(p, values)[0]?.name ?? '');
+          break;
+        case 'fields':
+        case 'enums':
+          values[p.name] = Array.isArray(p.default) ? [...(p.default as string[])] : [];
+          break;
+        case 'boolean':
+          values[p.name] = !!p.default;
+          break;
+        default:
+          values[p.name] = p.default === undefined || p.default === null ? '' : String(p.default);
+      }
+    }
+    this.values = values;
+    this.name = '';
+    this.report = null;
+    this.current = alg;
+  }
+
+  private set(name: string, v: FormValue) {
+    const values = { ...this.values, [name]: v };
+    // Cambiar de capa vacía los campos que dependen de ella
+    for (const p of this.current!.params) {
+      if ((p.type === 'field' || p.type === 'fields') && (p.parent ?? 'INPUT') === name) {
+        values[p.name] = p.type === 'fields' ? [] : p.optional ? '' : (this.fieldsFor(p, values)[0]?.name ?? '');
+      }
+    }
+    this.values = values;
   }
 
   override render() {
     const ed = this.editor;
     if (!ed) return nothing;
-    const id = this.current;
-    const title = id ? t(`process.${id}` as UiKey) : t('process.title');
+    const alg = this.current;
+    const title = this.report ? this.report.title : alg ? algorithmTitle(alg.id) : t('process.title');
     return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${title} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
         <h2>
-          ${id && this.progress === null
-            ? html`<button class="icon back" aria-label=${t('process.back')} title=${t('process.back')} @click=${() => (this.current = null)}>${BACK}</button>`
+          ${alg && this.progress === null
+            ? html`<button class="icon back" aria-label=${t('process.back')} title=${t('process.back')} @click=${this.back}>${BACK}</button>`
             : nothing}${title}
         </h2>
         <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
-      ${id ? this.renderForm(id) : this.renderList()}
+      ${this.report ? this.renderReport(this.report.report) : alg ? this.renderForm(alg) : this.renderList()}
     </div>`;
   }
 
+  private back = () => {
+    if (this.report) this.report = null;
+    else this.current = null;
+  };
+
   private renderList() {
     const q = fold(this.query.trim());
-    const items = GEOPROCESSES.filter((p) => !q || fold(`${t(`process.${p.id}` as UiKey)} ${t(`process.${p.id}.desc` as UiKey)} ${p.id}`).includes(q));
+    const match = (a: AlgorithmDef) => !q || fold(`${algorithmTitle(a.id)} ${algorithmDescription(a.id)} ${a.id} ${a.keywords ?? ''}`).includes(q);
+    const groups = PROCESS_GROUPS.map((g) => ({ g, items: ALGORITHMS.filter((a) => a.group === g && match(a)) })).filter((x) => x.items.length);
     return html`<input
         class="search"
         type="search"
@@ -267,98 +435,153 @@ export class MeProcessingDialog extends EditorConsumer {
         .value=${this.query}
         @input=${(e: Event) => (this.query = (e.target as HTMLInputElement).value)}
       />
-      <h3>${t('process.group.geoprocessing')}</h3>
-      ${items.length
-        ? html`<ul class="list">
-            ${items.map(
-              (p) => html`<li>
-                <button class="outline" data-process=${p.id} @click=${() => this.open(p.id)}>
-                  <span class="picto">${PICTO[p.id]()}</span>
-                  <span><strong>${t(`process.${p.id}` as UiKey)}</strong><small>${t(`process.${p.id}.desc` as UiKey)}</small></span>
-                </button>
-              </li>`,
-            )}
-          </ul>`
+      ${groups.length
+        ? groups.map(
+            ({ g, items }) =>
+              html`<details class="group" data-group=${g} ?open=${!!q || g === 'geoprocessing'}>
+                <summary>${groupTitle(g)} <span class="count">(${items.length})</span></summary>
+                <ul class="list">
+                  ${items.map(
+                    (a) => html`<li>
+                      <button class="outline" data-process=${a.id} @click=${() => this.open(a)}>
+                        <span class="picto">${(PICTO[a.id] ?? GROUP_PICTO[a.group])()}</span>
+                        <span><strong>${algorithmTitle(a.id)}</strong><small>${algorithmDescription(a.id)}</small></span>
+                      </button>
+                    </li>`,
+                  )}
+                </ul>
+              </details>`,
+          )
         : html`<p class="muted">${t('process.none')}</p>`}`;
   }
 
-  private renderForm(id: GeoprocessId) {
-    const ed = this.editor!;
-    const f = this.form;
-    const def = GEOPROCESSES.find((p) => p.id === id)!;
-    const inputs = this.layersFor(id, 'input');
-    const overlays = def.overlay ? this.layersFor(id, 'overlay') : [];
-    const inputLayer = ed.getLayer(f.input);
-    const running = this.progress !== null;
+  private renderParam(alg: AlgorithmDef, p: ParamDef, running: boolean): TemplateResult | typeof nothing {
+    if (!this.visible(p)) return nothing;
+    const id = `p-${p.name.replace(/\W/g, '_')}`;
+    const label = paramLabel(alg.id, p.name);
+    const v = this.values[p.name];
     const value = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement).value;
     const checked = (e: Event) => (e.target as HTMLInputElement).checked;
-    const layerSelect = (elId: string, label: string, list: LayerInfo[], selected: string, on: (v: string) => void) =>
-      html`<label for=${elId}>${label}</label>
-        <select id=${elId} ?disabled=${running} @change=${(e: Event) => on(value(e))}>
-          ${list.map((l) => html`<option value=${l.id} ?selected=${l.id === selected}>${l.name}</option>`)}
-        </select>`;
-    const selCheck = (layerId: string, v: boolean, on: (v: boolean) => void) => {
-      const n = layerId ? this.selectedIn(layerId) : 0;
-      return html`<label class="check"><input type="checkbox" .checked=${v && n > 0} ?disabled=${!n || running} @change=${(e: Event) => on(checked(e))} /> ${t('process.selectedOnly', { count: n })}</label>`;
+    const checkList = (options: Array<{ value: string; label: string }>) => {
+      const list = (v as string[]) ?? [];
+      return html`<span class="full" id=${id}>${label}</span>
+        <div class="checks full" role="group" aria-labelledby=${id} data-param=${p.name}>
+          ${options.map(
+            (o) => html`<label
+              ><input type="checkbox" .checked=${list.includes(o.value)} ?disabled=${running} @change=${(e: Event) => this.set(p.name, checked(e) ? [...list, o.value] : list.filter((x) => x !== o.value))} />
+              ${o.label}</label
+            >`,
+          )}
+        </div>`;
     };
-    if (!inputs.length) {
-      return html`<p class="desc">${t(`process.${id}.desc` as UiKey)}</p>
-        <p>${t(id === 'eliminate' ? 'process.noEditablePolygons' : def.input.length === 1 ? 'process.noPolygonLayers' : 'process.noLayers')}</p>
-        <footer><button class="outline" @click=${() => (this.current = null)}>${t('process.back')}</button></footer>`;
+    switch (p.type) {
+      case 'layer': {
+        const list = this.layersFor(p);
+        const types = (p.geometry ?? []).map((f) => t(`process.family.${f}`)).join(' / ');
+        if (!list.length) return html`<span>${label}</span><p class="hint muted" data-param=${p.name}>${types ? t('process.noLayersOf', { types }) : t('process.noLayers')}</p>`;
+        const n = v ? this.selectedIn(String(v)) : 0;
+        return html`<label for=${id}>${label}</label>
+          <select id=${id} data-param=${p.name} ?disabled=${running} @change=${(e: Event) => this.set(p.name, value(e))}>
+            ${p.optional ? html`<option value="" ?selected=${!v}>${t('process.noneOption')}</option>` : nothing}
+            ${list.map((l) => html`<option value=${l.id} ?selected=${l.id === v}>${l.name}</option>`)}
+          </select>
+          ${p.selectable !== false && v
+            ? html`<label class="check"
+                ><input type="checkbox" .checked=${!!this.values[`${p.name}:sel`] && n > 0} ?disabled=${!n || running} @change=${(e: Event) => this.set(`${p.name}:sel`, checked(e))} />
+                ${t('process.selectedOnly', { count: n })}</label
+              >`
+            : nothing}
+          ${p.editable && v ? html`<span></span><p class="hint muted">${t('process.eliminate.selected', { count: n })}</p>` : nothing}`;
+      }
+      case 'layers':
+        return checkList(this.layersFor(p).map((l) => ({ value: l.id, label: l.name })));
+      case 'field': {
+        const fields = this.fieldsFor(p);
+        return html`<label for=${id}>${label}</label>
+          <select id=${id} data-param=${p.name} ?disabled=${running || (!fields.length && !p.optional)} @change=${(e: Event) => this.set(p.name, value(e))}>
+            ${p.optional ? html`<option value="" ?selected=${!v}>${t('process.noneOption')}</option>` : nothing}
+            ${fields.map((f) => html`<option value=${f.name} ?selected=${f.name === v}>${f.name}</option>`)}
+          </select>`;
+      }
+      case 'fields':
+        return checkList(this.fieldsFor(p).map((f) => ({ value: f.name, label: f.name })));
+      case 'enums':
+        return checkList((p.options ?? []).map((o) => ({ value: o, label: optionLabel(p, o) })));
+      case 'enum':
+        return html`<label for=${id}>${label}</label>
+          <select id=${id} data-param=${p.name} ?disabled=${running} @change=${(e: Event) => this.set(p.name, value(e))}>
+            ${(p.options ?? []).map((o) => html`<option value=${o} ?selected=${o === v}>${optionLabel(p, o)}</option>`)}
+          </select>`;
+      case 'boolean':
+        return html`<label class="check"><input type="checkbox" data-param=${p.name} .checked=${!!v} ?disabled=${running} @change=${(e: Event) => this.set(p.name, checked(e))} /> ${label}</label>`;
+      case 'number':
+      case 'integer':
+        return html`<label for=${id}>${label}</label>
+          <span class="num"
+            ><input
+              id=${id}
+              data-param=${p.name}
+              type="text"
+              inputmode=${p.type === 'integer' && (p.min ?? -1) >= 0 ? 'numeric' : 'decimal'}
+              autocomplete="off"
+              .value=${String(v ?? '')}
+              ?disabled=${running}
+              @input=${(e: Event) => this.set(p.name, value(e))}
+            />${p.unit ? html`<span class="muted">${UNIT[p.unit]}</span>` : nothing}</span
+          >`;
+      case 'string':
+        return html`<label for=${id}>${label}</label>
+          <input id=${id} data-param=${p.name} type="text" autocomplete="off" .value=${String(v ?? '')} ?disabled=${running} @input=${(e: Event) => this.set(p.name, value(e))} />`;
+      case 'extent':
+        return html`<label for=${id}>${label}</label>
+          <select id=${id} data-param=${p.name} ?disabled=${running} @change=${(e: Event) => this.set(p.name, value(e))}>
+            <option value="view" ?selected=${v === 'view'}>${t('process.extent.view')}</option>
+            ${this.sortedLayers().map((l) => html`<option value=${l.id} ?selected=${l.id === v}>${t('process.extent.layer', { layer: l.name })}</option>`)}
+          </select>`;
+      case 'crs':
+        return html`<label for=${id}>${label}</label>
+          <select id=${id} data-param=${p.name} ?disabled=${running} @change=${(e: Event) => this.set(p.name, value(e))}>
+            ${p.default === 'auto' ? html`<option value="auto" ?selected=${v === 'auto'}>${t('process.crs.auto')}</option>` : nothing}
+            ${KNOWN_CRS.filter((c) => p.default !== 'auto' || c.code !== 'EPSG:4326').map((c) => html`<option value=${c.code} ?selected=${c.code === v}>${c.code} · ${c.name}</option>`)}
+          </select>`;
     }
-    const canRun = !!f.input && (!def.overlay || !!f.overlay) && (id !== 'eliminate' || this.selectedIn(f.input) > 0);
-    return html`<p class="desc">${t(`process.${id}.desc` as UiKey)}</p>
+  }
+
+  /** ¿Están los parámetros obligatorios? */
+  private ready(alg: AlgorithmDef): boolean {
+    return alg.params.every((p) => {
+      if (!this.visible(p) || p.optional || p.type === 'boolean') return true;
+      const v = this.values[p.name];
+      if (p.type === 'layer' && alg.output === 'edit') return !!v && this.selectedIn(String(v)) > 0;
+      return Array.isArray(v) ? v.length > 0 : v !== '' && v !== undefined;
+    });
+  }
+
+  private renderForm(alg: AlgorithmDef) {
+    const running = this.progress !== null;
+    const main = alg.params.filter((p) => !p.advanced);
+    const advanced = alg.params.filter((p) => p.advanced && this.visible(p));
+    const makesLayers = alg.output === 'layer' || alg.output === 'layers';
+    return html`<p class="desc">${algorithmDescription(alg.id)}</p>
       <form
         class="grid"
+        data-algorithm=${alg.id}
         @submit=${(e: Event) => {
           e.preventDefault();
           void this.run();
         }}
       >
-        ${layerSelect('input', t(def.overlay ? 'process.input' : 'process.layer'), inputs, f.input, (input) => this.set({ input, fields: [] }))}
-        ${id !== 'eliminate' ? selCheck(f.input, f.selectedOnly, (selectedOnly) => this.set({ selectedOnly })) : nothing}
-        ${def.overlay
-          ? html`${overlays.length
-              ? layerSelect('overlay', t('process.overlay'), overlays, f.overlay, (overlay) => this.set({ overlay }))
-              : html`<span></span><p class="hint">${t('process.noPolygonLayers')}</p>`}
-            ${f.overlay ? selCheck(f.overlay, f.overlaySelectedOnly, (overlaySelectedOnly) => this.set({ overlaySelectedOnly })) : nothing}`
+        ${main.map((p) => this.renderParam(alg, p, running))}
+        ${advanced.length
+          ? html`<details class="advanced">
+              <summary>${t('process.advanced')}</summary>
+              <div class="grid">${advanced.map((p) => this.renderParam(alg, p, running))}</div>
+            </details>`
           : nothing}
-        ${id === 'buffer'
-          ? html`<label for="dist">${t('numeric.distance')}</label>
-              <input id="dist" type="text" inputmode="decimal" autocomplete="off" placeholder=${t('buffer.placeholder')} .value=${f.distance} ?disabled=${running} @input=${(e: Event) => this.set({ distance: value(e) })} />
-              <label for="seg">${t('buffer.segments')}</label>
-              <input id="seg" type="text" inputmode="numeric" .value=${f.segments} ?disabled=${running} @input=${(e: Event) => this.set({ segments: value(e) })} />
-              <label class="check"><input type="checkbox" .checked=${f.dissolve} ?disabled=${running} @change=${(e: Event) => this.set({ dissolve: checked(e) })} /> ${t('buffer.dissolve')}</label>`
+        ${makesLayers
+          ? html`<label for="name">${t('process.outputName')}</label>
+              <input id="name" type="text" autocomplete="off" placeholder=${t('process.outputName.auto')} .value=${this.name} ?disabled=${running} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} />`
           : nothing}
-        ${id === 'dissolve'
-          ? html`<span class="full">${t('process.dissolve.fields')}</span>
-              <div class="fields full" role="group" aria-label=${t('process.dissolve.fields')}>
-                ${(inputLayer?.fields ?? []).map(
-                  (fd) => html`<label
-                    ><input
-                      type="checkbox"
-                      .checked=${f.fields.includes(fd.name)}
-                      ?disabled=${running}
-                      @change=${(e: Event) => this.set({ fields: checked(e) ? [...f.fields, fd.name] : f.fields.filter((n) => n !== fd.name) })}
-                    />
-                    ${fd.name}</label
-                  >`,
-                )}
-              </div>
-              <p class="hint full muted">${t('process.dissolve.hint')}</p>
-              <label class="check"><input type="checkbox" .checked=${f.separate} ?disabled=${running} @change=${(e: Event) => this.set({ separate: checked(e) })} /> ${t('process.dissolve.separate')}</label>`
-          : nothing}
-        ${id === 'convexhull'
-          ? html`<label class="check"><input type="checkbox" .checked=${f.all} ?disabled=${running} @change=${(e: Event) => this.set({ all: checked(e) })} /> ${t('process.convexhull.all')}</label>`
-          : nothing}
-        ${id === 'eliminate'
-          ? html`<span></span><p class="hint muted">${t('process.eliminate.selected', { count: this.selectedIn(f.input) })}</p>
-              <label for="mode">${t('process.eliminate.mode')}</label>
-              <select id="mode" ?disabled=${running} @change=${(e: Event) => this.set({ mode: value(e) as EliminateMode })}>
-                ${(['boundary', 'largest', 'smallest'] as const).map((m) => html`<option value=${m} ?selected=${f.mode === m}>${t(`process.eliminate.mode.${m}`)}</option>`)}
-              </select>`
-          : html`<label for="name">${t('process.outputName')}</label>
-              <input id="name" type="text" autocomplete="off" placeholder=${t('process.outputName.auto')} .value=${f.name} ?disabled=${running} @input=${(e: Event) => this.set({ name: value(e) })} />`}
         <button type="submit" hidden></button>
       </form>
       ${running
@@ -370,48 +593,62 @@ export class MeProcessingDialog extends EditorConsumer {
       <footer>
         ${running
           ? html`<button class="outline" @click=${() => this.abort?.abort()}>${t('common.cancel')}</button>`
-          : html`<button class="outline" @click=${() => (this.current = null)}>${t('process.back')}</button>
-              <button class="primary" ?disabled=${!canRun} @click=${() => void this.run()}>${t('process.run')}</button>`}
+          : html`<button class="outline" @click=${this.back}>${t('process.back')}</button>
+              <button class="primary" ?disabled=${!this.ready(alg)} @click=${() => void this.run()}>${t('process.run')}</button>`}
       </footer>`;
   }
 
-  private spec(): GeoprocessSpec | null {
-    const f = this.form;
-    const id = this.current!;
-    const common = { input: f.input, selectedOnly: f.selectedOnly && this.selectedIn(f.input) > 0, ...(f.name.trim() ? { name: f.name.trim() } : {}) };
-    switch (id) {
-      case 'buffer': {
-        const distance = Number.parseFloat(f.distance.replace(',', '.'));
-        if (!Number.isFinite(distance) || distance === 0) {
-          this.editor!.message('warning', t('offset.invalid'));
-          return null;
-        }
-        return { id, ...common, distance, segments: Number.parseInt(f.segments, 10) || 32, dissolve: f.dissolve };
-      }
-      case 'clip':
-      case 'difference':
-      case 'intersection':
-      case 'union':
-      case 'symdifference':
-        return { id, ...common, overlay: f.overlay, overlaySelectedOnly: f.overlaySelectedOnly && this.selectedIn(f.overlay) > 0 };
-      case 'dissolve':
-        return { id, ...common, fields: f.fields, separate: f.separate };
-      case 'convexhull':
-        return { id, ...common, all: f.all };
-      case 'eliminate':
-        return { id, input: f.input, mode: f.mode };
+  private renderReport(report: ProcessReport) {
+    const isNum = (v: unknown): v is number => typeof v === 'number';
+    return html`<div class="report" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              ${report.columns.map((c) => html`<th>${c}</th>`)}
+            </tr>
+          </thead>
+          <tbody>
+            ${report.rows.map((r) => html`<tr>${r.map((v) => html`<td class=${isNum(v) ? 'n' : ''}>${v === null ? '' : isNum(v) ? v.toLocaleString(undefined, { maximumFractionDigits: 6 }) : v}</td>`)}</tr>`)}
+          </tbody>
+        </table>
+      </div>
+      <footer>
+        <button class="outline" @click=${this.back}>${t('process.back')}</button>
+        <button class="primary" @click=${() => this.downloadCsv(report)}>${t('process.csv')}</button>
+      </footer>`;
+  }
+
+  private downloadCsv(report: ProcessReport) {
+    const cell = (v: unknown) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = [report.columns, ...report.rows].map((r) => r.map(cell).join(',')).join('\n');
+    const name = (this.report?.title ?? 'informe').replace(/[\\/:*?"<>|]+/g, '_');
+    downloadBlob(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
+  }
+
+  /** Valores para `editor.runProcess`. */
+  private params(alg: AlgorithmDef): Record<string, ProcessParamValue> {
+    const out: Record<string, ProcessParamValue> = {};
+    for (const p of alg.params) {
+      const v = this.values[p.name];
+      if (p.type === 'layer') out[p.name] = v ? { layer: String(v), selectedOnly: !!this.values[`${p.name}:sel`] && this.selectedIn(String(v)) > 0 } : null;
+      else if (Array.isArray(v) || typeof v === 'boolean') out[p.name] = v;
+      else out[p.name] = v === '' ? null : v;
     }
+    return out;
   }
 
   private async run(): Promise<void> {
-    if (this.progress !== null) return;
-    const spec = this.spec();
-    if (!spec) return;
+    const alg = this.current;
+    if (this.progress !== null || !alg || !this.ready(alg)) return;
     this.abort = new AbortController();
     this.progress = 0;
     try {
-      const res = await this.editor!.runGeoprocess(spec, { signal: this.abort.signal, onProgress: (p) => (this.progress = p) });
-      if (res) this.close();
+      const res = await this.editor!.runProcess(alg.id, this.params(alg), { signal: this.abort.signal, onProgress: (p) => (this.progress = p), ...(this.name.trim() ? { name: this.name.trim() } : {}) });
+      if (res?.kind === 'report') this.report = { title: res.title, report: res.report };
+      else if (res) this.close();
     } catch (err) {
       this.editor!.message('error', err instanceof Error ? err.message : String(err));
     } finally {
