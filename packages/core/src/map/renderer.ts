@@ -9,16 +9,19 @@ import { thematicExpression } from './thematic.js';
 export const OVERLAY_SOURCE = 'me-overlay';
 export const ISSUES_SOURCE = 'me-issues';
 export const SEARCH_SOURCE = 'me-search';
+export const GPS_SOURCE = 'me-gps';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
 /** Color de la parte resaltada desde la tabla de vértices. */
 export const PART_COLOR = '#00b8d4';
 /** Color del lugar encontrado con el buscador. */
 export const SEARCH_COLOR = '#d81b60';
+/** Color de la posición del GPS. */
+export const GPS_COLOR = '#1a73e8';
 const STATUS_COLOR: ExpressionSpecification = ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', 'transparent'];
 
 export const sourceId = (layerId: string) => `me-src-${layerId}`;
@@ -162,6 +165,20 @@ export class Renderer {
       source: SEARCH_SOURCE,
       filter: ['==', ['get', 'kind'], 'search-point'],
       paint: { 'circle-radius': this.coarse ? 10 : 8, 'circle-color': SEARCH_COLOR, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 },
+    });
+    // Posición del GPS: círculo de precisión, tramo pendiente de grabar y punto
+    if (!map.getSource(GPS_SOURCE)) {
+      map.addSource(GPS_SOURCE, { type: 'geojson', data: this.gps });
+    }
+    add({ id: 'me-gps-accuracy', type: 'fill', source: GPS_SOURCE, filter: ['==', ['get', 'kind'], 'gps-accuracy'], paint: { 'fill-color': GPS_COLOR, 'fill-opacity': 0.12 } });
+    add({ id: 'me-gps-accuracy-line', type: 'line', source: GPS_SOURCE, filter: ['==', ['get', 'kind'], 'gps-accuracy'], paint: { 'line-color': GPS_COLOR, 'line-width': 1, 'line-opacity': 0.5 } });
+    add({ id: 'me-gps-track', type: 'line', source: GPS_SOURCE, filter: ['==', ['get', 'kind'], 'gps-track'], paint: { 'line-color': GPS_COLOR, 'line-width': 2, 'line-dasharray': [1, 1.5] } });
+    add({
+      id: 'me-gps-point',
+      type: 'circle',
+      source: GPS_SOURCE,
+      filter: ['==', ['get', 'kind'], 'gps-point'],
+      paint: { 'circle-radius': this.coarse ? 9 : 7, 'circle-color': ['case', ['boolean', ['get', 'stale'], false], '#9e9e9e', GPS_COLOR], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 },
     });
     // Marcadores de incidencias de calidad: por debajo de las asas de edición
     if (!map.getSource(ISSUES_SOURCE)) {
@@ -383,6 +400,15 @@ export class Renderer {
     this.search = { type: 'FeatureCollection', features };
     const src = this.map.getSource(SEARCH_SOURCE) as GeoJSONSource | undefined;
     void src?.setData(this.search);
+  }
+
+  private gps: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+  /** Posición del GPS: `kind` `gps-accuracy` (círculo), `gps-track` (tramo hasta el boceto) y `gps-point`. */
+  setGps(features: Feature[]): void {
+    this.gps = { type: 'FeatureCollection', features };
+    const src = this.map.getSource(GPS_SOURCE) as GeoJSONSource | undefined;
+    void src?.setData(this.gps);
   }
 
   setOverlay(features: Feature[]): void {

@@ -30,6 +30,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Processing toolbox** with about 85 tools modelled on QGIS, with their options: geoprocessing (buffer, clip, difference, intersection, union, dissolve…), geometry tools, spatial joins and analysis, selection by location or attribute, grids and random points, and layer management, over whole layers or the selection.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
+- **Field capture with the phone's GPS:** your location on the map with its accuracy, points and vertices at your position (optionally averaged), lines and polygons recorded as you walk, and a quick attribute form.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
 - **Service catalogue:** a search box for thousands of public WMS and WMTS layers (Spanish SDI directory and others).
 - **Mobile friendly:** touch-sized handles, on-screen buttons instead of keyboard shortcuts, collapsible panels.
@@ -61,7 +62,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d gps`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -376,6 +377,24 @@ editor.on('view3d-changed', ({ enabled, settings }) => { /* ... */ });
 new MapEditor({ container, view3d: { terrainUrl: 'https://tiles.example/{z}/{x}/{y}.png', terrainEncoding: 'mapbox' } });
 ```
 
+## Field capture (GPS)
+
+The target button under **3D** and the processing toolbox turns on the device location (the browser asks for permission; it only works on `https` pages). Your position is drawn as a blue dot with a circle showing its accuracy, and the map follows it until you move the map by hand. The gear button below shows the current accuracy and altitude and the capture settings:
+
+- **Centre on my location** and **Follow my location**.
+- **Maximum accuracy** (default 10 m): when recording, readings worse than this are ignored; when capturing by hand you get a warning.
+- **Average** (default off): a point or vertex is taken from the weighted mean of the next 5–30 readings, which reduces the jitter of a phone GPS while standing still.
+- **When recording, a vertex every** (default 5 m).
+- **GPS altitude as Z** (default off, only for 3D layers). This is the altitude given by the device, usually above the ellipsoid (in Spain about 50 m higher than the orthometric heights of terrain models), and its error is 2–3 times the horizontal one. When it is off, Z is filled in as when drawing by hand.
+- **Ask for attributes when creating** (default on): the attribute form of the new feature opens without leaving the drawing tool, so you can fill it in and capture the next one. Closing the form brings back the capture buttons.
+
+With the GPS on, the drawing tools show extra buttons in the bottom bar:
+
+- **Point** tool: **Point here** adds a point at your position, with the current accuracy next to it.
+- **Line** and **Polygon** tools: **Vertex here** adds a vertex at your position, and **Record** adds one automatically each time you move the set distance (with acceptable accuracy). **Pause** stops adding vertices; you can still tap the map or use **Vertex here**. **Finish** saves the feature and stops recording. GPS vertices and tapped vertices can be mixed in the same feature.
+
+While recording, the screen is kept on (where the browser supports it): with the screen off or the browser in the background, browsers stop giving the location. From code: `editor.startGps()`, `stopGps()`, `getGpsState()`, `setGpsSettings({ … })`, `captureGpsPosition()`, `setGpsRecording(true)`, the `gps-changed` event, and `feature-drawn` (with `gps: true` for features taken with the GPS). The initial settings can be passed in the `gps` option of `MapEditor`. `ui` without `gps` hides the button.
+
 ## Layers panel and styles
 
 - **Automatic drawing order:** loaded layers (files, OGC API Features collections, PostGIS tables) are placed by geometry type, so nothing gets hidden under a polygon: polygons at the bottom, then mixed layers and lines, and points on top. Each new layer goes above the highest existing layer of its type (or a lower one); layers already on the map are never moved, so a manual order is kept. To keep the plain loading order (last loaded on top), use `layer-order="load"` (Angular: `layerOrder`; core: `layerOrder` option or `editor.setLayerOrderMode('load')`). The helper `orderByGeometry(layers, addedIds)` computes the order without a map.
@@ -471,6 +490,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 - The **Add to selection** button replaces Shift: each tap adds or removes a feature, and dragging draws a selection rectangle.
 - Handles are larger and snapping and selection tolerances are doubled on touch screens.
 - On narrow screens the layers panel starts collapsed and the attributes of the selected feature open in a collapsible bottom sheet.
+- With the GPS on, points and vertices can be taken at your position and lines recorded while walking (see [Field capture](#field-capture-gps)).
 
 ## Keyboard shortcuts
 
@@ -505,4 +525,5 @@ Other languages or custom texts can be added with `registerMessages('fr', { … 
 - WMS and WMTS layers can only be shown when the service offers them in Web Mercator.
 - ED50 is transformed with approximate parameters (±1–2 m); centimetre accuracy needs the NTv2 grid.
 - Layer autosave serialises every layer on each save (debounced 1.5 s). With layers of hundreds of thousands of features, disable it or provide your own `SessionStorage`.
+- GPS capture uses the browser location, so its accuracy is that of the device (typically 3–10 m on a phone); there is no support for external RTK receivers. Recording stops if the screen turns off or the browser goes to the background.
 - The `tile.openstreetmap.org` usage policy does not allow heavy use: in production, set `osm-tile-url` to your own tile provider.

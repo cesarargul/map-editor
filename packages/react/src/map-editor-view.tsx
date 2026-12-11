@@ -14,7 +14,7 @@ export interface MapEditorViewProps {
   storageKey?: string;
   /** Autoguardado en el navegador (al iniciar; por defecto, sí). */
   autosave?: boolean;
-  /** Partes de la interfaz: `toolbar layers attributes table basemaps status search view3d`. */
+  /** Partes de la interfaz: `toolbar layers attributes table basemaps status search view3d gps`. */
   ui?: string;
   snapping?: Partial<SnapConfig>;
   /** Tolerancias XY/Z y reglas de la validación de geometrías. */
@@ -94,7 +94,7 @@ export const MapEditorView = forwardRef<MapEditorViewHandle, MapEditorViewProps>
     e.zoom = p.zoom ?? Number.NaN;
     e.storageKey = p.storageKey ?? 'default';
     e.noAutosave = p.autosave === false;
-    e.ui = p.ui ?? 'toolbar layers attributes table basemaps status search view3d';
+    e.ui = p.ui ?? 'toolbar layers attributes table basemaps status search view3d gps';
     e.osmTileUrl = p.osmTileUrl ?? '';
     e.glyphs = p.glyphs ?? '';
     e.sqlWasmUrl = p.sqlWasmUrl ?? '';

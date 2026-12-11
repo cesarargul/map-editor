@@ -57,6 +57,8 @@ export interface ToolContext {
   deleteSelected(): void;
   setTool(id: ToolId): void;
   message(level: 'info' | 'warning' | 'error', text: string): void;
+  /** Avisa de que se ha dibujado una entidad (`gps`: con alguna posición del GPS). */
+  created(ref: FeatureRef, info: { gps: boolean }): void;
   /** Avisa de que ha cambiado el estado de edición (vértices del boceto, vértice activo…). */
   stateChanged(): void;
   /**

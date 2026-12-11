@@ -55,4 +55,7 @@ export const icons = {
   info: icon(svg`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>`),
   toolbox: icon(svg`<rect x="3" y="8" width="18" height="12" rx="1.5"/><path d="M8 8V5.5A1.5 1.5 0 0 1 9.5 4h5A1.5 1.5 0 0 1 16 5.5V8M3 13h18M10 12v3h4v-3"/>`),
   search: icon(svg`<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.6-4.6"/>`),
+  location: icon(svg`<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>`),
+  record: icon(svg`<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>`),
+  pause: icon(svg`<path d="M9 5v14M15 5v14"/>`),
 };
