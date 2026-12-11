@@ -36,7 +36,7 @@ import { FeatureStore, type StoreEvents } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
-import { IndexedDbPhotoStorage, MemoryPhotoStorage, PHOTO_DIR, PHOTO_FIELD, PHOTO_MAX_SIZE, exportPhotoPath, formatPhotoList, imageMimeType, newPhotoName, parsePhotoList, photoName, preparePhoto, type PhotoStorage } from './photos/photos.js';
+import { IndexedDbPhotoStorage, MemoryPhotoStorage, PHOTO_DIR, PHOTO_FIELD, exportPhotoPath, normalizePhotoSettings, type PhotoSettings, formatPhotoList, imageMimeType, newPhotoName, parsePhotoList, photoName, preparePhoto, type PhotoStorage } from './photos/photos.js';
 import { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';
 import { MeasureTool } from './tools/measure.js';
 import { InfoTool } from './tools/info.js';
@@ -103,9 +103,10 @@ export interface MapEditorOptions {
   autosave?: AutosaveOptions | false;
   /**
    * Fotos de las entidades: campo con sus rutas (`fotos`), lado mayor al guardarlas (2048 px; 0 para
-   * guardarlas tal cual) y dónde se guardan (por defecto IndexedDB, con la clave del autoguardado).
+   * guardarlas tal cual), formato (`webp` por defecto, o `jpeg`) y dónde se guardan (por defecto
+   * IndexedDB, con la clave del autoguardado).
    */
-  photos?: { field?: string; maxSize?: number; storage?: PhotoStorage };
+  photos?: { field?: string; maxSize?: number; format?: PhotoSettings['format']; storage?: PhotoStorage };
   io?: IoConfig;
   /** Qué capas se pueden seleccionar con clic: todas las visibles o solo la activa. */
   selectionScope?: 'visible' | 'active';
@@ -235,6 +236,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'gps-changed': GpsState;
   /** Se ha dibujado una entidad (`gps`: tomada con el GPS, para pedir sus atributos). */
   'feature-drawn': FeatureRef & { gps: boolean };
+  /** Han cambiado la resolución o el formato de las fotos nuevas. */
+  'photo-settings-changed': PhotoSettings;
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -1181,6 +1184,18 @@ export class MapEditor {
   // --- Fotos de las entidades -----------------------------------------------------------------------
 
   private photoStore: PhotoStorage | null = null;
+  private photoSettings: PhotoSettings | null = null;
+
+  /** Resolución y formato con que se guardan las fotos nuevas. */
+  getPhotoSettings(): PhotoSettings {
+    this.photoSettings ??= normalizePhotoSettings(this.options.photos || {});
+    return { ...this.photoSettings };
+  }
+
+  setPhotoSettings(patch: Partial<PhotoSettings>): void {
+    this.photoSettings = normalizePhotoSettings(patch, this.getPhotoSettings());
+    this.events.emit('photo-settings-changed', this.getPhotoSettings());
+  }
 
   /** Dónde se guardan las fotos: IndexedDB con la clave de la sesión, o en memoria sin autoguardado. */
   private photos(): PhotoStorage {
@@ -1215,8 +1230,8 @@ export class MapEditor {
   }
 
   /**
-   * Añade fotos a una entidad: se reducen (lado mayor `photos.maxSize`, 2048 px por defecto), se
-   * guardan con un nombre `IMG_fecha_hora.jpg` y su ruta (`fotos/…`) se añade al campo de fotos, que
+   * Añade fotos a una entidad: se reducen y convierten según `getPhotoSettings()` (2048 px en WebP
+   * por defecto), se guardan con un nombre `IMG_fecha_hora.webp` y su ruta (`fotos/…`) se añade al campo de fotos, que
    * se crea si la capa no lo tiene. Es un paso de deshacer. Devuelve las rutas añadidas.
    */
   async addPhotos(ref: FeatureRef, files: readonly Blob[]): Promise<string[]> {
@@ -1227,13 +1242,13 @@ export class MapEditor {
     }
     if (!files.length) return [];
     const storage = this.photos();
-    const maxSize = this.options.photos ? (this.options.photos.maxSize ?? PHOTO_MAX_SIZE) : PHOTO_MAX_SIZE;
+    const settings = this.getPhotoSettings();
     const added = await this.withBusy(tr('core.busy.photos'), async () => {
       const taken = new Set((await storage.list()).map((n) => n.toLowerCase()));
       const out: string[] = [];
       for (const file of files) {
         try {
-          const { blob, extension } = await preparePhoto(file, maxSize);
+          const { blob, extension } = await preparePhoto(file, settings);
           const when = file instanceof File && file.lastModified ? new Date(file.lastModified) : new Date();
           const name = newPhotoName(when, taken, extension);
           await storage.put(name, blob);

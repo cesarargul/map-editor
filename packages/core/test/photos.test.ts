@@ -47,3 +47,13 @@ describe('fotos', () => {
     expect(res.images.map((i) => i.name)).toEqual(['fotos/a.jpg']);
   });
 });
+
+describe('ajustes de las fotos', () => {
+  it('WebP a 2048 px por defecto y valores fuera de rango corregidos', async () => {
+    const { normalizePhotoSettings, DEFAULT_PHOTO_SETTINGS } = await import('../src/photos/photos.js');
+    expect(DEFAULT_PHOTO_SETTINGS).toEqual({ maxSize: 2048, format: 'webp' });
+    expect(normalizePhotoSettings({ maxSize: 0, format: 'jpeg' })).toEqual({ maxSize: 0, format: 'jpeg' });
+    expect(normalizePhotoSettings({ maxSize: 10 })).toEqual({ maxSize: 64, format: 'webp' });
+    expect(normalizePhotoSettings({ maxSize: -5, format: 'png' as never }, { maxSize: 1024, format: 'jpeg' })).toEqual({ maxSize: 1024, format: 'jpeg' });
+  });
+});

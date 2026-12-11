@@ -1,5 +1,5 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
-import { photoName, type FeatureRef } from '@map-editor/core';
+import { formatNumber, photoName, PHOTO_SIZES, type FeatureRef, type PhotoFormat } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -11,12 +11,14 @@ import { t } from '../i18n/index.js';
  * y quitar).
  */
 export class MeFeaturePhotos extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, featureRef: { attribute: false }, urls: { state: true }, viewing: { state: true } };
+  static override properties = { ...EditorConsumer.properties, featureRef: { attribute: false }, urls: { state: true }, viewing: { state: true }, settingsOpen: { state: true } };
   declare featureRef: FeatureRef | null;
   /** URL de cada foto (`null`: no está guardada en este navegador). */
   declare urls: Map<string, string | null>;
   /** Índice de la foto abierta en el visor. */
   declare viewing: number | null;
+  /** Ajustes de resolución y formato desplegados. */
+  declare settingsOpen: boolean;
   private loadedKey = '';
   private loadSeq = 0;
 
@@ -160,6 +162,33 @@ export class MeFeaturePhotos extends EditorConsumer {
         max-height: 100%;
         object-fit: contain;
       }
+      .settings {
+        display: grid;
+        gap: 6px;
+        margin-top: 8px;
+        padding: 8px;
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+      }
+      .settings label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .settings select {
+        padding: 6px 8px;
+      }
+      .settings .note {
+        margin: 0;
+        font-size: 12px;
+        color: var(--me-fg-muted);
+      }
+      .settings-toggle {
+        min-width: 40px;
+        min-height: 40px;
+        justify-content: center;
+      }
       .viewer .nav button {
         font-size: 32px;
         min-width: 56px;
@@ -183,7 +212,8 @@ export class MeFeaturePhotos extends EditorConsumer {
     this.featureRef = null;
     this.urls = new Map();
     this.viewing = null;
-    this.watch = ['features-changed', 'layers-changed'];
+    this.settingsOpen = false;
+    this.watch = ['features-changed', 'layers-changed', 'photo-settings-changed'];
   }
 
   override disconnectedCallback(): void {
@@ -277,10 +307,34 @@ export class MeFeaturePhotos extends EditorConsumer {
         ? html`<div class="actions">
             <label class="button">${icons.camera} ${t('photos.camera')}<input type="file" accept="image/*" capture="environment" @change=${(e: Event) => void this.onFiles(e)} /></label>
             <label class="button">${icons.image} ${t('photos.gallery')}<input type="file" accept="image/*" multiple @change=${(e: Event) => void this.onFiles(e)} /></label>
-          </div>`
+            <button class="icon outline settings-toggle" title=${t('photos.settings')} aria-label=${t('photos.settings')} aria-expanded=${this.settingsOpen} @click=${() => (this.settingsOpen = !this.settingsOpen)}>${icons.settings}</button>
+          </div>
+          ${this.settingsOpen ? this.renderSettings() : nothing}`
         : nothing}
       ${this.viewing !== null && paths[this.viewing] ? this.renderViewer(paths, this.viewing, canEdit) : nothing}
     `;
+  }
+
+  private renderSettings() {
+    const ed = this.editor!;
+    const s = ed.getPhotoSettings();
+    const sizes = [...new Set([...PHOTO_SIZES, s.maxSize])].sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
+    return html`<div class="settings" role="group" aria-label=${t('photos.settings')}>
+      <label>
+        <span>${t('photos.size')}</span>
+        <select @change=${(e: Event) => ed.setPhotoSettings({ maxSize: Number((e.target as HTMLSelectElement).value) })}>
+          ${sizes.map((n) => html`<option value=${n} ?selected=${n === s.maxSize}>${n ? t('photos.size.px', { size: formatNumber(n) }) : t('photos.size.original')}</option>`)}
+        </select>
+      </label>
+      <label>
+        <span>${t('photos.format')}</span>
+        <select ?disabled=${s.maxSize === 0} @change=${(e: Event) => ed.setPhotoSettings({ format: (e.target as HTMLSelectElement).value as PhotoFormat })}>
+          <option value="webp" ?selected=${s.format === 'webp'}>WebP</option>
+          <option value="jpeg" ?selected=${s.format === 'jpeg'}>JPEG</option>
+        </select>
+      </label>
+      <p class="note">${t(s.maxSize === 0 ? 'photos.note.original' : s.format === 'webp' ? 'photos.note.webp' : 'photos.note.jpeg')}</p>
+    </div>`;
   }
 
   private renderViewer(paths: string[], i: number, canEdit: boolean) {

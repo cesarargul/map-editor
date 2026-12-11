@@ -19,6 +19,7 @@ import {
   type SearchProvider,
   DEFAULT_TERRAIN_URL,
   type View3DSettings,
+  type PhotoSettings,
 } from '@map-editor/core';
 import type { FeatureInfoState } from './components/feature-info.js';
 import { DEFAULT_CATALOG_URL, type OpenServiceDetail } from './components/catalog.js';
@@ -649,6 +650,7 @@ export class MapEditorElement extends LitElement {
       ...(this.searchSources.trim() ? { search: { providers: this.searchProviders() } } : {}),
       view3d: this.terrainOptions(),
       autosave: this.noAutosave ? false : { key: this.storageKey },
+      photos: this.savedPhotoSettings(),
       // El teclado se gestiona en el propio componente para que funcione con el foco en cualquier panel
       keyboard: false,
       io: {
@@ -679,6 +681,14 @@ export class MapEditorElement extends LitElement {
         this.requestUpdate();
       }),
       // Entidad tomada con el GPS: se piden sus atributos sin dejar la herramienta de dibujo
+      // Resolución y formato de las fotos: se recuerdan en este navegador
+      ed.on('photo-settings-changed', (p) => {
+        try {
+          localStorage.setItem(this.photoSettingsKey(), JSON.stringify(p));
+        } catch {
+          /* almacenamiento no disponible */
+        }
+      }),
       ed.on('feature-drawn', (e) => {
         if (!e.gps || !ed.getGpsState().settings.askAttributes || !this.has('attributes')) return;
         this.quickAttrs = true;
@@ -933,6 +943,19 @@ export class MapEditorElement extends LitElement {
           ? html`<div class="table"><me-attribute-table .editor=${ed} @me-close-table=${() => (this.tableOpen = false)}></me-attribute-table></div>`
           : nothing}
     </div>`;
+  }
+
+  private photoSettingsKey(): string {
+    return `map-editor:${this.storageKey || 'default'}:photo-settings`;
+  }
+
+  private savedPhotoSettings(): Partial<PhotoSettings> {
+    try {
+      const v = JSON.parse(localStorage.getItem(this.photoSettingsKey()) ?? 'null') as Partial<PhotoSettings> | null;
+      return v && typeof v === 'object' ? { ...(typeof v.maxSize === 'number' ? { maxSize: v.maxSize } : {}), ...(v.format === 'webp' || v.format === 'jpeg' ? { format: v.format } : {}) } : {};
+    } catch {
+      return {};
+    }
   }
 
   /** En el móvil, el formulario rápido de atributos (GPS) ocupa el sitio de la barra de acciones. */

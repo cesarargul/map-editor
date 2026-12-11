@@ -1466,7 +1466,7 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
   await expect(photos.getByText('Cámara')).toBeInViewport();
   await expect(photos.locator('input[capture="environment"]')).toHaveCount(1);
 
-  // Dos fotos desde la galería: se guardan como JPEG con nombre de fecha y hora en el campo «fotos»
+  // Dos fotos desde la galería: se guardan en WebP con nombre de fecha y hora en el campo «fotos»
   await photos.locator('input[multiple]').setInputFiles([
     { name: 'roja.png', mimeType: 'image/png', buffer: solidPng(220, 30, 30) },
     { name: 'verde.png', mimeType: 'image/png', buffer: solidPng(30, 200, 30) },
@@ -1474,7 +1474,8 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
   await expect(photos).toContainText('Fotos (2)');
   await expect(photos.locator('.thumb img')).toHaveCount(2);
   const value = () => page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers()[0]!.id)[0]!.properties['fotos'] as string | null);
-  expect(await value()).toMatch(/^fotos\/IMG_\d{8}_\d{6}\.jpg;fotos\/IMG_\d{8}_\d{6}_2\.jpg$/);
+  expect(await value()).toMatch(/^fotos\/IMG_\d{8}_\d{6}\.webp;fotos\/IMG_\d{8}_\d{6}_2\.webp$/);
+  expect(await page.evaluate(async () => (await window.editor.getPhoto((window.editor.store.getFeatures(window.editor.getLayers()[0]!.id)[0]!.properties['fotos'] as string).split(';')[0]!))!.type)).toBe('image/webp');
   expect(await page.evaluate(() => window.editor.getLayers()[0]!.fields.map((f) => f.name))).toEqual(['nombre', 'fotos']);
   // El campo se ve como galería, no como texto
   await expect(attrs.locator('input[aria-label="fotos"]')).toHaveCount(0);
@@ -1501,7 +1502,7 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
   await expect(photos.locator('.thumb img')).toHaveCount(2);
 
   // Una foto grande se reduce a 2048 px de lado mayor
-  const size = await page.evaluate(async () => {
+  const addBig = () => page.evaluate(async () => {
     const c = document.createElement('canvas');
     c.width = 4000;
     c.height = 3000;
@@ -1509,24 +1510,41 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
     const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.8));
     const ref = window.editor.getSelection()[0]!;
     const [path] = await window.editor.addPhotos(ref, [blob]);
-    const bmp = await createImageBitmap((await window.editor.getPhoto(path!))!);
-    return [bmp.width, bmp.height];
+    const stored = (await window.editor.getPhoto(path!))!;
+    const bmp = await createImageBitmap(stored);
+    return { path, type: stored.type, size: [bmp.width, bmp.height] };
   });
-  expect(size).toEqual([2048, 1536]);
+  expect(await addBig()).toMatchObject({ path: expect.stringMatching(/\.webp$/), type: 'image/webp', size: [2048, 1536] });
   await expect(photos).toContainText('Fotos (3)');
+
+  // Resolución y formato a elegir (se recuerdan en el navegador)
+  await photos.getByRole('button', { name: 'Resolución y formato de las fotos' }).tap();
+  const settings = photos.getByRole('group', { name: 'Resolución y formato de las fotos' });
+  await expect(settings).toBeInViewport();
+  await settings.locator('select').first().selectOption('1024');
+  await settings.locator('select').nth(1).selectOption('jpeg');
+  expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 1024, format: 'jpeg' });
+  expect(await addBig()).toMatchObject({ path: expect.stringMatching(/\.jpg$/), type: 'image/jpeg', size: [1024, 768] });
+  await expect(photos).toContainText('Fotos (4)');
+  // «Original» no reduce ni convierte, y desactiva el formato
+  await settings.locator('select').first().selectOption('0');
+  await expect(settings.locator('select').nth(1)).toBeDisabled();
+  expect(await addBig()).toMatchObject({ path: expect.stringMatching(/\.jpg$/), size: [4000, 3000] });
+  await photos.getByRole('button', { name: 'Resolución y formato de las fotos' }).tap();
+  await expect(photos).toContainText('Fotos (5)');
 
   // Exportar con las fotos: ZIP con el GeoJSON y la carpeta fotos/
   const names = await page.evaluate(async () => {
     const res = await window.editor.exportLayer(window.editor.getLayers()[0]!.id, { format: 'geojson', photos: true });
     const text = new TextDecoder('latin1').decode(res.data);
-    return { file: res.fileName, entries: [...text.matchAll(/(arquetas\.geojson|fotos\/IMG_[\d_]+\.jpg)/gi)].map((m) => m[1]) };
+    return { file: res.fileName, entries: [...text.matchAll(/(arquetas\.geojson|fotos\/IMG_[\d_]+\.(?:webp|jpg))/gi)].map((m) => m[1]) };
   });
   expect(names.file).toBe('Arquetas.zip');
-  expect(new Set(names.entries).size).toBe(4);
+  expect(new Set(names.entries).size).toBe(6);
   // En el diálogo de exportar aparece la opción, marcada
   await page.locator('map-editor button[aria-label="Paneles"]').tap();
   await page.locator('me-layer-panel li button[aria-label="Descargar capa"]').first().tap();
-  await expect(page.locator('me-export-dialog')).toContainText('Incluir las 3 fotos');
+  await expect(page.locator('me-export-dialog')).toContainText('Incluir las 5 fotos');
   await expect(page.locator('me-export-dialog #photos')).toBeChecked();
   await page.locator('me-export-dialog button', { hasText: 'Cancelar' }).tap();
 
@@ -1558,5 +1576,6 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
     window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
   });
   await attrs.locator('button[aria-label="Mostrar atributos"]').tap();
-  await expect(photos.locator('.thumb img')).toHaveCount(3);
+  await expect(photos.locator('.thumb img')).toHaveCount(5);
+  expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 0, format: 'jpeg' });
 });

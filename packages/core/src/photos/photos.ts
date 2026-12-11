@@ -134,14 +134,39 @@ export class MemoryPhotoStorage implements PhotoStorage {
   }
 }
 
+export type PhotoFormat = 'webp' | 'jpeg';
+
+/** Cómo se guardan las fotos nuevas. */
+export interface PhotoSettings {
+  /** Lado mayor en píxeles (0: tal cual, sin reducir ni recomprimir). */
+  maxSize: number;
+  /** Formato de las fotos reducidas (WebP por defecto; JPEG si el navegador no sabe generar WebP). */
+  format: PhotoFormat;
+}
+
+export const DEFAULT_PHOTO_SETTINGS: PhotoSettings = { maxSize: PHOTO_MAX_SIZE, format: 'webp' };
+/** Resoluciones que ofrece la interfaz (0: original). */
+export const PHOTO_SIZES = [1024, 1600, 2048, 3072, 4096, 0] as const;
+const QUALITY = 0.85;
+
+export function normalizePhotoSettings(s: Partial<PhotoSettings>, base: PhotoSettings = DEFAULT_PHOTO_SETTINGS): PhotoSettings {
+  const size = typeof s.maxSize === 'number' && Number.isFinite(s.maxSize) && s.maxSize >= 0 ? Math.round(s.maxSize) : base.maxSize;
+  return { maxSize: size > 0 ? Math.max(64, Math.min(16384, size)) : 0, format: s.format === 'jpeg' || s.format === 'webp' ? s.format : base.format };
+}
+
+const FORMAT_MIME: Record<PhotoFormat, string> = { webp: 'image/webp', jpeg: 'image/jpeg' };
+const FORMAT_EXT: Record<PhotoFormat, string> = { webp: 'webp', jpeg: 'jpg' };
+
 /**
- * Prepara una foto para guardarla: la reduce a `maxSide` px de lado mayor y la pasa a JPEG
- * (respetando la orientación de la cámara). Con `maxSide` 0, o si el navegador no puede decodificarla
- * (p. ej. HEIC en algunos navegadores), se guarda tal cual.
+ * Prepara una foto para guardarla: la reduce a `maxSize` px de lado mayor y la guarda en el formato
+ * elegido (respetando la orientación de la cámara). Si el navegador no sabe generar WebP, en JPEG.
+ * Con `maxSize` 0, o si el navegador no puede decodificarla (p. ej. HEIC en algunos navegadores),
+ * se guarda tal cual. Una foto que ya es pequeña y está en el formato elegido no se recomprime.
  */
-export async function preparePhoto(file: Blob, maxSide = PHOTO_MAX_SIZE, quality = 0.85): Promise<{ blob: Blob; extension: string }> {
+export async function preparePhoto(file: Blob, settings: Partial<PhotoSettings> = {}): Promise<{ blob: Blob; extension: string }> {
+  const { maxSize, format } = normalizePhotoSettings(settings);
   const original = { blob: file, extension: extensionOf(file) };
-  if (maxSide <= 0 || typeof createImageBitmap === 'undefined') return original;
+  if (maxSize <= 0 || typeof createImageBitmap === 'undefined') return original;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -149,27 +174,37 @@ export async function preparePhoto(file: Blob, maxSide = PHOTO_MAX_SIZE, quality
     return original;
   }
   try {
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    // Ya es un JPEG pequeño: no se recomprime
-    if (scale === 1 && file.type === 'image/jpeg') return original;
+    const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.type === FORMAT_MIME[format]) return original;
     const w = Math.max(1, Math.round(bitmap.width * scale));
     const h = Math.max(1, Math.round(bitmap.height * scale));
-    let blob: Blob | null = null;
-    if (typeof OffscreenCanvas !== 'undefined') {
-      const canvas = new OffscreenCanvas(w, h);
-      canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
-      blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
-    } else if (typeof document !== 'undefined') {
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
-      blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', quality));
+    const encode = await canvasEncoder(bitmap, w, h);
+    if (!encode) return original;
+    for (const f of format === 'webp' ? (['webp', 'jpeg'] as const) : (['jpeg'] as const)) {
+      const blob = await encode(FORMAT_MIME[f]);
+      // Sin soporte para el formato, el navegador devuelve PNG: se prueba el siguiente
+      if (blob && blob.type === FORMAT_MIME[f]) return { blob, extension: FORMAT_EXT[f] };
     }
-    return blob ? { blob, extension: 'jpg' } : original;
+    return original;
   } finally {
     bitmap.close();
   }
+}
+
+async function canvasEncoder(bitmap: ImageBitmap, w: number, h: number): Promise<((type: string) => Promise<Blob | null>) | null> {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const canvas = new OffscreenCanvas(w, h);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
+    return (type) => canvas.convertToBlob({ type, quality: QUALITY }).catch(() => null);
+  }
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
+    return (type) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, QUALITY));
+  }
+  return null;
 }
 
 function extensionOf(file: Blob): string {
