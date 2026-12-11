@@ -51,9 +51,10 @@ describe('fotos', () => {
 describe('ajustes de las fotos', () => {
   it('WebP a 2048 px por defecto y valores fuera de rango corregidos', async () => {
     const { normalizePhotoSettings, DEFAULT_PHOTO_SETTINGS } = await import('../src/photos/photos.js');
-    expect(DEFAULT_PHOTO_SETTINGS).toEqual({ maxSize: 2048, format: 'webp' });
-    expect(normalizePhotoSettings({ maxSize: 0, format: 'jpeg' })).toEqual({ maxSize: 0, format: 'jpeg' });
-    expect(normalizePhotoSettings({ maxSize: 10 })).toEqual({ maxSize: 64, format: 'webp' });
-    expect(normalizePhotoSettings({ maxSize: -5, format: 'png' as never }, { maxSize: 1024, format: 'jpeg' })).toEqual({ maxSize: 1024, format: 'jpeg' });
+    expect(DEFAULT_PHOTO_SETTINGS).toEqual({ maxSize: 2048, format: 'webp', quality: 0.85 });
+    expect(normalizePhotoSettings({ maxSize: 0, format: 'jpeg', quality: 1 })).toEqual({ maxSize: 0, format: 'jpeg', quality: 1 });
+    expect(normalizePhotoSettings({ maxSize: 10, quality: 0.923 })).toEqual({ maxSize: 64, format: 'webp', quality: 0.92 });
+    expect(normalizePhotoSettings({ maxSize: -5, format: 'png' as never, quality: 7 }, { maxSize: 1024, format: 'jpeg', quality: 0.7 })).toEqual({ maxSize: 1024, format: 'jpeg', quality: 1 });
+    expect(normalizePhotoSettings({ quality: Number.NaN }, { maxSize: 1024, format: 'jpeg', quality: 0.7 }).quality).toBe(0.7);
   });
 });

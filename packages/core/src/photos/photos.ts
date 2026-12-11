@@ -142,16 +142,20 @@ export interface PhotoSettings {
   maxSize: number;
   /** Formato de las fotos reducidas (WebP por defecto; JPEG si el navegador no sabe generar WebP). */
   format: PhotoFormat;
+  /** Calidad de compresión de 0,1 a 1 (0,85 por defecto). En WebP, 1 es sin pérdida en los navegadores basados en Chromium. */
+  quality: number;
 }
 
-export const DEFAULT_PHOTO_SETTINGS: PhotoSettings = { maxSize: PHOTO_MAX_SIZE, format: 'webp' };
+export const DEFAULT_PHOTO_SETTINGS: PhotoSettings = { maxSize: PHOTO_MAX_SIZE, format: 'webp', quality: 0.85 };
+/** Calidad mínima que ofrece la interfaz. */
+export const PHOTO_MIN_QUALITY = 0.5;
 /** Resoluciones que ofrece la interfaz (0: original). */
 export const PHOTO_SIZES = [1024, 1600, 2048, 3072, 4096, 0] as const;
-const QUALITY = 0.85;
 
 export function normalizePhotoSettings(s: Partial<PhotoSettings>, base: PhotoSettings = DEFAULT_PHOTO_SETTINGS): PhotoSettings {
   const size = typeof s.maxSize === 'number' && Number.isFinite(s.maxSize) && s.maxSize >= 0 ? Math.round(s.maxSize) : base.maxSize;
-  return { maxSize: size > 0 ? Math.max(64, Math.min(16384, size)) : 0, format: s.format === 'jpeg' || s.format === 'webp' ? s.format : base.format };
+  const quality = typeof s.quality === 'number' && Number.isFinite(s.quality) ? Math.round(Math.min(1, Math.max(0.1, s.quality)) * 100) / 100 : base.quality;
+  return { maxSize: size > 0 ? Math.max(64, Math.min(16384, size)) : 0, format: s.format === 'jpeg' || s.format === 'webp' ? s.format : base.format, quality };
 }
 
 const FORMAT_MIME: Record<PhotoFormat, string> = { webp: 'image/webp', jpeg: 'image/jpeg' };
@@ -159,12 +163,12 @@ const FORMAT_EXT: Record<PhotoFormat, string> = { webp: 'webp', jpeg: 'jpg' };
 
 /**
  * Prepara una foto para guardarla: la reduce a `maxSize` px de lado mayor y la guarda en el formato
- * elegido (respetando la orientación de la cámara). Si el navegador no sabe generar WebP, en JPEG.
+ * y la calidad elegidos (respetando la orientación de la cámara). Si el navegador no sabe generar WebP, en JPEG.
  * Con `maxSize` 0, o si el navegador no puede decodificarla (p. ej. HEIC en algunos navegadores),
  * se guarda tal cual. Una foto que ya es pequeña y está en el formato elegido no se recomprime.
  */
 export async function preparePhoto(file: Blob, settings: Partial<PhotoSettings> = {}): Promise<{ blob: Blob; extension: string }> {
-  const { maxSize, format } = normalizePhotoSettings(settings);
+  const { maxSize, format, quality } = normalizePhotoSettings(settings);
   const original = { blob: file, extension: extensionOf(file) };
   if (maxSize <= 0 || typeof createImageBitmap === 'undefined') return original;
   let bitmap: ImageBitmap;
@@ -178,7 +182,7 @@ export async function preparePhoto(file: Blob, settings: Partial<PhotoSettings> 
     if (scale === 1 && file.type === FORMAT_MIME[format]) return original;
     const w = Math.max(1, Math.round(bitmap.width * scale));
     const h = Math.max(1, Math.round(bitmap.height * scale));
-    const encode = await canvasEncoder(bitmap, w, h);
+    const encode = await canvasEncoder(bitmap, w, h, quality);
     if (!encode) return original;
     for (const f of format === 'webp' ? (['webp', 'jpeg'] as const) : (['jpeg'] as const)) {
       const blob = await encode(FORMAT_MIME[f]);
@@ -191,18 +195,18 @@ export async function preparePhoto(file: Blob, settings: Partial<PhotoSettings> 
   }
 }
 
-async function canvasEncoder(bitmap: ImageBitmap, w: number, h: number): Promise<((type: string) => Promise<Blob | null>) | null> {
+async function canvasEncoder(bitmap: ImageBitmap, w: number, h: number, quality: number): Promise<((type: string) => Promise<Blob | null>) | null> {
   if (typeof OffscreenCanvas !== 'undefined') {
     const canvas = new OffscreenCanvas(w, h);
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
-    return (type) => canvas.convertToBlob({ type, quality: QUALITY }).catch(() => null);
+    return (type) => canvas.convertToBlob({ type, quality }).catch(() => null);
   }
   if (typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
-    return (type) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, QUALITY));
+    return (type) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, quality));
   }
   return null;
 }

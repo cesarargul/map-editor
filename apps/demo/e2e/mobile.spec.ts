@@ -1521,14 +1521,30 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
   await photos.getByRole('button', { name: 'Resolución y formato de las fotos' }).tap();
   const settings = photos.getByRole('group', { name: 'Resolución y formato de las fotos' });
   await expect(settings).toBeInViewport();
+  // Calidad: 85 % por defecto, con un texto que explica cada nivel al desplazar la barra
+  const quality = settings.getByRole('slider', { name: 'Calidad' });
+  await expect(quality).toHaveValue('0.85');
+  await expect(settings).toContainText('85 %');
+  await expect(settings.locator('.level')).toContainText('Buena');
+  await quality.fill('0.6');
+  await expect(settings.locator('.level')).toContainText('Baja');
+  await quality.fill('1');
+  await expect(settings.locator('.level')).toContainText('WebP sin pérdida');
+  await quality.fill('0.92');
+  await expect(settings.locator('.level')).toContainText('Alta');
+  await expect(settings).toContainText('92 %');
   await settings.locator('select').first().selectOption('1024');
   await settings.locator('select').nth(1).selectOption('jpeg');
-  expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 1024, format: 'jpeg' });
+  expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 1024, format: 'jpeg', quality: 0.92 });
+  await quality.fill('1');
+  await expect(settings.locator('.level')).toContainText('La mejor calidad de JPEG');
+  await quality.fill('0.92');
   expect(await addBig()).toMatchObject({ path: expect.stringMatching(/\.jpg$/), type: 'image/jpeg', size: [1024, 768] });
   await expect(photos).toContainText('Fotos (4)');
   // «Original» no reduce ni convierte, y desactiva el formato
   await settings.locator('select').first().selectOption('0');
   await expect(settings.locator('select').nth(1)).toBeDisabled();
+  await expect(quality).toBeDisabled();
   expect(await addBig()).toMatchObject({ path: expect.stringMatching(/\.jpg$/), size: [4000, 3000] });
   await photos.getByRole('button', { name: 'Resolución y formato de las fotos' }).tap();
   await expect(photos).toContainText('Fotos (5)');
@@ -1577,5 +1593,5 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
   });
   await attrs.locator('button[aria-label="Mostrar atributos"]').tap();
   await expect(photos.locator('.thumb img')).toHaveCount(5);
-  expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 0, format: 'jpeg' });
+  expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 0, format: 'jpeg', quality: 0.92 });
 });

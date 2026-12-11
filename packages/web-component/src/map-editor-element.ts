@@ -952,7 +952,7 @@ export class MapEditorElement extends LitElement {
   private savedPhotoSettings(): Partial<PhotoSettings> {
     try {
       const v = JSON.parse(localStorage.getItem(this.photoSettingsKey()) ?? 'null') as Partial<PhotoSettings> | null;
-      return v && typeof v === 'object' ? { ...(typeof v.maxSize === 'number' ? { maxSize: v.maxSize } : {}), ...(v.format === 'webp' || v.format === 'jpeg' ? { format: v.format } : {}) } : {};
+      return v && typeof v === 'object' ? { ...(typeof v.maxSize === 'number' ? { maxSize: v.maxSize } : {}), ...(v.format === 'webp' || v.format === 'jpeg' ? { format: v.format } : {}), ...(typeof v.quality === 'number' ? { quality: v.quality } : {}) } : {};
     } catch {
       return {};
     }

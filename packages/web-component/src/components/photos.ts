@@ -1,9 +1,18 @@
 import { css, html, nothing, type PropertyValues } from 'lit';
-import { formatNumber, photoName, PHOTO_SIZES, type FeatureRef, type PhotoFormat } from '@map-editor/core';
+import { formatNumber, photoName, PHOTO_MIN_QUALITY, PHOTO_SIZES, type FeatureRef, type PhotoFormat } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
-import { t } from '../i18n/index.js';
+import { t, type UiKey } from '../i18n/index.js';
+
+type LevelKey = 'low' | 'medium' | 'good' | 'high' | 'veryHigh' | 'max';
+
+/** Nivel de una calidad de compresión, con su explicación (cambia con el formato en el máximo). */
+export function qualityLevel(q: number, format: PhotoFormat): { label: UiKey; text: UiKey } {
+  const level: LevelKey = q >= 1 ? 'max' : q >= 0.96 ? 'veryHigh' : q >= 0.9 ? 'high' : q >= 0.8 ? 'good' : q >= 0.65 ? 'medium' : 'low';
+  const text = level === 'max' ? (`photos.quality.max.${format}` as const) : (`photos.quality.${level}.text` as const);
+  return { label: `photos.quality.${level}` as UiKey, text: text as UiKey };
+}
 
 /**
  * Fotos de una entidad, dentro del panel de atributos: miniaturas, botones para hacer una foto con
@@ -11,7 +20,7 @@ import { t } from '../i18n/index.js';
  * y quitar).
  */
 export class MeFeaturePhotos extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, featureRef: { attribute: false }, urls: { state: true }, viewing: { state: true }, settingsOpen: { state: true } };
+  static override properties = { ...EditorConsumer.properties, featureRef: { attribute: false }, urls: { state: true }, viewing: { state: true }, settingsOpen: { state: true }, draftQuality: { state: true } };
   declare featureRef: FeatureRef | null;
   /** URL de cada foto (`null`: no está guardada en este navegador). */
   declare urls: Map<string, string | null>;
@@ -19,6 +28,8 @@ export class MeFeaturePhotos extends EditorConsumer {
   declare viewing: number | null;
   /** Ajustes de resolución y formato desplegados. */
   declare settingsOpen: boolean;
+  /** Calidad mientras se arrastra la barra (se aplica al soltarla). */
+  declare draftQuality: number | null;
   private loadedKey = '';
   private loadSeq = 0;
 
@@ -184,6 +195,22 @@ export class MeFeaturePhotos extends EditorConsumer {
       .settings select {
         padding: 6px 8px;
       }
+      .quality {
+        display: grid;
+        gap: 4px;
+      }
+      .quality.off {
+        opacity: 0.5;
+      }
+      .quality output {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .quality input[type='range'] {
+        width: 100%;
+        min-height: 32px;
+        margin: 0;
+      }
       .settings .note {
         margin: 0;
         font-size: 12px;
@@ -218,6 +245,7 @@ export class MeFeaturePhotos extends EditorConsumer {
     this.urls = new Map();
     this.viewing = null;
     this.settingsOpen = false;
+    this.draftQuality = null;
     this.watch = ['features-changed', 'layers-changed', 'photo-settings-changed'];
   }
 
@@ -324,6 +352,7 @@ export class MeFeaturePhotos extends EditorConsumer {
     const ed = this.editor!;
     const s = ed.getPhotoSettings();
     const sizes = [...new Set([...PHOTO_SIZES, s.maxSize])].sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
+    const q = this.draftQuality ?? s.quality;
     return html`<div class="settings" role="group" aria-label=${t('photos.settings')}>
       <label>
         <span>${t('photos.size')}</span>
@@ -338,6 +367,28 @@ export class MeFeaturePhotos extends EditorConsumer {
           <option value="jpeg" ?selected=${s.format === 'jpeg'}>JPEG</option>
         </select>
       </label>
+      <div class="quality ${s.maxSize === 0 ? 'off' : ''}">
+        <label for="quality">
+          <span>${t('photos.quality')}</span>
+          <output for="quality">${formatNumber(Math.round(q * 100))} %</output>
+        </label>
+        <input
+          id="quality"
+          type="range"
+          min=${PHOTO_MIN_QUALITY}
+          max="1"
+          step="0.01"
+          .value=${String(q)}
+          ?disabled=${s.maxSize === 0}
+          aria-valuetext=${`${Math.round(q * 100)} % · ${t(qualityLevel(q, s.format).label)}`}
+          @input=${(e: Event) => (this.draftQuality = Number((e.target as HTMLInputElement).value))}
+          @change=${(e: Event) => {
+            ed.setPhotoSettings({ quality: Number((e.target as HTMLInputElement).value) });
+            this.draftQuality = null;
+          }}
+        />
+        ${s.maxSize === 0 ? nothing : html`<p class="note level" role="status"><strong>${t(qualityLevel(q, s.format).label)}.</strong> ${t(qualityLevel(q, s.format).text)}</p>`}
+      </div>
       <p class="note">${t(s.maxSize === 0 ? 'photos.note.original' : s.format === 'webp' ? 'photos.note.webp' : 'photos.note.jpeg')}</p>
     </div>`;
   }

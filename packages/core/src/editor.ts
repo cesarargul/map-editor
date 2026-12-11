@@ -103,10 +103,10 @@ export interface MapEditorOptions {
   autosave?: AutosaveOptions | false;
   /**
    * Fotos de las entidades: campo con sus rutas (`fotos`), lado mayor al guardarlas (2048 px; 0 para
-   * guardarlas tal cual), formato (`webp` por defecto, o `jpeg`) y dónde se guardan (por defecto
+   * guardarlas tal cual), formato (`webp` por defecto, o `jpeg`), calidad (0,85) y dónde se guardan (por defecto
    * IndexedDB, con la clave del autoguardado).
    */
-  photos?: { field?: string; maxSize?: number; format?: PhotoSettings['format']; storage?: PhotoStorage };
+  photos?: { field?: string; maxSize?: number; format?: PhotoSettings['format']; quality?: number; storage?: PhotoStorage };
   io?: IoConfig;
   /** Qué capas se pueden seleccionar con clic: todas las visibles o solo la activa. */
   selectionScope?: 'visible' | 'active';
