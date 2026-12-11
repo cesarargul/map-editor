@@ -124,6 +124,7 @@ export const en: Record<keyof typeof es, Message> = {
   "actions.linkShared": "Move shared vertices together",
   "actions.linkShared.title": "Uncheck it to move a shared vertex in this feature only, detaching it from the others.",
   "actions.nodeCrossings": "Nodes at crossings",
+  "actions.nodeCrossings.short": "Nodes",
   "actions.nodeCrossings.title": "Create a node (shared vertex) where what you draw or edit crosses or touches other geometries of the layers it forms nodes with. Each keeps its own elevation.",
   // Panel de capas
   "layers.title": "Layers",

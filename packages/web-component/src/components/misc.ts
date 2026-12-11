@@ -215,13 +215,14 @@ export class MeEditActions extends EditorConsumer {
       @media (max-width: 640px) {
         form.num {
           flex: 1 1 100%;
+          min-width: 0;
         }
-        form.num input {
+        form.num input[type='text'] {
           flex: 1 1 0;
           min-width: 0;
         }
       }
-      form.num input {
+      form.num input[type='text'] {
         width: 8.5em;
         min-height: 40px;
       }
@@ -232,6 +233,17 @@ export class MeEditActions extends EditorConsumer {
       .acc.bad {
         color: var(--me-modified);
         font-weight: 600;
+      }
+      .nodes .short {
+        display: none;
+      }
+      @media (max-width: 640px) {
+        .nodes .long {
+          display: none;
+        }
+        .nodes .short {
+          display: inline;
+        }
       }
       .tin {
         display: inline-flex;
@@ -355,9 +367,9 @@ export class MeEditActions extends EditorConsumer {
   /** Casilla «Nodos en cruces» de las herramientas que la admiten. */
   private nodeToggle(s: EditState) {
     if (s.nodeCrossings === null) return nothing;
-    return html`<label class="tin check" title=${t('actions.nodeCrossings.title')}
-      ><input type="checkbox" data-input="nodeCrossings" .checked=${s.nodeCrossings} @change=${(e: Event) => this.editor!.setNodeCrossings((e.target as HTMLInputElement).checked)} />
-      ${t('actions.nodeCrossings')}</label
+    return html`<label class="tin check nodes" title=${t('actions.nodeCrossings.title')}
+      ><input type="checkbox" data-input="nodeCrossings" aria-label=${t('actions.nodeCrossings')} .checked=${s.nodeCrossings} @change=${(e: Event) => this.editor!.setNodeCrossings((e.target as HTMLInputElement).checked)} />
+      <span class="long">${t('actions.nodeCrossings')}</span><span class="short" aria-hidden="true">${t('actions.nodeCrossings.short')}</span></label
     >`;
   }
 
@@ -371,8 +383,7 @@ export class MeEditActions extends EditorConsumer {
     if (drawing && s.sketchVertices > 0) {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.drawing')}>
         ${withGps ? this.gpsControls(gps, drawing) : nothing}
-        ${s.numericInput && !(withGps && gps.recording) ? this.numericForm(this.orthoButton(s)) : this.orthoButton(s)}
-        ${this.nodeToggle(s)}
+        ${s.numericInput && !(withGps && gps.recording) ? this.numericForm(html`${this.orthoButton(s)}${this.nodeToggle(s)}`) : html`${this.orthoButton(s)}${this.nodeToggle(s)}`}
         <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ ${t('actions.finish')}</button>
         <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>
         <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} ${t('common.cancel')}</button>
@@ -386,11 +397,11 @@ export class MeEditActions extends EditorConsumer {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.operation')}>
         ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
         ${this.toolInputs(s)}
-        ${this.nodeToggle(s)}
         ${s.numericInput ? this.numericForm(this.orthoButton(s)) : this.orthoButton(s)}
         ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ ${s.applyLabel ?? t('common.apply')}</button>` : nothing}
         ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>` : nothing}
         ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} ${t('common.cancel')}</button>` : nothing}
+        ${this.nodeToggle(s)}
       </div>`;
     }
     const canDelete = s.tool === 'select' && s.activeVertex;

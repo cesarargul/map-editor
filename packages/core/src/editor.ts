@@ -3847,6 +3847,7 @@ export class MapEditor {
       map: this.map,
       // Las ediciones de las herramientas crean nodos en los cruces (si procede) en la misma transacción
       store: this.nodingStore(),
+      plainStore: this.store,
       projector: this.projector,
       activeLayerId: () => self.activeLayer,
       getSelection: () => self.getSelection(),
