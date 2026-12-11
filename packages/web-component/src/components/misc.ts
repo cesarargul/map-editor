@@ -259,7 +259,7 @@ export class MeEditActions extends EditorConsumer {
 
   constructor() {
     super();
-    this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed', 'gps-changed'];
+    this.watch = ['edit-state-changed', 'tool-changed', 'selection-changed', 'gps-changed', 'features-changed', 'snap-config-changed'];
   }
 
   /** Lleva el foco a la distancia con un primer carácter (p. ej. al empezar a teclear un número mientras se dibuja). */
@@ -382,9 +382,16 @@ export class MeEditActions extends EditorConsumer {
         ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} ${t('common.cancel')}</button>` : nothing}
       </div>`;
     }
-    if (s.tool === 'select' && s.activeVertex) {
+    const canDelete = s.tool === 'select' && s.activeVertex;
+    if (canDelete || s.sharedVertices) {
       return html`<div class="bar panel" role="toolbar" aria-label=${t('actions.vertex')}>
-        <button class="outline" @click=${() => ed.deleteActiveVertex()}>${icons.trash} ${t('actions.deleteVertex')}</button>
+        ${s.sharedVertices
+          ? html`<label class="tin check" title=${t('actions.linkShared.title')}
+              ><input type="checkbox" data-input="linkShared" .checked=${s.linkShared} @change=${(e: Event) => ed.setLinkSharedVertices((e.target as HTMLInputElement).checked)} />
+              ${t('actions.linkShared')}</label
+            >`
+          : nothing}
+        ${canDelete ? html`<button class="outline" @click=${() => ed.deleteActiveVertex()}>${icons.trash} ${t('actions.deleteVertex')}</button>` : nothing}
       </div>`;
     }
     return nothing;

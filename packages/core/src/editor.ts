@@ -899,6 +899,8 @@ export class MapEditor {
       ortho: this.orthoMode,
       constrainable: anchored,
       inputs: this.tool.inputs?.() ?? [],
+      sharedVertices: this.selectionHasSharedVertices(),
+      linkShared: this.linkShared,
       ...this.tool.editState?.(),
     };
   }
@@ -910,6 +912,31 @@ export class MapEditor {
   }
 
   // --- Topología ---------------------------------------------------------------------------------
+
+  /** Mover juntos los vértices compartidos al editar; si no, cada entidad se edita por separado. */
+  private linkShared = true;
+
+  /**
+   * Edición de vértices compartidos: juntos (`true`, por defecto) o cada entidad por separado. Solo
+   * afecta a la edición de vértices; las reglas de topología no cambian.
+   */
+  setLinkSharedVertices(on: boolean): void {
+    if (this.linkShared === on) return;
+    this.linkShared = on;
+    this.events.emit('edit-state-changed', this.getEditState());
+  }
+
+  /** La entidad que se edita con seleccionar/vértices tiene algún vértice que es nodo compartido. */
+  private selectionHasSharedVertices(): boolean {
+    if (this.tool.id !== 'select' && this.tool.id !== 'vertices') return false;
+    if (!this.snapper.config.topology.enabled) return false;
+    const sel = this.selection;
+    if (sel.length !== 1 || !this.isEditable(sel[0]!.layerId)) return false;
+    const g = this.store.getFeature(sel[0]!.layerId, sel[0]!.featureId)?.geometry;
+    if (!g) return false;
+    const vertices = getVertices(g);
+    return vertices.length <= 5000 && vertices.some((v) => this.isSharedVertex(sel[0]!, v.coord));
+  }
 
   /** Si un vértice es nodo compartido (caché por posición; se vacía al cambiar entidades o reglas). */
   private topoCache = new Map<string, boolean>();
@@ -3729,8 +3756,8 @@ export class MapEditor {
       created: (ref, info) => self.events.emit('feature-drawn', { ...ref, gps: info.gps }),
       applyEdit: (ops) => self.applyEdit(ops),
       identify: (p) => void self.identify(p),
-      sharedVertices: (r, c) => self.sharedVertices(r, c),
-      sharedEdges: (r, a, b) => self.sharedEdges(r, a, b),
+      sharedVertices: (r, c) => (self.linkShared ? self.sharedVertices(r, c) : []),
+      sharedEdges: (r, a, b) => (self.linkShared ? self.sharedEdges(r, a, b) : []),
       isSharedVertex: (r, c) => self.isSharedVertex(r, c),
       zTolerance: () => self.snapper.config.zTolerance,
     };
@@ -3953,7 +3980,8 @@ export class MapEditor {
     } else if (e.key.toLowerCase() === 's') {
       this.setSnapping(!this.snapper.config.enabled);
       this.message('info', tr(this.snapper.config.enabled ? 'core.snap.on' : 'core.snap.off'));
-      e.preventDefault();} else if (e.key.toLowerCase() === 't') {
+      e.preventDefault();
+    } else if (e.key.toLowerCase() === 't') {
       this.setTopologyEnabled(!this.snapper.config.topology.enabled);
       e.preventDefault();
     }

@@ -1809,6 +1809,21 @@ test('móvil: topología (pestaña de reglas sin desbordar y «Borrar vértice»
     const q = window.editor.map.project(c);
     return { x: rect.left + q.x, y: rect.top + q.y };
   });
+  // Con «Mover juntos los vértices compartidos» desmarcado, el borrado solo afecta a la seleccionada
+  const link = page.locator('me-edit-actions input[data-input="linkShared"]');
+  await expect(link).toBeChecked();
+  const bar = page.locator('me-edit-actions .bar');
+  expect(await bar.evaluate((b) => b.getBoundingClientRect().right <= window.innerWidth + 1 && b.getBoundingClientRect().left >= -1)).toBe(true);
+  await link.tap();
+  await expect(link).not.toBeChecked();
+  await page.touchscreen.tap(p.x, p.y);
+  await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
+  await expect.poll(counts).toEqual([5, 6]);
+  await page.evaluate(() => window.editor.undo());
+  await expect.poll(counts).toEqual([6, 6]);
+
+  await link.tap();
+  await expect(link).toBeChecked();
   await page.touchscreen.tap(p.x, p.y);
   await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
   await expect.poll(counts).toEqual([5, 5]);

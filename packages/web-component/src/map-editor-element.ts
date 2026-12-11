@@ -498,7 +498,7 @@ export class MapEditorElement extends LitElement {
           display: none;
         }
         .actions {
-          bottom: 64px;
+          bottom: calc(64px + var(--me-side-h, 0px));
         }
         .side {
           left: 10px;
@@ -757,7 +757,26 @@ export class MapEditorElement extends LitElement {
     this.cleanup.push(() => ro.disconnect());
   }
 
+  /** Observa el panel inferior (móvil) para subir la barra de acciones por encima. */
+  private sideObserver: ResizeObserver | null = null;
+  private observedSide: Element | null = null;
+
+  /** En pantallas estrechas el panel de atributos ocupa la parte de abajo: la barra de acciones va encima. */
+  private trackSidePanel(): void {
+    const side = this.renderRoot.querySelector('.side');
+    if (side === this.observedSide) return;
+    this.observedSide = side;
+    this.sideObserver ??= new ResizeObserver(() => {
+      const h = this.observedSide ? this.observedSide.getBoundingClientRect().height : 0;
+      this.style.setProperty('--me-side-h', `${Math.round(h)}px`);
+    });
+    this.sideObserver.disconnect();
+    if (side) this.sideObserver.observe(side);
+    else this.style.setProperty('--me-side-h', '0px');
+  }
+
   protected override updated(changed: PropertyValues<this>): void {
+    this.trackSidePanel();
     const ed = this._editor;
     if (!ed) return;
     if (changed.has('basemap') && changed.get('basemap') !== undefined) ed.setBasemap(this.basemap);
@@ -772,6 +791,8 @@ export class MapEditorElement extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.sideObserver?.disconnect();
+    this.observedSide = null;
     this.offLocale?.();
     this.offLocale = null;
     this.mq?.removeEventListener('change', this.onMq);
