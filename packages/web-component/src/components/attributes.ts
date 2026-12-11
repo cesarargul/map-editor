@@ -139,6 +139,8 @@ export class MeAttributePanel extends EditorConsumer {
     const f = ed.store.getFeature(ref.layerId, ref.featureId);
     if (!layer || !f) return html``;
     const editable = layer.editable;
+    // El campo de las fotos se muestra como galería, no como texto
+    const photoField = ed.getPhotoField();
     return html`<div class="wrap ${this.collapsed ? 'collapsed' : ''}">
       <header>
         <h3>${t('attrs.title')} · ${layer.name}</h3>
@@ -151,11 +153,12 @@ export class MeAttributePanel extends EditorConsumer {
         ? nothing
         : html`${this.geometryInfo(f)}
             <form @submit=${(e: Event) => e.preventDefault()}>
-              ${layer.fields.map(
+              ${layer.fields.filter((fd) => fd.name !== photoField || fd.type !== 'string').map(
                 (fd) => html`<label title="${fd.name} (${typeLabel(fd.type)})">${fd.name}</label>
                   ${fieldInput(fd, f.properties[fd.name], (v) => ed.setFeatureProperties(ref.layerId, ref.featureId, { [fd.name]: v }), !editable)}`,
               )}
             </form>
+            <me-feature-photos .editor=${ed} .featureRef=${ref}></me-feature-photos>
             ${editable ? this.renderAddField(layer) : nothing}`}
     </div>`;
   }

@@ -1,5 +1,6 @@
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import JSZip from 'jszip';
+import { isImageFile } from '../photos/photos.js';
 import { geojson as fgb } from 'flatgeobuf';
 import { forEachCoord, hasZ as geomHasZ, mapCoords } from '../geom/coords.js';
 import { crsFromWkt, epsgNumber, guessCrs, normalizeCrsCode, resolveCrs, transformGeometry, wktForCrs } from '../crs/crs.js';
@@ -49,6 +50,8 @@ export const EXPORT_FORMATS: Array<{ id: ExportFormat | 'dxf' | 'gml' | 'csv'; n
 export interface ReadResult {
   layers: ImportedLayer[];
   errors: Array<{ file: string; message: string }>;
+  /** Imágenes encontradas entre los ficheros (sueltas o dentro de un ZIP): las fotos de las entidades. */
+  images: InputFile[];
 }
 
 /**
@@ -56,7 +59,9 @@ export interface ReadResult {
  * descomprime ZIP/KMZ y reproyecta todo a WGS84 conservando la Z.
  */
 export async function readFiles(input: InputFile[], config?: IoConfig): Promise<ReadResult> {
-  const files = await expandArchives(input);
+  const all = await expandArchives(input);
+  const images = all.filter((f) => isImageFile(f.name));
+  const files = all.filter((f) => !isImageFile(f.name));
   const layers: ImportedLayer[] = [];
   const errors: ReadResult['errors'] = [];
 
@@ -94,7 +99,7 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
       errors.push({ file: f.name, message: msg(err) });
     }
   }
-  return { layers, errors };
+  return { layers, errors, images };
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));

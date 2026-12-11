@@ -3,6 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEvent, type StyleSpecification } from 'maplibre-gl';
 import { transformPosition } from './crs/crs.js';
 import { bbox, getSegments, linearParts, getVertex, getVertices, inferGeometryKind, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
+import JSZip from 'jszip';
 import { memorySource, readFiles, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
 import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeature } from './map/renderer.js';
@@ -35,6 +36,7 @@ import { FeatureStore, type StoreEvents } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
+import { IndexedDbPhotoStorage, MemoryPhotoStorage, PHOTO_DIR, PHOTO_FIELD, exportPhotoPath, normalizePhotoSettings, type PhotoSettings, formatPhotoList, imageMimeType, newPhotoName, parsePhotoList, photoName, preparePhoto, type PhotoStorage } from './photos/photos.js';
 import { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';
 import { MeasureTool } from './tools/measure.js';
 import { InfoTool } from './tools/info.js';
@@ -99,6 +101,12 @@ export interface MapEditorOptions {
   validation?: Partial<ValidationConfig>;
   /** Autoguardado en IndexedDB. `false` para desactivarlo. */
   autosave?: AutosaveOptions | false;
+  /**
+   * Fotos de las entidades: campo con sus rutas (`fotos`), lado mayor al guardarlas (2048 px; 0 para
+   * guardarlas tal cual), formato (`webp` por defecto, o `jpeg`), calidad (0,85) y dónde se guardan (por defecto
+   * IndexedDB, con la clave del autoguardado).
+   */
+  photos?: { field?: string; maxSize?: number; format?: PhotoSettings['format']; quality?: number; storage?: PhotoStorage };
   io?: IoConfig;
   /** Qué capas se pueden seleccionar con clic: todas las visibles o solo la activa. */
   selectionScope?: 'visible' | 'active';
@@ -228,6 +236,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'gps-changed': GpsState;
   /** Se ha dibujado una entidad (`gps`: tomada con el GPS, para pedir sus atributos). */
   'feature-drawn': FeatureRef & { gps: boolean };
+  /** Han cambiado la resolución o el formato de las fotos nuevas. */
+  'photo-settings-changed': PhotoSettings;
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -616,7 +626,11 @@ export class MapEditor {
     const inputs: InputFile[] = await Promise.all(
       files.map(async (f) => ('data' in f ? f : { name: (f as File).webkitRelativePath || f.name, data: await (f as File).arrayBuffer() })),
     );
-    const { layers, errors } = await readFiles(inputs, this.options.io);
+    const { layers, errors, images } = await readFiles(inputs, this.options.io);
+    if (images.length) {
+      const n = await this.storeLoadedImages(images);
+      if (n) this.message('info', tr('core.photo.loaded', { count: n }));
+    }
     const added: LayerInfo[] = [];
     for (const l of layers) {
       const info = this.store.addLayer({ name: l.name, source: l.source, features: l.features, ...(l.fields ? { fields: l.fields } : {}) });
@@ -639,7 +653,9 @@ export class MapEditor {
     return this.withBusy(tr('core.busy.exporting'), async () => {
       const layer = this.store.getLayer(layerId);
       if (!layer) throw new Error(tr('core.layer.notFound', { id: layerId }));
-      const res = await writeLayer(layer, this.store.getFeatures(layerId, { includeDeleted: true }), options, this.options.io);
+      let res = await writeLayer(layer, this.store.getFeatures(layerId, { includeDeleted: true }), options, this.options.io);
+      const photos = options.photos ? this.getLayerPhotos(layerId, options.scope ?? 'all') : [];
+      if (photos.length) res = await this.zipWithPhotos(res, photos);
       for (const w of res.warnings) this.message('warning', `${layer.name}: ${w}`);
       return res;
     });
@@ -1163,6 +1179,166 @@ export class MapEditor {
 
   private groundSignature(): string {
     return this.groundSamples.map((p) => this.view3d.groundAt(p[0]!, p[1]!)?.toFixed(1) ?? '-').join(',');
+  }
+
+  // --- Fotos de las entidades -----------------------------------------------------------------------
+
+  private photoStore: PhotoStorage | null = null;
+  private photoSettings: PhotoSettings | null = null;
+
+  /** Resolución y formato con que se guardan las fotos nuevas. */
+  getPhotoSettings(): PhotoSettings {
+    this.photoSettings ??= normalizePhotoSettings(this.options.photos || {});
+    return { ...this.photoSettings };
+  }
+
+  setPhotoSettings(patch: Partial<PhotoSettings>): void {
+    this.photoSettings = normalizePhotoSettings(patch, this.getPhotoSettings());
+    this.events.emit('photo-settings-changed', this.getPhotoSettings());
+  }
+
+  /** Dónde se guardan las fotos: IndexedDB con la clave de la sesión, o en memoria sin autoguardado. */
+  private photos(): PhotoStorage {
+    if (this.photoStore) return this.photoStore;
+    const o = this.options.photos;
+    const autosave = this.options.autosave;
+    this.photoStore =
+      (o && o.storage) ||
+      (autosave !== false && typeof indexedDB !== 'undefined' ? new IndexedDbPhotoStorage(autosave?.key ?? 'default') : new MemoryPhotoStorage());
+    return this.photoStore;
+  }
+
+  /** Campo con las rutas de las fotos (por defecto `fotos`). */
+  getPhotoField(): string {
+    return (this.options.photos && this.options.photos.field?.trim()) || PHOTO_FIELD;
+  }
+
+  /** Rutas de las fotos de una entidad (las del campo de fotos, separadas por `;`). */
+  getFeaturePhotos(ref: FeatureRef): string[] {
+    const f = this.store.getFeature(ref.layerId, ref.featureId);
+    return f ? parsePhotoList(f.properties[this.getPhotoField()]) : [];
+  }
+
+  /** Por qué no se pueden añadir o quitar fotos de una entidad (`null` si se puede). */
+  getPhotoAvailability(ref: FeatureRef): string | null {
+    const layer = this.store.getLayer(ref.layerId);
+    if (!layer || !this.store.getFeature(ref.layerId, ref.featureId)) return tr('core.photo.noFeature');
+    if (!layer.editable) return tr('core.tool.layerLocked', { tool: tr('core.photo.add'), layer: layer.name });
+    const field = layer.fields.find((f) => f.name === this.getPhotoField());
+    if (field && field.type !== 'string') return tr('core.photo.fieldType', { field: field.name });
+    return null;
+  }
+
+  /**
+   * Añade fotos a una entidad: se reducen y convierten según `getPhotoSettings()` (2048 px en WebP
+   * por defecto), se guardan con un nombre `IMG_fecha_hora.webp` y su ruta (`fotos/…`) se añade al campo de fotos, que
+   * se crea si la capa no lo tiene. Es un paso de deshacer. Devuelve las rutas añadidas.
+   */
+  async addPhotos(ref: FeatureRef, files: readonly Blob[]): Promise<string[]> {
+    const reason = this.getPhotoAvailability(ref);
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    if (!files.length) return [];
+    const storage = this.photos();
+    const settings = this.getPhotoSettings();
+    const added = await this.withBusy(tr('core.busy.photos'), async () => {
+      const taken = new Set((await storage.list()).map((n) => n.toLowerCase()));
+      const out: string[] = [];
+      for (const file of files) {
+        try {
+          const { blob, extension } = await preparePhoto(file, settings);
+          const when = file instanceof File && file.lastModified ? new Date(file.lastModified) : new Date();
+          const name = newPhotoName(when, taken, extension);
+          await storage.put(name, blob);
+          taken.add(name.toLowerCase());
+          out.push(`${PHOTO_DIR}/${name}`);
+        } catch (err) {
+          this.message('error', tr('core.photo.saveError', { error: err instanceof Error ? err.message : String(err) }));
+        }
+      }
+      return out;
+    });
+    // La entidad puede haber cambiado (o desaparecido) mientras se preparaban
+    if (!added.length || this.getPhotoAvailability(ref)) return [];
+    const field = this.getPhotoField();
+    const layer = this.store.getLayer(ref.layerId)!;
+    this.store.transact(tr('core.undo.addPhoto'), (tx) => {
+      if (!layer.fields.some((f) => f.name === field)) tx.setFields(ref.layerId, [...layer.fields, { name: field, type: 'string' }]);
+      tx.setProperties(ref.layerId, ref.featureId, { [field]: formatPhotoList([...this.getFeaturePhotos(ref), ...added]) });
+    });
+    this.message('info', tr('core.photo.added', { count: added.length }));
+    return added;
+  }
+
+  /** Quita una foto de una entidad (el fichero se conserva por si se deshace). */
+  removePhoto(ref: FeatureRef, path: string): void {
+    const reason = this.getPhotoAvailability(ref);
+    if (reason) {
+      this.message('warning', reason);
+      return;
+    }
+    const list = this.getFeaturePhotos(ref);
+    if (!list.includes(path)) return;
+    const rest = list.filter((p) => p !== path);
+    this.store.transact(tr('core.undo.removePhoto'), (tx) => tx.setProperties(ref.layerId, ref.featureId, { [this.getPhotoField()]: rest.length ? formatPhotoList(rest) : null }));
+  }
+
+  /** Imagen de una foto por su ruta (`null` si no está guardada en este navegador). */
+  getPhoto(path: string): Promise<Blob | null> {
+    return this.photos().get(photoName(path));
+  }
+
+  /** Rutas de las fotos de una capa (sin repetir), para exportarlas. */
+  getLayerPhotos(layerId: string, scope: 'all' | 'changes' = 'all'): string[] {
+    const layer = this.store.getLayer(layerId);
+    const field = this.getPhotoField();
+    if (!layer?.fields.some((f) => f.name === field)) return [];
+    const out = new Set<string>();
+    for (const f of this.store.getFeatures(layerId)) {
+      if (scope === 'changes' && f.status === 'original') continue;
+      for (const p of parsePhotoList(f.properties[field])) out.add(p);
+    }
+    return [...out];
+  }
+
+  /** Guarda las imágenes cargadas con los datos (sueltas o en un ZIP) como fotos. */
+  private async storeLoadedImages(images: InputFile[]): Promise<number> {
+    const storage = this.photos();
+    let n = 0;
+    for (const img of images) {
+      try {
+        await storage.put(photoName(img.name), new Blob([(img.data instanceof Uint8Array ? img.data : new Uint8Array(img.data)).slice()], { type: imageMimeType(img.name) }));
+        n++;
+      } catch (err) {
+        this.message('error', tr('core.photo.saveError', { error: err instanceof Error ? err.message : String(err) }));
+      }
+    }
+    return n;
+  }
+
+  /** Mete en un ZIP el fichero exportado y las fotos de la capa (en las rutas de su campo). */
+  private async zipWithPhotos(res: ExportResult, paths: string[]): Promise<ExportResult> {
+    const zip = res.mimeType === 'application/zip' ? await JSZip.loadAsync(res.data) : new JSZip();
+    if (res.mimeType !== 'application/zip') zip.file(res.fileName, res.data);
+    const missing: string[] = [];
+    const written = new Set<string>();
+    for (const p of paths) {
+      const target = exportPhotoPath(p);
+      if (written.has(target)) continue;
+      const blob = await this.getPhoto(p);
+      if (!blob) {
+        missing.push(photoName(p));
+        continue;
+      }
+      zip.file(target, new Uint8Array(await blob.arrayBuffer()), { compression: 'STORE' });
+      written.add(target);
+    }
+    const warnings = [...res.warnings];
+    if (missing.length) warnings.push(tr('core.photo.missing', { count: missing.length, names: missing.slice(0, 5).join(', ') + (missing.length > 5 ? '…' : '') }));
+    const data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    return { fileName: res.fileName.replace(/\.[^.]+$/, '') + '.zip', data, mimeType: 'application/zip', warnings };
   }
 
   // --- GPS (captura en campo) -----------------------------------------------------------------------
@@ -2994,6 +3170,8 @@ export class MapEditor {
     this.recoverable = null;
     if (!this.autosaver) return;
     await this.autosaver.clear();
+    // Las fotos guardadas eran de la sesión descartada
+    await this.photos().clear().catch(() => undefined);
     this.autosaver.paused = false;
     this.autosaver.schedule();
   }

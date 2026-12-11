@@ -36,6 +36,8 @@ export interface ExportOptions {
   scope?: ExportScope;
   /** Nombre base del fichero (sin extensión). */
   fileName?: string;
+  /** Con `MapEditor.exportLayer`: incluir las fotos de las entidades (el resultado es un ZIP con la carpeta `fotos/`). */
+  photos?: boolean;
 }
 
 export interface ExportResult {

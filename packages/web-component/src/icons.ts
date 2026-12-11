@@ -58,4 +58,6 @@ export const icons = {
   location: icon(svg`<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>`),
   record: icon(svg`<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>`),
   pause: icon(svg`<path d="M9 5v14M15 5v14"/>`),
+  camera: icon(svg`<path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/>`),
+  image: icon(svg`<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>`),
 };

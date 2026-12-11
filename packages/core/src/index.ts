@@ -217,3 +217,4 @@ export type { ProcessReport } from './processing/analysis.js';
 export { computeStats, type StatId } from './processing/stats.js';
 export { PREDICATES, type Predicate, type Family } from './processing/geom.js';
 export { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';
+export { DEFAULT_PHOTO_SETTINGS, PHOTO_MIN_QUALITY, PHOTO_SIZES, normalizePhotoSettings, type PhotoFormat, type PhotoSettings, IMAGE_EXTENSIONS, IndexedDbPhotoStorage, MemoryPhotoStorage, PHOTO_DIR, PHOTO_FIELD, PHOTO_MAX_SIZE, exportPhotoPath, formatPhotoList, isImageFile, newPhotoName, parsePhotoList, photoName, preparePhoto, type PhotoStorage } from './photos/photos.js';

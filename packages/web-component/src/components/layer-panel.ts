@@ -14,6 +14,7 @@ import {
   RAMPS,
   rampColors,
   SUPPORTED_EXTENSIONS,
+  IMAGE_EXTENSIONS,
   getLocale,
   t as coreT,
 } from '@map-editor/core';
@@ -519,7 +520,7 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title=${t('layers.postgis')} aria-label=${t('layers.postgis')} @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
           <button class="icon" title=${t('layers.catalog')} aria-label=${t('layers.catalog')} @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
         </div>
-        <input type="file" multiple accept=${SUPPORTED_EXTENSIONS.map((e) => '.' + e).join(',')} @change=${this.onFiles} />
+        <input type="file" multiple accept=${[...SUPPORTED_EXTENSIONS, ...IMAGE_EXTENSIONS].map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
       ${this.creating
         ? html`<div class="create">
