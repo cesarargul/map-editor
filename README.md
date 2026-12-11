@@ -440,7 +440,7 @@ Text is drawn with the **fonts of the device**, so no glyph server is needed. Th
 
 ## Processing toolbox
 
-The toolbox button on the map, below the 3D button, opens **Processing**: about 85 tools modelled on the QGIS Processing toolbox, with the same options, grouped in collapsible sections and searchable (in Spanish or English, also by the QGIS name). Every layer input lists **all the layers of a suitable geometry type** (for example, an intersection overlay can be a polygon, line or point layer) and can be limited to the layer's **selected features**. Secondary options are folded under *Advanced options*. Tools show their progress and can be cancelled.
+The toolbox button on the map, below the 3D button, opens **Processing**: about 85 tools modelled on the QGIS Processing toolbox, with the same options, grouped in collapsible sections and searchable (in Spanish or English, also by the QGIS name). Every layer input lists, in alphabetical order, **all the layers of a suitable geometry type** (for example, an intersection overlay can be a polygon, line or point layer) and can be limited to the layer's **selected features**. Secondary options are folded under *Advanced options*. Tools show their progress and can be cancelled.
 
 Results are written to a **new layer** (in the CRS of the input layer, keeping Z) that becomes the active one and can be styled, edited or downloaded like any other; you can type its name or leave it automatic ("Tool · input layer"). Selection tools change the selection instead, statistics tools show a **table** that can be downloaded as CSV, and *Eliminate selected polygons* edits the layer itself in one undo step. Distances are in metres.
 

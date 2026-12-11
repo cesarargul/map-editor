@@ -1,6 +1,6 @@
 import { css, html, nothing, svg, type TemplateResult } from 'lit';
 import type { AlgorithmDef, EditorEvents, Family, LayerInfo, ParamDef, ProcessGroup, ProcessParamValue, ProcessReport } from '@map-editor/core';
-import { ALGORITHMS, KNOWN_CRS, PROCESS_GROUPS, algorithmDescription, algorithmTitle, downloadBlob, groupTitle, optionLabel, paramLabel } from '@map-editor/core';
+import { ALGORITHMS, KNOWN_CRS, PROCESS_GROUPS, algorithmDescription, algorithmTitle, downloadBlob, getLocale, groupTitle, optionLabel, paramLabel } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -319,12 +319,18 @@ export class MeProcessingDialog extends EditorConsumer {
     this.abort?.abort();
   }
 
-  /** Capas que valen para un parámetro de capa: todas las de un tipo de geometría admitido. */
-  private layersFor(def: ParamDef): LayerInfo[] {
-    const kinds = def.geometry?.map((f) => FAMILY_KIND[f]);
+  /** Todas las capas por orden alfabético (sin distinguir mayúsculas ni tildes; «Capa 2» antes que «Capa 10»). */
+  private sortedLayers(): LayerInfo[] {
+    const collator = new Intl.Collator(getLocale(), { numeric: true, sensitivity: 'base' });
     return this.editor!.getLayers()
       .slice()
-      .reverse()
+      .sort((a, b) => collator.compare(a.name, b.name));
+  }
+
+  /** Capas que valen para un parámetro de capa: todas las de un tipo de geometría admitido, por orden alfabético. */
+  private layersFor(def: ParamDef): LayerInfo[] {
+    const kinds = def.geometry?.map((f) => FAMILY_KIND[f]);
+    return this.sortedLayers()
       .filter((l) => !kinds || l.geometryKind === 'Mixed' || kinds.includes(l.geometryKind))
       .filter((l) => (def.editable ? l.editable && l.visible : true));
   }
@@ -530,10 +536,7 @@ export class MeProcessingDialog extends EditorConsumer {
         return html`<label for=${id}>${label}</label>
           <select id=${id} data-param=${p.name} ?disabled=${running} @change=${(e: Event) => this.set(p.name, value(e))}>
             <option value="view" ?selected=${v === 'view'}>${t('process.extent.view')}</option>
-            ${this.editor!.getLayers()
-              .slice()
-              .reverse()
-              .map((l) => html`<option value=${l.id} ?selected=${l.id === v}>${t('process.extent.layer', { layer: l.name })}</option>`)}
+            ${this.sortedLayers().map((l) => html`<option value=${l.id} ?selected=${l.id === v}>${t('process.extent.layer', { layer: l.name })}</option>`)}
           </select>`;
       case 'crs':
         return html`<label for=${id}>${label}</label>

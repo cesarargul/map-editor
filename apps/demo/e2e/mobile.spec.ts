@@ -467,6 +467,8 @@ test('móvil: caja de procesos: buscar, intersección con los campos de las dos 
 
   // Intersección: Zonas × Usos. La capa de superposición ofrece todas las demás capas, también la de líneas
   await dialog.locator('button[data-process="intersection"]').tap();
+  // Las capas salen por orden alfabético
+  await expect(dialog.locator('select#p-INPUT option')).toHaveText(['Tubería', 'Usos', 'Zonas']);
   await dialog.locator('select#p-INPUT').selectOption({ label: 'Zonas' });
   await expect(dialog.locator('select#p-OVERLAY option', { hasText: 'Tubería' })).toHaveCount(1);
   await dialog.locator('select#p-OVERLAY').selectOption({ label: 'Usos' });
