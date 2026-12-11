@@ -22,6 +22,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Editing:** select (click, Shift, rectangle), draw points, lines and polygons, edit vertices, move, delete, attributes (form, table and fields), vertex table with editable coordinates.
 - **Attribute table:** search, sort by any column, filter by selection, changes or map view, select the rows shown and calculate a field in many rows at once (fixed value, another field, length, area, Z or vertex count).
 - **Geometry tools:** reverse, continue and split lines, rotate, scale, merge, cut polygons, parallel offset, buffer, polygon centerlines, copy and paste between layers with attribute mapping, distance and bearing input while drawing, measure.
+- **CAD tools:** orthogonal drawing, perpendicular and parallel guides, relative angles, extend and trim lines, fillet, orthogonalize, mirror, rectangles and circles, points along a line, simplify and densify, move by distance and bearing.
 - **Snapping** to vertices, endpoints, edges, midpoints and intersections, with a configurable matrix of source and target layers. In 3D, new vertices inherit or interpolate the Z of what they snap to, and crossings in plan that do not match in elevation are flagged.
 - **Geometry validation** with an issues panel, automatic fixes and XY and Z tolerances.
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
@@ -194,7 +195,11 @@ The editor emits typed events (`selection-changed`, `features-changed`, `tool-ch
 
 Drawing tools always draw on the **active layer** and are only available when it is editable, visible and of the right type: *point* on point layers, *line* on line layers, *polygon* on polygon layers (mixed layers accept all three). The toolbar only shows the tools that apply.
 
-While drawing a line or polygon, the bottom bar has **Distance** (metres from the previous vertex) and **Bearing** (degrees clockwise from north) fields to place the next vertex precisely. On a computer, just start typing a number with the focus on the map.
+While drawing a line or polygon, the bottom bar has **Distance** (metres from the previous vertex) and **Bearing** (degrees clockwise from north) fields to place the next vertex precisely. On a computer, just start typing a number with the focus on the map. A bearing with a leading sign is a **turn from the previous segment**: `+90` turns right, `-45` turns left.
+
+**Orthogonal drawing:** the **90°** button in the bottom bar (or holding **Shift**) keeps every new segment at a right angle to the previous one; for the first segment, to the last edge touched with snapping. Snapping to an edge places the vertex where that direction crosses it. It also works in *Continue line*, *Mirror*, *Rectangle* and *Circle*.
+
+**Guides:** while drawing, besides the usual snaps the cursor also catches the **perpendicular foot** on the edge under it (a right angle from the previous vertex) and the directions **parallel and perpendicular** to the last edge touched. A dashed guide shows the direction in use. Both can be turned off per layer in the snapping settings (*Perpendicular*, *Parallel*).
 
 ### Elevation (Z) while drawing and editing
 
@@ -228,6 +233,11 @@ The **Geometry** button groups the geometry operations. Each option explains why
 - **Parallel offset…** — a parallel line at the given distance (positive to the left, negative to the right), as a copy or moving the original.
 - **Buffer…** — polygons around points, lines or polygons (a negative distance shrinks polygons), into a new layer or an existing one, optionally dissolved.
 - **Polygon centerlines…** — the centre line of elongated polygons (streets, rivers, canals) computed from the medial axis, with options to prune short branches, merge touching polygons, keep only the main axis and extend to the edge.
+- **Orthogonalize** — squares the selected polygons and lines (buildings, plots): every angle becomes a right angle, keeping the dominant direction. Features whose angles are far from 0° or 90° (more than 20°) are left as they are, with a warning.
+- **Move by distance and bearing…** — moves the selection an exact distance in a direction, or creates a moved copy with the same attributes.
+- **Points along line…** — evenly spaced points along the selected lines, every *X* metres or in *N* equal parts, with or without the ends, into a new point layer or an existing one. Each point stores its distance from the start of the line in a `distancia` field (when the layer has it).
+- **Simplify…** — removes vertices that deviate less than a tolerance in metres (Douglas–Peucker), never degenerating a ring.
+- **Densify…** — adds vertices so that no segment is longer than a given length; Z is interpolated.
 - **Copy / Paste** (`Ctrl+C` / `Ctrl+V`) — pastes into the active layer in the same position. Attributes are matched by name (ignoring case, accents and underscores); when some fields have no match, a dialog lets you map them. Also copies GeoJSON to the system clipboard when the browser allows it.
 
 **Map tools** (with *Apply*, *Remove vertex* and *Cancel* buttons in the bottom bar):
@@ -235,6 +245,14 @@ The **Geometry** button groups the geometry operations. Each option explains why
 - **Split line** — cut a line where you tap; the new feature copies the attributes and Z is interpolated.
 - **Rotate** and **Scale** — drag on the map around the selection centre (tap to move the centre). Shift snaps to 15° or to tenths.
 - **Cut polygon** — draw a line across a polygon; each piece becomes a feature with the same attributes.
+- **Extend line** — tap near the end of a line: it is extended to the first line or polygon edge it reaches (a dashed preview shows the result before you tap). With a value in *Extend by*, it is extended that many metres instead.
+- **Trim line** — tap a piece of a line between two crossings (or between a crossing and its end) to remove it; the piece is previewed in red. If the piece is in the middle, the line is split in two features with the same attributes.
+- **Fillet** — tap a corner of a line or polygon to round it with an arc of the given *Radius*.
+- **Mirror** — reflects the selection across an axis defined by two taps (or one tap plus distance and bearing); with *Copy*, the originals are kept and mirrored copies are added.
+- **Rectangle** — on a polygon layer: two taps for one side and a third for the opposite side, or type the *Width* and tap on which side it goes.
+- **Circle** — on a polygon layer: tap the centre and a point on the edge, or type the *Radius* and tap the centre.
+
+All of them, and the operations above, are also available from code: `editor.orthogonalizeSelection()`, `editor.moveSelectionBy({ distance, azimuth, copy })`, `editor.pointsAlongSelection({ spacing | count, endpoints, targetLayerId })`, `editor.simplifySelection({ tolerance } | { maxLength })`, `editor.setTool('extend-line' | 'trim-line' | 'fillet' | 'mirror' | 'draw-rectangle' | 'draw-circle')`, `editor.setToolInput(id, value)` and `editor.setOrthoMode(true)`. The pure geometry functions (`orthogonalize`, `filletCoords`, `extendLine`, `trimLine`, `simplifyGeometry`, `densifyGeometry`, `mirrorGeometry`, `rectangleFrom`, `circleRing`, `pointsAlong`…) are exported by the core.
 
 ### Measure
 
@@ -245,7 +263,7 @@ The ruler tool (`R`) measures without changing data: length in plan, 3D length a
 ```ts
 editor.setSnapConfig({
   tolerancePx: 12,
-  defaultTypes: ['vertex', 'endpoint', 'edge', 'midpoint', 'intersection'],
+  defaultTypes: ['vertex', 'endpoint', 'edge', 'midpoint', 'intersection', 'perpendicular', 'parallel'],
   defaultTargets: ['*'],                      // layers to snap to when there is no rule
   rules: { pipes: ['self', 'connections'] },  // layer being edited → target layers
   targets: { parcels: { types: ['vertex'], priority: 1 } },
@@ -517,7 +535,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 
 ## On a phone
 
-- Tapping adds vertices. While drawing, a bar shows **Finish**, **Remove vertex** and **Cancel** (instead of double-click, Enter, Backspace and Esc).
+- Tapping adds vertices. While drawing, a bar shows **Finish**, **Remove vertex** and **Cancel** (instead of double-click, Enter, Backspace and Esc), and the **90°** button for orthogonal drawing (instead of Shift).
 - With *Select*, tap a feature and then one of its vertices to drag it or delete it with **Delete vertex**.
 - The **Add to selection** button replaces Shift: each tap adds or removes a feature, and dragging draws a selection rectangle.
 - Handles are larger and snapping and selection tolerances are doubled on touch screens.
@@ -536,6 +554,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 | Enter · double-click | Finish line or polygon |
 | Esc | Cancel drawing or dragging · clear the selection |
 | Shift+click · Shift+drag | Add to the selection · Rectangle selection |
+| Shift while drawing | Orthogonal segment (90° to the previous one) |
 | Alt+click on a vertex | Delete the vertex |
 
 ## Languages

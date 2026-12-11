@@ -44,6 +44,8 @@ export interface SnapResult {
   zValues?: Array<number | undefined>;
   /** Segundo elemento implicado (intersección). */
   other?: FeatureRef;
+  /** Arista a la que se engancha (arista y punto medio): para las guías perpendicular y paralela. */
+  segment?: [Position, Position];
 }
 
 export interface SnapQuery {
@@ -66,7 +68,9 @@ const TYPE_PENALTY: Record<SnapType, number> = {
   vertex: 0,
   intersection: 0.5,
   midpoint: 1.5,
+  perpendicular: 2,
   edge: 3,
+  parallel: 4,
 };
 
 const samePath = (a: VertexPath, b: VertexPath) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -181,7 +185,7 @@ export class Snapper {
             const mid = lerpCoord(it.a, it.b, 0.5, cfg.inheritZ);
             const d = dist(projector.project(mid), point);
             if (d <= tol) {
-              candidates.push({ coord: mid, type: 'midpoint', layerId: it.layerId, featureId: it.featureId, distancePx: d });
+              candidates.push({ coord: mid, type: 'midpoint', layerId: it.layerId, featureId: it.featureId, distancePx: d, segment: [it.a, it.b] });
             }
           }
           if (types.includes('edge')) {
@@ -195,6 +199,7 @@ export class Snapper {
                 layerId: it.layerId,
                 featureId: it.featureId,
                 distancePx: d,
+                segment: [it.a, it.b],
               });
             }
           }

@@ -6,7 +6,34 @@ import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.js';
 
-export type ToolId = 'select' | 'draw-point' | 'draw-line' | 'draw-polygon' | 'move' | 'vertices' | 'continue-line' | 'split-line' | 'rotate' | 'scale' | 'cut-polygon' | 'measure' | 'info';
+export type ToolId =
+  | 'select'
+  | 'draw-point'
+  | 'draw-line'
+  | 'draw-polygon'
+  | 'move'
+  | 'vertices'
+  | 'continue-line'
+  | 'split-line'
+  | 'rotate'
+  | 'scale'
+  | 'cut-polygon'
+  | 'measure'
+  | 'info'
+  | 'extend-line'
+  | 'trim-line'
+  | 'fillet'
+  | 'mirror'
+  | 'draw-rectangle'
+  | 'draw-circle';
+
+/**
+ * Dato que pide una herramienta en la barra de acciones (radio del empalme, ancho del rectángulo…):
+ * un número (en `unit`, vacío = `null`) o una casilla.
+ */
+export type ToolInput =
+  | { id: string; kind: 'number'; label: string; value: number | null; unit: string; placeholder?: string }
+  | { id: string; kind: 'toggle'; label: string; value: boolean };
 
 export interface ToolPointerEvent {
   point: ScreenPoint;
@@ -91,6 +118,12 @@ export interface EditState {
   canCancel: boolean;
   /** Se puede añadir el siguiente vértice por distancia y rumbo. */
   numericInput: boolean;
+  /** Ortogonalidad activada: los tramos nuevos forman ángulos rectos (con el anterior o con la referencia). */
+  ortho: boolean;
+  /** La herramienta añade vértices desde un ancla: se le pueden aplicar la ortogonalidad y las guías. */
+  constrainable: boolean;
+  /** Datos que pide la herramienta (radio, ancho, copia…). */
+  inputs: ToolInput[];
 }
 
 export interface Tool {
@@ -125,9 +158,13 @@ export interface Tool {
    * Entrada numérica: último vértice desde el que se mediría el siguiente (o `null` si ahora no se
    * puede), y rumbo propuesto (hacia el cursor o siguiendo el último tramo).
    */
-  numericAnchor?(): { anchor: Position; azimuth: number | null } | null;
+  numericAnchor?(): { anchor: Position; azimuth: number | null; previous?: Position | null } | null;
   /** Añade un vértice en una posición calculada (entrada numérica). */
   addVertex?(coord: Position): void;
+  /** Datos que pide la herramienta (ver `ToolInput`). */
+  inputs?(): ToolInput[];
+  /** Cambia uno de esos datos. */
+  setInput?(id: string, value: number | boolean | null): void;
 }
 
 export const pt = (coordinates: Position, properties: Record<string, unknown>): Feature => ({

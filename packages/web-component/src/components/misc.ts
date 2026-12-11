@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { formatNumber, getLocale, type GpsState, type Position, type SnapResult, type ToolId } from '@map-editor/core';
+import { formatNumber, getLocale, type EditState, type GpsState, type Position, type SnapResult, type ToolId } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -216,6 +216,10 @@ export class MeEditActions extends EditorConsumer {
         form.num {
           flex: 1 1 100%;
         }
+        form.num input {
+          flex: 1 1 0;
+          min-width: 0;
+        }
       }
       form.num input {
         width: 8.5em;
@@ -228,6 +232,21 @@ export class MeEditActions extends EditorConsumer {
       .acc.bad {
         color: var(--me-modified);
         font-weight: 600;
+      }
+      .tin {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex: none;
+      }
+      .tin input[type='text'] {
+        width: 6.5em;
+        min-height: 40px;
+      }
+      button.ortho[aria-pressed='true'] {
+        background: var(--me-primary);
+        color: var(--me-primary-contrast);
+        border-color: var(--me-primary);
       }
       button.rec svg {
         color: var(--me-deleted);
@@ -252,7 +271,7 @@ export class MeEditActions extends EditorConsumer {
     return true;
   }
 
-  private numericForm() {
+  private numericForm(extra: unknown = nothing) {
     return html`<form
       class="num"
       title=${t('numeric.title')}
@@ -262,8 +281,11 @@ export class MeEditActions extends EditorConsumer {
         const len = form.querySelector<HTMLInputElement>('input.len')!;
         const az = form.querySelector<HTMLInputElement>('input.az')!;
         const d = Number.parseFloat(len.value.replace(',', '.'));
-        const a = az.value.trim() === '' ? null : Number.parseFloat(az.value.replace(',', '.'));
-        if (this.editor!.addVertexByDistance(d, a)) {
+        const raw = az.value.trim().replace(',', '.');
+        // «+30» o «-30»: giro respecto al tramo anterior (positivo a la derecha); sin signo, rumbo
+        const relative = raw.startsWith('+') || raw.startsWith('-');
+        const a = raw === '' ? null : Number.parseFloat(raw);
+        if (this.editor!.addVertexByDistance(d, a, relative)) {
           len.value = '';
           az.value = '';
           len.focus();
@@ -271,9 +293,43 @@ export class MeEditActions extends EditorConsumer {
       }}
     >
       <input class="len" type="text" inputmode="decimal" placeholder=${t('numeric.distance')} aria-label=${t('numeric.distance.label')} autocomplete="off" />
-      <input class="az" type="text" inputmode="decimal" placeholder=${t('numeric.bearing')} aria-label=${t('numeric.bearing.label')} autocomplete="off" />
+      <input class="az" type="text" inputmode="text" placeholder=${t('numeric.bearing')} aria-label=${t('numeric.bearing.label')} title=${t('numeric.bearing.title')} autocomplete="off" />
       <button class="outline" type="submit" title=${t('numeric.add.title')} aria-label=${t('numeric.add')}>${icons.plus}</button>
+      ${extra}
     </form>`;
+  }
+
+  /** Botón de ortogonalidad (tramos a 90°), cuando la herramienta añade vértices desde un ancla. */
+  private orthoButton(s: EditState) {
+    if (!s.constrainable) return nothing;
+    return html`<button type="button" class="outline ortho" aria-pressed=${s.ortho} title=${t('actions.ortho.title')} @click=${() => this.editor!.setOrthoMode(!s.ortho)}>${icons.orthogonal} ${t('actions.ortho')}</button>`;
+  }
+
+  /** Datos de la herramienta activa (radio, ancho, distancia, copia…). */
+  private toolInputs(s: EditState) {
+    const ed = this.editor!;
+    return s.inputs.map((i) =>
+      i.kind === 'toggle'
+        ? html`<label class="tin check"><input type="checkbox" data-input=${i.id} .checked=${i.value} @change=${(e: Event) => ed.setToolInput(i.id, (e.target as HTMLInputElement).checked)} /> ${i.label}</label>`
+        : html`<label class="tin"
+            >${i.label}
+            <input
+              type="text"
+              inputmode="decimal"
+              autocomplete="off"
+              data-input=${i.id}
+              .value=${i.value === null ? '' : String(i.value)}
+              placeholder=${i.placeholder ?? ''}
+              @change=${(e: Event) => {
+                const raw = (e.target as HTMLInputElement).value.trim().replace(',', '.');
+                const v = raw === '' ? null : Number.parseFloat(raw);
+                ed.setToolInput(i.id, v !== null && Number.isFinite(v) ? v : null);
+              }}
+              @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+            />
+            ${i.unit}</label
+          >`,
+    );
   }
 
   /** Captura con el GPS mientras se dibuja: punto o vértice en la posición, grabar el recorrido y promedio en curso. */
@@ -306,7 +362,7 @@ export class MeEditActions extends EditorConsumer {
     if (drawing && s.sketchVertices > 0) {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.drawing')}>
         ${withGps ? this.gpsControls(gps, drawing) : nothing}
-        ${s.numericInput && !(withGps && gps.recording) ? this.numericForm() : nothing}
+        ${s.numericInput && !(withGps && gps.recording) ? this.numericForm(this.orthoButton(s)) : this.orthoButton(s)}
         <button class="primary" ?disabled=${!s.canFinish} @click=${() => ed.finishSketch()}>✓ ${t('actions.finish')}</button>
         <button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>
         <button class="outline" @click=${() => ed.cancelSketch()}>${icons.close} ${t('common.cancel')}</button>
@@ -316,10 +372,11 @@ export class MeEditActions extends EditorConsumer {
       return html`<div class="bar panel op gps" role="toolbar" aria-label=${t('gps.actions')}>${this.gpsControls(gps, drawing)}</div>`;
     }
     // Herramientas de operación (dividir, cortar, rotar…): instrucción, Aplicar y Cancelar
-    if (s.hint || s.canApply || s.canCancel) {
+    if (s.hint || s.canApply || s.canCancel || s.inputs.length) {
       return html`<div class="bar panel op" role="toolbar" aria-label=${t('actions.operation')}>
         ${s.hint ? html`<span class="hint">${s.hint}</span>` : nothing}
-        ${s.numericInput ? this.numericForm() : nothing}
+        ${this.toolInputs(s)}
+        ${s.numericInput ? this.numericForm(this.orthoButton(s)) : this.orthoButton(s)}
         ${s.canApply ? html`<button class="primary" @click=${() => ed.applyOperation()}>✓ ${s.applyLabel ?? t('common.apply')}</button>` : nothing}
         ${s.sketchVertices > 0 ? html`<button class="outline" @click=${() => ed.undoSketchVertex()}>${icons.undo} ${t('actions.removeVertex')}</button>` : nothing}
         ${s.canCancel ? html`<button class="outline" @click=${() => ed.cancelOperation()}>${icons.close} ${t('common.cancel')}</button>` : nothing}

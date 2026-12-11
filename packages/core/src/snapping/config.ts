@@ -1,6 +1,10 @@
-export type SnapType = 'vertex' | 'endpoint' | 'edge' | 'midpoint' | 'intersection';
+/**
+ * Tipos de snap. `perpendicular` y `parallel` son guías al dibujar: desde el último vértice, el pie de
+ * la perpendicular a una arista y las direcciones paralela y perpendicular a la última arista tocada.
+ */
+export type SnapType = 'vertex' | 'endpoint' | 'edge' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel';
 
-export const ALL_SNAP_TYPES: SnapType[] = ['vertex', 'endpoint', 'edge', 'midpoint', 'intersection'];
+export const ALL_SNAP_TYPES: SnapType[] = ['vertex', 'endpoint', 'edge', 'midpoint', 'intersection', 'perpendicular', 'parallel'];
 
 export interface SnapTargetOptions {
   /** Tipos de snap permitidos hacia esta capa (por defecto, `defaultTypes`). */
@@ -39,7 +43,7 @@ export interface SnapConfig {
 export const DEFAULT_SNAP_CONFIG: SnapConfig = {
   enabled: true,
   tolerancePx: 12,
-  defaultTypes: ['vertex', 'endpoint', 'edge', 'midpoint', 'intersection'],
+  defaultTypes: ['vertex', 'endpoint', 'edge', 'midpoint', 'intersection', 'perpendicular', 'parallel'],
   defaultTargets: ['*'],
   rules: {},
   targets: {},

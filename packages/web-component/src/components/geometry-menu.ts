@@ -4,6 +4,7 @@ import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t, type UiKey } from '../i18n/index.js';
+import type { CadDialogKind } from './cad.js';
 
 /** Herramientas de operación sobre geometrías (se activan y se usan en el mapa). */
 const tool = (id: ToolId, icon: keyof typeof icons) => ({
@@ -23,6 +24,12 @@ export const GEOMETRY_TOOLS: Array<{ id: ToolId; readonly label: string; icon: k
   tool('rotate', 'rotate'),
   tool('scale', 'scale'),
   tool('cut-polygon', 'cut'),
+  tool('extend-line', 'extend'),
+  tool('trim-line', 'trim'),
+  tool('fillet', 'fillet'),
+  tool('mirror', 'mirror'),
+  tool('draw-rectangle', 'rectangle'),
+  tool('draw-circle', 'circle'),
 ];
 
 const COMMAND_ICON: Record<CommandId, keyof typeof icons> = {
@@ -165,11 +172,31 @@ export class MeGeometryMenu extends EditorConsumer {
         ${this.distanceItem('buffer', 'buffer', t('geometry.buffer'), ed.getBufferAvailability(), t('geometry.buffer.help'))}
         ${this.distanceItem('centerline', 'centerline', t('geometry.centerline'), ed.getCenterlineAvailability(), t('geometry.centerline.help'))}
       </ul>
+      <h4>${t('geometry.cad')}</h4>
+      <ul>
+        <li>
+          <button
+            class="item"
+            role="menuitem"
+            data-action="orthogonalize"
+            ?disabled=${!!ed.getOrthogonalizeAvailability()}
+            @click=${() => {
+              if (ed.orthogonalizeSelection().length) this.fire('me-close-geometry-menu');
+            }}
+          >
+            ${icons.orthogonalize}<span><strong>${t('geometry.orthogonalize')}</strong><small>${ed.getOrthogonalizeAvailability() ?? t('geometry.orthogonalize.help')}</small></span>
+          </button>
+        </li>
+        ${this.distanceItem('move-by', 'moveBy', t('geometry.moveBy'), ed.getMoveByAvailability(), t('geometry.moveBy.help'))}
+        ${this.distanceItem('points-along', 'pointsAlong', t('geometry.pointsAlong'), ed.getPointsAlongAvailability(), t('geometry.pointsAlong.help'))}
+        ${this.distanceItem('simplify', 'simplify', t('geometry.simplify'), ed.getSimplifyAvailability(), t('geometry.simplify.help'))}
+        ${this.distanceItem('densify', 'densify', t('geometry.densify'), ed.getSimplifyAvailability(), t('geometry.densify.help'))}
+      </ul>
     </div>`;
   }
 
   /** Opción que pide una distancia en un diálogo (paralela, zona de influencia). */
-  private distanceItem(kind: 'offset' | 'buffer' | 'centerline', icon: keyof typeof icons, label: string, reason: string | null, help: string) {
+  private distanceItem(kind: 'offset' | 'buffer' | 'centerline' | CadDialogKind, icon: keyof typeof icons, label: string, reason: string | null, help: string) {
     return html`<li>
       <button
         class="item"

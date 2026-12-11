@@ -2,7 +2,7 @@ import type { Feature, Geometry, MultiPolygon, Polygon, Position } from 'geojson
 import * as maplibregl from 'maplibre-gl';
 import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEvent, type StyleSpecification } from 'maplibre-gl';
 import { transformPosition } from './crs/crs.js';
-import { bbox, getSegments, linearParts, getVertex, getVertices, inferGeometryKind, insertVertex, removeVertex, resolveGeometryZ, setVertex } from './geom/coords.js';
+import { bbox, getSegments, linearParts, getVertex, getVertices, inferGeometryKind, insertVertex, removeVertex, resolveGeometryZ, setVertex, translateMercator } from './geom/coords.js';
 import JSZip from 'jszip';
 import { memorySource, readFiles, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
@@ -21,8 +21,10 @@ import { familyOf } from './processing/geom.js';
 import { resolveCrs } from './crs/crs.js';
 import { centerline } from './edit/centerline.js';
 import { mergePolygons } from './edit/merge.js';
-import { offsetLine } from './edit/offset.js';
-import { destination } from './geom/geodesy.js';
+import { mercatorScale, offsetLine } from './edit/offset.js';
+import { azimuth, destination } from './geom/geodesy.js';
+import { CadError, constrainAngle, densifyGeometry, mercatorOffset, orthogonalize, perpendicularFoot, pointsAlong, projectOnRay, rayHitsSegment, segmentAngle, simplifyGeometry, vertexCount } from './edit/cad.js';
+import { CircleTool, ExtendLineTool, FilletTool, MirrorTool, RectangleTool, TrimLineTool } from './tools/cad-tools.js';
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
 import { readOgcItems, readOgcService, SaveError, type OgcCollection, type OgcService, type OgcTransaction, type OgcTransactionResult } from './ogc/features.js';
 import { readGeoJsonObject } from './io/index.js';
@@ -357,6 +359,12 @@ export class MapEditor {
       'cut-polygon': new CutPolygonTool(),
       measure: new MeasureTool(),
       info: new InfoTool(),
+      'extend-line': new ExtendLineTool(),
+      'trim-line': new TrimLineTool(),
+      fillet: new FilletTool(),
+      mirror: new MirrorTool(),
+      'draw-rectangle': new RectangleTool(),
+      'draw-circle': new CircleTool(),
     };
     this.tool = this.tools.select;
 
@@ -864,7 +872,112 @@ export class MapEditor {
   // --- Acciones de edición (para botones en pantallas táctiles) -------------------------------
 
   getEditState(): EditState {
-    return { tool: this.tool.id, sketchVertices: 0, canFinish: false, activeVertex: false, activeVertexPath: null, hint: null, canApply: false, applyLabel: null, canCancel: false, numericInput: !!this.tool.numericAnchor?.(), ...this.tool.editState?.() };
+    const anchored = !!this.tool.numericAnchor?.();
+    return {
+      tool: this.tool.id,
+      sketchVertices: 0,
+      canFinish: false,
+      activeVertex: false,
+      activeVertexPath: null,
+      hint: null,
+      canApply: false,
+      applyLabel: null,
+      canCancel: false,
+      numericInput: anchored,
+      ortho: this.orthoMode,
+      constrainable: anchored,
+      inputs: this.tool.inputs?.() ?? [],
+      ...this.tool.editState?.(),
+    };
+  }
+
+  /** Cambia un dato de la herramienta activa (radio del empalme, ancho del rectángulo, copia…). */
+  setToolInput(id: string, value: number | boolean | null): void {
+    this.tool.setInput?.(id, value);
+    this.events.emit('edit-state-changed', this.getEditState());
+  }
+
+  // --- Ortogonalidad y guías al dibujar ----------------------------------------------------------
+
+  private orthoMode = false;
+  /** Última arista tocada (con snap): referencia de la ortogonalidad y de las guías paralela y perpendicular. */
+  private refSegment: { segment: [Position, Position]; layerId: string; featureId: string } | null = null;
+  /** Guía que se dibuja mientras se aplica una restricción (del último vértice al punto). */
+  private guide: [Position, Position] | null = null;
+
+  /** Ortogonalidad: los tramos nuevos forman ángulos de 90° con el anterior (o con la última arista tocada). Mayús hace lo mismo mientras se pulsa. */
+  setOrthoMode(on: boolean): void {
+    if (this.orthoMode === on) return;
+    this.orthoMode = on;
+    this.events.emit('edit-state-changed', this.getEditState());
+  }
+
+  getOrthoMode(): boolean {
+    return this.orthoMode;
+  }
+
+  /**
+   * Restricciones al añadir un vértice desde un ancla (dibujo, continuar línea, eje de simetría…):
+   * ortogonalidad (con el modo o Mayús) o, si no, las guías: pie de la perpendicular a la arista
+   * bajo el cursor y direcciones paralela y perpendicular a la última arista tocada. Devuelve el
+   * punto y el snap resultantes, o `null` si no se aplica ninguna.
+   */
+  private constrain(point: ScreenPoint, lngLat: Position, snap: SnapResult | null, shift: boolean, touch: boolean): { coord: Position; snap: SnapResult | null } | null {
+    const a = this.tool.numericAnchor?.();
+    if (!a) return null;
+    const cfg = this.snapper.config;
+    const tol = cfg.tolerancePx * (touch ? 2 : 1);
+    const px = (c: Position) => {
+      const p = this.projector.project(c);
+      return Math.hypot(p.x - point.x, p.y - point.y);
+    };
+    const onEdge = snap?.segment && (snap.type === 'edge' || snap.type === 'midpoint') ? snap.segment : null;
+    if (this.orthoMode || shift) {
+      const ref = a.previous ? segmentAngle(a.previous, a.anchor) : this.refSegment ? segmentAngle(...this.refSegment.segment) : 0;
+      const r = constrainAngle(a.anchor, snap ? snap.coord : lngLat, ref, 90);
+      if (!r) return null;
+      let coord = r.coord;
+      let res: SnapResult | null = null;
+      // Con snap a una arista, el punto de la dirección que la corta; a un vértice, su proyección (alineado con él)
+      const hit = onEdge ? rayHitsSegment(a.anchor, r.angle, onEdge[0], onEdge[1]) : null;
+      if (hit && px(hit) <= tol * 3) {
+        coord = hit;
+        res = { ...snap!, coord: hit };
+      } else if (snap && !onEdge) coord = projectOnRay(a.anchor, r.angle, snap.coord);
+      this.guide = [a.anchor, coord];
+      return { coord, snap: res };
+    }
+    if (!cfg.enabled) return null;
+    // Vértices, extremos e intersecciones mandan
+    if (snap && !onEdge) return null;
+    const types = (layerId: string) => cfg.targets[layerId]?.types ?? cfg.defaultTypes;
+    // Pie de la perpendicular a la arista que hay bajo el cursor
+    if (onEdge && types(snap!.layerId).includes('perpendicular')) {
+      const foot = perpendicularFoot(a.anchor, onEdge[0], onEdge[1]);
+      if (foot && px(foot) <= tol) {
+        this.guide = [a.anchor, foot];
+        return { coord: foot, snap: { ...snap!, type: 'perpendicular', coord: foot, distancePx: px(foot) } };
+      }
+    }
+    // Direcciones paralela y perpendicular a la última arista tocada
+    const ref = this.refSegment;
+    if (!ref || !this.store.hasLayer(ref.layerId)) return null;
+    const allowed = types(ref.layerId);
+    const base = segmentAngle(...ref.segment);
+    let best: { coord: Position; type: 'parallel' | 'perpendicular'; d: number } | null = null;
+    for (const [type, angle] of [['parallel', base], ['perpendicular', base + Math.PI / 2]] as const) {
+      if (!allowed.includes(type)) continue;
+      let coord = onEdge ? rayHitsSegment(a.anchor, angle, onEdge[0], onEdge[1]) : null;
+      if (!coord || px(coord) > tol * 1.5) coord = projectOnRay(a.anchor, angle, lngLat);
+      const d = px(coord);
+      const fromAnchor = this.projector.project(a.anchor);
+      const p = this.projector.project(coord);
+      if (d > tol || Math.hypot(p.x - fromAnchor.x, p.y - fromAnchor.y) < tol * 2 || (best && d >= best.d)) continue;
+      best = { coord, type, d };
+    }
+    if (!best) return null;
+    this.guide = [a.anchor, best.coord];
+    return { coord: best.coord, snap: { coord: best.coord, type: best.type, layerId: ref.layerId, featureId: ref.featureId, distancePx: best.d } };
   }
 
   /** Aplica la operación en curso de la herramienta activa (botón «Aplicar»). */
@@ -2152,10 +2265,11 @@ export class MapEditor {
 
   /**
    * Añade el siguiente vértice del dibujo (o de «Continuar línea») a `distance` metros del anterior,
-   * con rumbo `azimuthDeg` (grados desde el norte, en sentido horario). Sin rumbo, usa la dirección
+   * con rumbo `azimuthDeg` (grados desde el norte, en sentido horario; con `relative`, giro respecto al
+   * tramo anterior, positivo a la derecha). Sin rumbo, usa la dirección
    * hacia el cursor o la del último tramo. Devuelve `false` si ahora no se puede.
    */
-  addVertexByDistance(distance: number, azimuthDeg?: number | null): boolean {
+  addVertexByDistance(distance: number, azimuthDeg?: number | null, relative = false): boolean {
     const a = this.tool.numericAnchor?.();
     if (!a || !this.tool.addVertex) {
       this.message('warning', tr('core.distance.notDrawing'));
@@ -2165,7 +2279,16 @@ export class MapEditor {
       this.message('warning', tr('core.distance.positive'));
       return false;
     }
-    const dir = azimuthDeg ?? a.azimuth;
+    let dir = azimuthDeg ?? a.azimuth;
+    if (relative && azimuthDeg !== null && azimuthDeg !== undefined) {
+      // Giro respecto al tramo anterior (o a la última arista tocada): positivo a la derecha
+      const base = a.previous ? azimuth(a.previous, a.anchor) : this.refSegment ? azimuth(...this.refSegment.segment) : null;
+      if (base === null) {
+        this.message('warning', tr('core.distance.noPrevious'));
+        return false;
+      }
+      dir = (((base + azimuthDeg) % 360) + 360) % 360;
+    }
     if (dir === null || dir === undefined || !Number.isFinite(dir)) {
       this.message('warning', tr('core.distance.noBearing'));
       return false;
@@ -2267,6 +2390,164 @@ export class MapEditor {
       label: tr('core.undo.buffer', { count: results.length }),
       add: results.map((r) => ({ layerId: t.id, geometry: r.geometry, properties: props(r.properties) })),
     });
+  }
+
+  // --- Herramientas CAD sobre la selección -------------------------------------------------------
+
+  /** Selección editable con geometrías de esas familias (o el motivo por el que no vale). */
+  private cadSelection(kinds: Array<'Point' | 'LineString' | 'Polygon'>, onlyKey: Parameters<typeof tr>[0]): string | null {
+    if (!this.selection.length) return tr('core.select.what', { what: tr('core.select.feature') });
+    if (this.selection.some((r) => !this.isEditable(r.layerId))) return tr('core.selection.locked');
+    const fam = (t: string | undefined) => (t === 'Point' || t === 'MultiPoint' ? 'Point' : t === 'LineString' || t === 'MultiLineString' ? 'LineString' : t === 'Polygon' || t === 'MultiPolygon' ? 'Polygon' : null);
+    const ok = this.selection.every((r) => {
+      const f = fam(this.store.getFeature(r.layerId, r.featureId)?.geometry?.type);
+      return !!f && kinds.includes(f);
+    });
+    return ok ? null : tr(onlyKey);
+  }
+
+  /** Por qué no se puede ortogonalizar la selección (o `null`). */
+  getOrthogonalizeAvailability(): string | null {
+    return this.cadSelection(['Polygon', 'LineString'], 'core.cad.ortho.only');
+  }
+
+  /**
+   * Ortogonaliza (cuadra) los polígonos y líneas seleccionados: todos sus ángulos pasan a ser rectos.
+   * Las entidades con ángulos que se alejan más de `maxDeviation` grados de 0° o 90° se dejan como
+   * están (se avisa). Una sola operación al deshacer.
+   */
+  orthogonalizeSelection(maxDeviation = 20): FeatureRef[] {
+    const reason = this.getOrthogonalizeAvailability();
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    const update: Array<FeatureRef & { geometry: Geometry }> = [];
+    let skipped = 0;
+    let why = '';
+    for (const r of this.selection) {
+      try {
+        update.push({ ...r, geometry: orthogonalize(this.store.getFeature(r.layerId, r.featureId)!.geometry!, maxDeviation) });
+      } catch (err) {
+        skipped++;
+        why = err instanceof CadError ? tr(err.key) : String(err);
+      }
+    }
+    if (!update.length) {
+      this.message('warning', why);
+      return [];
+    }
+    if (skipped) this.message('warning', tr('core.cad.ortho.skipped', { count: skipped, reason: why }));
+    return this.applyEdit({ label: tr('core.undo.orthogonalize', { count: update.length }), update, select: 'keep' });
+  }
+
+  /** Por qué no se puede desplazar la selección (o `null`). */
+  getMoveByAvailability(): string | null {
+    return this.cadSelection(['Point', 'LineString', 'Polygon'], 'core.selection.noGeometry');
+  }
+
+  /**
+   * Desplaza la selección `distance` metros con rumbo `azimuth` (grados desde el norte, horario). Con
+   * `copy`, deja las originales y crea copias con los mismos atributos. Una sola operación al deshacer.
+   */
+  moveSelectionBy(opts: { distance: number; azimuth: number; copy?: boolean }): FeatureRef[] {
+    const reason = this.getMoveByAvailability() ?? (!Number.isFinite(opts.distance) || opts.distance <= 0 ? tr('core.distance.positive') : !Number.isFinite(opts.azimuth) ? tr('core.distance.noBearing') : null);
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    const b = this.selection.map((r) => bbox(this.store.getFeature(r.layerId, r.featureId)!.geometry)).filter((x): x is NonNullable<typeof x> => !!x);
+    const lat = b.reduce((sum, e) => sum + (e[1] + e[3]) / 2, 0) / Math.max(1, b.length);
+    const [dx, dy] = mercatorOffset(opts.distance, opts.azimuth, lat);
+    const items = this.selection.map((r) => {
+      const f = this.store.getFeature(r.layerId, r.featureId)!;
+      return { ref: r, geometry: translateMercator(f.geometry!, dx, dy), properties: f.properties };
+    });
+    return this.applyEdit({
+      label: tr(opts.copy ? 'core.undo.copyBy' : 'core.undo.moveBy', { count: items.length }),
+      ...(opts.copy
+        ? { add: items.map((i) => ({ layerId: i.ref.layerId, geometry: i.geometry, properties: { ...i.properties } })) }
+        : { update: items.map((i) => ({ ...i.ref, geometry: i.geometry })) }),
+    });
+  }
+
+  /** Por qué no se pueden repartir puntos sobre la selección (o `null`). */
+  getPointsAlongAvailability(): string | null {
+    return this.cadSelection(['LineString'], 'core.cad.points.onlyLines');
+  }
+
+  /**
+   * Puntos repartidos sobre las líneas seleccionadas: cada `spacing` metros o en `count` tramos iguales
+   * (con o sin los extremos), en una capa de puntos nueva o en `targetLayerId`. Cada punto lleva su
+   * distancia desde el inicio de la línea (campo `distancia`) si la capa lo tiene.
+   */
+  pointsAlongSelection(opts: { spacing?: number; count?: number; endpoints?: boolean; targetLayerId?: string | null }): FeatureRef[] {
+    const reason = this.getPointsAlongAvailability();
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    let target = opts.targetLayerId ? this.store.getLayer(opts.targetLayerId) : null;
+    if (target && (!target.editable || !target.visible || (target.geometryKind !== 'Point' && target.geometryKind !== 'Mixed'))) {
+      this.message('warning', tr('core.cad.points.badTarget', { layer: target.name }));
+      return [];
+    }
+    const points: Array<{ coord: Position; distance: number }> = [];
+    try {
+      for (const r of this.selection) {
+        const g = this.store.getFeature(r.layerId, r.featureId)!.geometry!;
+        const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+        for (const coords of parts) points.push(...pointsAlong(coords, { ...(opts.count !== undefined ? { count: opts.count } : { spacing: opts.spacing ?? 0 }), endpoints: !!opts.endpoints }));
+      }
+    } catch (err) {
+      this.message('warning', err instanceof CadError ? tr(err.key) : String(err));
+      return [];
+    }
+    if (!points.length) {
+      this.message('warning', tr('core.cad.points.none'));
+      return [];
+    }
+    const source = this.store.getLayer(this.selection[0]!.layerId)!;
+    if (!target) target = this.createLayer(tr('core.cad.points.layer', { layer: source.name }), 'Point', { hasZ: source.source.hasZ, fields: [{ name: 'distancia', type: 'number' }] });
+    const t = target;
+    const field = t.fields.find((f) => foldName(f.name) === 'distancia')?.name;
+    return this.applyEdit({
+      label: tr('core.undo.pointsAlong', { count: points.length }),
+      add: points.map((p) => ({ layerId: t.id, geometry: { type: 'Point', coordinates: p.coord }, properties: field ? { [field]: p.distance } : {} })),
+    });
+  }
+
+  /** Por qué no se puede simplificar o densificar la selección (o `null`). */
+  getSimplifyAvailability(): string | null {
+    return this.cadSelection(['LineString', 'Polygon'], 'core.cad.simplify.only');
+  }
+
+  /** Simplifica (quita vértices que se apartan menos de `tolerance` metros) o densifica (tramos de `maxLength` metros como mucho) la selección. */
+  simplifySelection(opts: { tolerance: number } | { maxLength: number }): FeatureRef[] {
+    const densify = 'maxLength' in opts;
+    const v = densify ? opts.maxLength : opts.tolerance;
+    const reason = this.getSimplifyAvailability() ?? (!Number.isFinite(v) || v <= 0 ? tr('core.distance.positive') : null);
+    if (reason) {
+      this.message('warning', reason);
+      return [];
+    }
+    let before = 0;
+    let after = 0;
+    const update = this.selection.flatMap((r) => {
+      const g = this.store.getFeature(r.layerId, r.featureId)!.geometry!;
+      const out = densify ? densifyGeometry(g, v) : simplifyGeometry(g, v);
+      const nb = vertexCount(g);
+      const na = vertexCount(out);
+      before += nb;
+      after += na;
+      return na === nb ? [] : [{ ...r, geometry: out }];
+    });
+    if (!update.length) {
+      this.message('info', tr(densify ? 'core.cad.densify.none' : 'core.cad.simplify.none'));
+      return [];
+    }
+    this.message('info', tr(densify ? 'core.cad.densify.done' : 'core.cad.simplify.done', { before, after }));
+    return this.applyEdit({ label: tr(densify ? 'core.undo.densify' : 'core.undo.simplify', { count: update.length }), update, select: 'keep' });
   }
 
   // --- Geoprocesos sobre capas ----------------------------------------------------------------------
@@ -3445,11 +3726,16 @@ export class MapEditor {
             ...(touch ? { toleranceScale: 2 } : {}),
           })
         : null;
+      this.guide = null;
+      const constrained = this.constrain(point, lngLat, snap, !!oe.shiftKey, touch);
+      // La última arista tocada es la referencia de la ortogonalidad y de las guías
+      if (snap?.segment && (snap.type === 'edge' || snap.type === 'midpoint')) this.refSegment = { segment: snap.segment, layerId: snap.layerId, featureId: snap.featureId };
+      const finalSnap = constrained ? constrained.snap : snap;
       return {
         point,
         lngLat,
-        coord: snap ? snap.coord : lngLat,
-        snap,
+        coord: constrained ? constrained.coord : snap ? snap.coord : lngLat,
+        snap: finalSnap,
         shiftKey: !!oe.shiftKey,
         addKey: !!oe.shiftKey || this.additiveSelection,
         altKey: !!oe.altKey,
@@ -3572,6 +3858,12 @@ export class MapEditor {
       const features: Feature[] = this.tool.overlay();
       const part = this.highlightedCoords();
       if (part) features.unshift({ type: 'Feature', geometry: { type: 'LineString', coordinates: part }, properties: { kind: 'part' } });
+      if (this.guide && this.tool.numericAnchor?.()) {
+        const [from, to] = this.guide;
+        // Guía prolongada más allá del punto, para ver la dirección
+        const beyond: Position = [to[0]! + (to[0]! - from[0]!) * 0.6, to[1]! + (to[1]! - from[1]!) * 0.6];
+        features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [from, beyond] }, properties: { kind: 'guide' } });
+      }
       const s = this.lastSnap;
       if (s && this.tool.snapRequest()) {
         features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: s.coord }, properties: { kind: 'snap', snapType: s.type, zConflict: !!s.zConflict } });

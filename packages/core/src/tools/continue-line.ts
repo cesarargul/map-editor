@@ -174,13 +174,21 @@ export class ContinueLineTool implements Tool {
     this.changed();
   }
 
-  numericAnchor(): { anchor: Position; azimuth: number | null } | null {
+  numericAnchor(): { anchor: Position; azimuth: number | null; previous: Position | null } | null {
     const t = this.target;
     if (!t) return null;
     const anchor = this.added[this.added.length - 1] ?? t.anchor;
-    const prev = this.added.length > 1 ? this.added[this.added.length - 2] : this.added.length === 1 ? t.anchor : null;
+    const prev = this.added.length > 1 ? this.added[this.added.length - 2]! : this.added.length === 1 ? t.anchor : this.lineNeighbour(t);
     const dir = this.hover && (this.hover[0] !== anchor[0] || this.hover[1] !== anchor[1]) ? azimuth(anchor, this.hover) : prev ? azimuth(prev, anchor) : null;
-    return { anchor, azimuth: dir };
+    return { anchor, azimuth: dir, previous: prev };
+  }
+
+  /** Vértice de la línea junto al extremo desde el que se continúa (para seguir su dirección). */
+  private lineNeighbour(t: Target): Position | null {
+    const g = this.ctx.store.getFeature(t.layerId, t.featureId)?.geometry;
+    const coords = g?.type === 'LineString' ? g.coordinates : g?.type === 'MultiLineString' ? g.coordinates[t.part[0]!] : undefined;
+    if (!coords || coords.length < 2) return null;
+    return (t.atStart ? coords[1] : coords[coords.length - 2]) ?? null;
   }
 
   addVertex(coord: Position): void {

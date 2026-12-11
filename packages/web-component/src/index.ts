@@ -1,4 +1,5 @@
 import { MeAttributePanel, MeAttributeTable } from './components/attributes.js';
+import { MeCadDialog, type CadDialogKind } from './components/cad.js';
 import { MeCenterlineDialog, MeDistanceDialog, MeExportDialog, MePasteDialog, MeSnapSettings } from './components/dialogs.js';
 import { MeLayerPanel } from './components/layer-panel.js';
 import { MeBasemapSwitcher, MeEditActions, MeStatusBar } from './components/misc.js';
@@ -20,7 +21,8 @@ import { MeFeaturePhotos } from './components/photos.js';
 import { MeProcessingDialog } from './components/processing.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D, MeGps, MeScale, MeFeaturePhotos, MeProcessingDialog };
+export type { CadDialogKind };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeCadDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D, MeGps, MeScale, MeFeaturePhotos, MeProcessingDialog };
 export type { OpenServiceDetail } from './components/catalog.js';
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
@@ -48,6 +50,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-paste-dialog': MePasteDialog,
   'me-distance-dialog': MeDistanceDialog,
   'me-centerline-dialog': MeCenterlineDialog,
+  'me-cad-dialog': MeCadDialog,
   'me-wms-dialog': MeWmsDialog,
   'me-wmts-dialog': MeWmtsDialog,
   'me-ogc-dialog': MeOgcDialog,
@@ -80,6 +83,7 @@ declare global {
     'me-paste-dialog': MePasteDialog;
     'me-distance-dialog': MeDistanceDialog;
     'me-centerline-dialog': MeCenterlineDialog;
+    'me-cad-dialog': MeCadDialog;
     'me-wms-dialog': MeWmsDialog;
     'me-wmts-dialog': MeWmtsDialog;
     'me-ogc-dialog': MeOgcDialog;

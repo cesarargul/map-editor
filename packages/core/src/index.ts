@@ -30,7 +30,7 @@ export { defaultBasemaps, rasterStyle, ignWmts, type BasemapDef, type RasterBase
 export { IndexedDbSessionStorage, MemorySessionStorage, isValidView, type SessionStorage, type SavedSession, type SavedView, type SessionSummary, type AutosaveOptions } from './persistence/autosave.js';
 export { installDropZone, downloadBlob, filesFromDataTransfer, type DropZoneOptions } from './util/dropzone.js';
 export { Emitter } from './util/emitter.js';
-export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState, SnapRequest } from './tools/tool.js';
+export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState, SnapRequest, ToolInput } from './tools/tool.js';
 export { COMMANDS, mergeFeatures, reverseLine, reverseLineGeometry, requireEditableSelection, type CommandId, type CommandContext, type CommandState, type EditCommand } from './edit/commands.js';
 export { isEmptyOps, type EditOps } from './edit/ops.js';
 export * from './quality/types.js';
@@ -98,6 +98,25 @@ export { azimuth, destination } from './geom/geodesy.js';
 export { offsetLine, offsetLineCoords } from './edit/offset.js';
 export { bufferGeometry, bufferDissolved } from './edit/buffer.js';
 export { centerline, type CenterlineOptions } from './edit/centerline.js';
+export {
+  CadError,
+  orthogonalize,
+  filletCoords,
+  simplifyGeometry,
+  densifyGeometry,
+  vertexCount,
+  mirrorGeometry,
+  mercatorOffset,
+  rectangleFrom,
+  circleRing,
+  pointsAlong,
+  pointAtDistance,
+  extendLine,
+  lineCuts,
+  sliceLine,
+  trimLine,
+  type PointsAlongOptions,
+} from './edit/cad.js';
 export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
 export { catalogServiceId, foldText, searchCatalog, wmsCatalogLayers, wmtsCatalogLayers, type CatalogHit, type CatalogLayer, type CatalogService, type ServiceCatalog } from './catalog.js';
 export { alternativeInfoFormats, chooseInfoFormat, isInfoFormatError, orderInfoFormats, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';

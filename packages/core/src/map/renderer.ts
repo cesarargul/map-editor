@@ -14,7 +14,7 @@ export const GPS_SOURCE = 'me-gps';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-removed', 'me-overlay-guide', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
 /** Color de la parte resaltada desde la tabla de vértices. */
@@ -211,6 +211,23 @@ export class Renderer {
       filter: kind('part'),
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': PART_COLOR, 'line-width': this.coarse ? 10 : 8, 'line-opacity': 1 },
+    });
+    // Tramo que va a quitar «Recortar línea»
+    add({
+      id: 'me-overlay-removed',
+      type: 'line',
+      source: OVERLAY_SOURCE,
+      filter: kind('removed'),
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': '#e53935', 'line-width': this.coarse ? 7 : 5, 'line-opacity': 0.8, 'line-dasharray': [1.5, 1] },
+    });
+    // Guías de construcción (ortogonal, paralela, extensión, eje de simetría…)
+    add({
+      id: 'me-overlay-guide',
+      type: 'line',
+      source: OVERLAY_SOURCE,
+      filter: kind('guide'),
+      paint: { 'line-color': '#8e24aa', 'line-width': 1.5, 'line-dasharray': [4, 3] },
     });
     add({
       id: 'me-overlay-line',

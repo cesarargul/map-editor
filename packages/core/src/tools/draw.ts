@@ -123,12 +123,12 @@ export class DrawTool implements Tool {
     return { sketchVertices: n, canFinish: this.kind === 'Polygon' ? n >= 3 : this.kind === 'LineString' && n >= 2 };
   }
 
-  numericAnchor(): { anchor: Position; azimuth: number | null } | null {
+  numericAnchor(): { anchor: Position; azimuth: number | null; previous: Position | null } | null {
     if (this.kind === 'Point' || !this.coords.length) return null;
     const anchor = this.coords[this.coords.length - 1]!;
     const prev = this.coords[this.coords.length - 2];
     const dir = this.hover && (this.hover[0] !== anchor[0] || this.hover[1] !== anchor[1]) ? azimuth(anchor, this.hover) : prev ? azimuth(prev, anchor) : null;
-    return { anchor, azimuth: dir };
+    return { anchor, azimuth: dir, previous: prev ?? null };
   }
 
   addVertex(coord: Position): void {
