@@ -855,14 +855,14 @@ export class MapEditorElement extends LitElement {
                   ></me-geometry-menu>`
                 : nothing}
               ${this.renderSide(ed)}
-              ${this.has('view3d') || this.has('toolbar') || this.has('gps') || (this.narrow && this.has('scale'))
+              ${this.has('view3d') || this.has('toolbar') || this.has('gps') || this.mobileScale(ed)
                 ? html`<div class="map-buttons">
                     ${this.has('view3d') ? html`<me-view3d .editor=${ed}></me-view3d>` : nothing}
                     ${this.has('toolbar')
                       ? html`<button class="panel icon processing" title=${t('process.title')} aria-label=${t('process.title')} aria-haspopup="dialog" @click=${() => (this.dialog = { kind: 'processing' })}>${icons.toolbox}</button>`
                       : nothing}
                     ${this.has('gps') ? html`<me-gps .editor=${ed}></me-gps>` : nothing}
-                    ${this.narrow && this.has('scale') ? html`<me-scale .editor=${ed}></me-scale>` : nothing}
+                    ${this.mobileScale(ed) ? html`<me-scale .editor=${ed}></me-scale>` : nothing}
                   </div>`
                 : nothing}
               ${this.has('search')
@@ -970,6 +970,11 @@ export class MapEditorElement extends LitElement {
    * En pantallas estrechas son una hoja inferior: las capas bajo el botón y los atributos aparecen
    * solos al seleccionar una entidad (se pueden cerrar).
    */
+  /** En el móvil la escala va bajo los botones de la derecha; con un panel abierto se oculta (lo taparía). */
+  private mobileScale(ed: MapEditor): boolean {
+    return this.narrow && this.has('scale') && !this.panelOpen && !ed.getSelection().length;
+  }
+
   private renderSide(ed: MapEditor) {
     const hasLayers = this.has('layers');
     const hasAttrs = this.has('attributes');
