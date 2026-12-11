@@ -1,3 +1,5 @@
+import { DEFAULT_TOPOLOGY_CONFIG, normalizeTopologyConfig, type TopologyConfig } from '../topology/config.js';
+
 /**
  * Tipos de snap. `perpendicular` y `parallel` son guías al dibujar: desde el último vértice, el pie de
  * la perpendicular a una arista y las direcciones paralela y perpendicular a la última arista tocada.
@@ -38,6 +40,8 @@ export interface SnapConfig {
   zTolerance: number;
   /** Solo enganchar a capas visibles. */
   visibleOnly: boolean;
+  /** Reglas de topología (qué capas forman nodo), independientes de las del snap. */
+  topology: TopologyConfig;
 }
 
 export const DEFAULT_SNAP_CONFIG: SnapConfig = {
@@ -50,6 +54,7 @@ export const DEFAULT_SNAP_CONFIG: SnapConfig = {
   inheritZ: true,
   zTolerance: 0.01,
   visibleOnly: true,
+  topology: DEFAULT_TOPOLOGY_CONFIG,
 };
 
 export function normalizeSnapConfig(cfg: Partial<SnapConfig> | undefined): SnapConfig {
@@ -60,6 +65,7 @@ export function normalizeSnapConfig(cfg: Partial<SnapConfig> | undefined): SnapC
     defaultTargets: cfg?.defaultTargets ?? [...DEFAULT_SNAP_CONFIG.defaultTargets],
     rules: { ...(cfg?.rules ?? {}) },
     targets: { ...(cfg?.targets ?? {}) },
+    topology: normalizeTopologyConfig(cfg?.topology),
   };
 }
 

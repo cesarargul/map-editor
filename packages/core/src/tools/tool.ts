@@ -93,8 +93,32 @@ export interface ToolContext {
    * la Z según la capa y deja seleccionado el resultado. Devuelve las entidades cambiadas y nuevas.
    */
   applyEdit(ops: EditOps): FeatureRef[];
+  /**
+   * Topología: vértices de otras entidades que son el mismo nodo que `coord` (capas que forman nodo
+   * con la de `ref`, editables y visibles, que coinciden en planta). Vacío si está desactivada.
+   */
+  sharedVertices(ref: FeatureRef, coord: Position): SharedVertex[];
+  /** Topología: aristas de otras entidades con los mismos extremos que `a`–`b` (en cualquier sentido). */
+  sharedEdges(ref: FeatureRef, a: Position, b: Position): SharedEdge[];
+  /** Topología: si el vértice de `ref` en `coord` es un nodo compartido (para marcarlo en el mapa). */
+  isSharedVertex(ref: FeatureRef, coord: Position): boolean;
+  /** Tolerancia en Z para considerar dos cotas iguales. */
+  zTolerance(): number;
   /** Consulta las capas WMS/WMTS visibles en un punto (GetFeatureInfo); el resultado llega por evento. */
   identify(lngLat: Position): void;
+}
+
+/** Vértice de otra entidad que es el mismo nodo (topología). */
+export interface SharedVertex extends FeatureRef {
+  path: VertexPath;
+  coord: Position;
+}
+
+/** Arista de otra entidad con los mismos extremos (topología): `insertPath` es donde insertar un vértice en ella. */
+export interface SharedEdge extends FeatureRef {
+  a: Position;
+  b: Position;
+  insertPath: VertexPath;
 }
 
 /** Estado de edición que la interfaz necesita para mostrar acciones (útil en pantallas táctiles). */

@@ -251,8 +251,9 @@ export class Renderer {
       paint: {
         'circle-radius': ['case', ['boolean', ['get', 'active'], false], this.coarse ? 11 : 7, this.coarse ? 8 : 5],
         'circle-color': ['case', ['boolean', ['get', 'active'], false], SELECTED_COLOR, '#ffffff'],
-        'circle-stroke-color': ['case', ['boolean', ['get', 'endpoint'], false], '#c0392b', '#333333'],
-        'circle-stroke-width': 2,
+        // Nodo compartido con otras entidades (topología): morado y más grueso
+        'circle-stroke-color': ['case', ['boolean', ['get', 'shared'], false], '#8e24aa', ['boolean', ['get', 'endpoint'], false], '#c0392b', '#333333'],
+        'circle-stroke-width': ['case', ['boolean', ['get', 'shared'], false], 3, 2],
       },
     });
     add({

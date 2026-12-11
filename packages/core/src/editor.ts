@@ -9,6 +9,7 @@ import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from '.
 import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeature } from './map/renderer.js';
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
+import { layersConnect, type TopologyConfig } from './topology/config.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
 import { isEmptyOps, type EditOps } from './edit/ops.js';
@@ -48,7 +49,7 @@ import { SplitLineTool } from './tools/split-line.js';
 import { TransformTool } from './tools/transform.js';
 import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
-import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
+import type { EditState, SharedEdge, SharedVertex, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
 import { LABEL_FONTS, normalizeLabel, type LabelFont, type LabelStyle } from './map/labels.js';
 import { inScaleRange, normalizeScaleRange, roundScale, scaleForZoom, zoomForScale, type ScaleRange } from './map/scale.js';
 import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
@@ -895,6 +896,96 @@ export class MapEditor {
   setToolInput(id: string, value: number | boolean | null): void {
     this.tool.setInput?.(id, value);
     this.events.emit('edit-state-changed', this.getEditState());
+  }
+
+  // --- Topología ---------------------------------------------------------------------------------
+
+  /** Si un vértice es nodo compartido (caché por posición; se vacía al cambiar entidades o reglas). */
+  private topoCache = new Map<string, boolean>();
+
+  /** Capas (editables y visibles) que forman nodo con `layerId`. */
+  private topologyLayers(layerId: string): string[] {
+    const cfg = this.snapper.config.topology;
+    if (!cfg.enabled) return [];
+    return this.store
+      .getLayers()
+      .filter((l) => l.editable && l.visible && layersConnect(cfg, layerId, l.id))
+      .map((l) => l.id);
+  }
+
+  /** Caja (lon/lat) de `tol` metros alrededor de un punto. */
+  private metreBox(c: Position, tol: number) {
+    const dLat = tol / 111_320;
+    const dLon = dLat / Math.max(0.01, Math.cos((c[1]! * Math.PI) / 180));
+    return { minX: c[0]! - dLon, minY: c[1]! - dLat, maxX: c[0]! + dLon, maxY: c[1]! + dLat };
+  }
+
+  /** Distancia en planta (metros, aproximada para distancias cortas). */
+  private metres(a: Position, b: Position): number {
+    const k = Math.cos((((a[1]! + b[1]!) / 2) * Math.PI) / 180);
+    return Math.hypot((a[0]! - b[0]!) * k, a[1]! - b[1]!) * 111_320;
+  }
+
+  /** Vértices de otras entidades que son el mismo nodo que `coord` (ver `ToolContext.sharedVertices`). */
+  sharedVertices(ref: FeatureRef, coord: Position): SharedVertex[] {
+    const layers = this.topologyLayers(ref.layerId);
+    if (!layers.length) return [];
+    const tol = this.snapper.config.topology.tolerance;
+    const seen = new Set<string>();
+    const out: SharedVertex[] = [];
+    for (const v of this.snapper.verticesIn(layers, this.metreBox(coord, tol))) {
+      if (v.layerId === ref.layerId && v.featureId === ref.featureId) continue;
+      if (this.metres(v.coord, coord) > tol) continue;
+      const key = `${v.layerId}/${v.featureId}/${v.path.join(',')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ layerId: v.layerId, featureId: v.featureId, path: v.path, coord: v.coord });
+    }
+    return out;
+  }
+
+  /** Aristas de otras entidades con los mismos extremos que `a`–`b` (ver `ToolContext.sharedEdges`). */
+  sharedEdges(ref: FeatureRef, a: Position, b: Position): SharedEdge[] {
+    const layers = this.topologyLayers(ref.layerId);
+    if (!layers.length) return [];
+    const tol = this.snapper.config.topology.tolerance;
+    const box = this.metreBox(a, tol);
+    const out: SharedEdge[] = [];
+    for (const sg of this.snapper.segmentsIn(layers, box)) {
+      if (sg.layerId === ref.layerId && sg.featureId === ref.featureId) continue;
+      const same = (this.metres(sg.a, a) <= tol && this.metres(sg.b, b) <= tol) || (this.metres(sg.a, b) <= tol && this.metres(sg.b, a) <= tol);
+      if (!same || out.some((e) => e.layerId === sg.layerId && e.featureId === sg.featureId)) continue;
+      out.push({ layerId: sg.layerId, featureId: sg.featureId, a: sg.a, b: sg.b, insertPath: [...sg.pathA.slice(0, -1), sg.pathA[sg.pathA.length - 1]! + 1] });
+    }
+    return out;
+  }
+
+  /** Si el vértice de `ref` en `coord` es un nodo compartido con otras entidades. */
+  isSharedVertex(ref: FeatureRef, coord: Position): boolean {
+    const key = `${ref.layerId}/${ref.featureId}/${coord[0]},${coord[1]}`;
+    let v = this.topoCache.get(key);
+    if (v === undefined) {
+      v = this.sharedVertices(ref, coord).length > 0;
+      if (this.topoCache.size > 5000) this.topoCache.clear();
+      this.topoCache.set(key, v);
+    }
+    return v;
+  }
+
+  /** Reglas de topología (atajo de `getSnapConfig().topology`). */
+  getTopologyConfig(): TopologyConfig {
+    return this.snapper.config.topology;
+  }
+
+  /** Cambia las reglas de topología (se combinan con las actuales). */
+  setTopologyConfig(config: Partial<TopologyConfig>): void {
+    this.setSnapConfig({ topology: { ...this.snapper.config.topology, ...config } });
+  }
+
+  /** Activa o desactiva la edición topológica (atajo `T`). */
+  setTopologyEnabled(enabled: boolean): void {
+    this.setTopologyConfig({ enabled });
+    this.message('info', tr(enabled ? 'core.topology.on' : 'core.topology.off'));
   }
 
   // --- Ortogonalidad y guías al dibujar ----------------------------------------------------------
@@ -3446,7 +3537,8 @@ export class MapEditor {
   }
 
   setSnapConfig(config: Partial<SnapConfig>): void {
-    this.snapper.config = normalizeSnapConfig({ ...this.snapper.config, ...config });
+    this.snapper.config = normalizeSnapConfig({ ...this.snapper.config, ...config, topology: { ...this.snapper.config.topology, ...config.topology } });
+    this.topoCache.clear();
     this.events.emit('snap-config-changed', { config: this.getSnapConfig() });
   }
 
@@ -3626,6 +3718,10 @@ export class MapEditor {
       created: (ref, info) => self.events.emit('feature-drawn', { ...ref, gps: info.gps }),
       applyEdit: (ops) => self.applyEdit(ops),
       identify: (p) => void self.identify(p),
+      sharedVertices: (r, c) => self.sharedVertices(r, c),
+      sharedEdges: (r, a, b) => self.sharedEdges(r, a, b),
+      isSharedVertex: (r, c) => self.isSharedVertex(r, c),
+      zTolerance: () => self.snapper.config.zTolerance,
     };
   }
 
@@ -3658,6 +3754,7 @@ export class MapEditor {
       this.autosaver?.schedule();
     });
     s.on('layer-removed', ({ layerId }) => {
+      this.topoCache.clear();
       this.renderer.removeLayer(layerId);
       this.snapper.removeLayer(layerId);
       if (this.validator.removeLayer(layerId)) this.emitValidation();
@@ -3665,6 +3762,7 @@ export class MapEditor {
       this.autosaver?.schedule();
     });
     s.on('layer-updated', ({ layer }) => {
+      this.topoCache.clear();
       if (this.map.getSource(sourceId(layer.id))) this.renderer.applyStyle(layer);
       if (this.validator.needsRefresh(layer)) {
         this.validator.refreshLayer(this.store, layer.id);
@@ -3684,6 +3782,7 @@ export class MapEditor {
       if (e.reason === 'load') this.renderer.reload(e.layerId);
       else this.renderer.updateFeatures(e.layerId, e.featureIds);
       this.previewed.delete(e.layerId);
+      this.topoCache.clear();
       this.snapper.updateFeatures(
         e.layerId,
         e.featureIds.map((id) => ({ id, feature: this.store.getFeature(e.layerId, id) })),
@@ -3843,6 +3942,8 @@ export class MapEditor {
     } else if (e.key.toLowerCase() === 's') {
       this.setSnapping(!this.snapper.config.enabled);
       this.message('info', tr(this.snapper.config.enabled ? 'core.snap.on' : 'core.snap.off'));
+      e.preventDefault();} else if (e.key.toLowerCase() === 't') {
+      this.setTopologyEnabled(!this.snapper.config.topology.enabled);
       e.preventDefault();
     }
   }

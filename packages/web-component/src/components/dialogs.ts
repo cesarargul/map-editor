@@ -1,6 +1,6 @@
 import { css, html, nothing } from 'lit';
-import type { ExportFormat, ExportScope, PastePlan, SnapConfig, SnapType } from '@map-editor/core';
-import { ALL_SNAP_TYPES, defaultExportFormat, EXPORT_FORMATS, KNOWN_CRS } from '@map-editor/core';
+import type { ExportFormat, ExportScope, LayerInfo, PastePlan, SnapConfig, SnapType, TopologyConfig } from '@map-editor/core';
+import { ALL_SNAP_TYPES, defaultExportFormat, EXPORT_FORMATS, hasNoTopology, KNOWN_CRS, layersConnect, setLayersConnect } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -139,8 +139,9 @@ export class MeExportDialog extends EditorConsumer {
 
 /** Configuración del snapping: tolerancia, tipos, matriz de capas y opciones 3D. */
 export class MeSnapSettings extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, draft: { state: true } };
+  static override properties = { ...EditorConsumer.properties, draft: { state: true }, tab: { state: true } };
   declare draft: SnapConfig | null;
+  declare tab: 'snap' | 'topology';
   static override styles = [
     theme,
     controls,
@@ -154,6 +155,8 @@ export class MeSnapSettings extends EditorConsumer {
         border-radius: 6px;
         margin: 12px 0 0;
         padding: 8px 12px;
+        /* Un fieldset mide por defecto lo que su contenido más ancho: las tablas desplazarían todo el diálogo */
+        min-width: 0;
       }
       legend {
         padding: 0 4px;
@@ -181,6 +184,30 @@ export class MeSnapSettings extends EditorConsumer {
         font-weight: normal;
         white-space: nowrap;
       }
+      .grid > * {
+        min-width: 0;
+      }
+      .grid input[type='number'] {
+        width: 7em;
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        border-bottom: 1px solid var(--me-border);
+        margin-bottom: 8px;
+      }
+      .tabs button {
+        border: none;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        background: none;
+        padding: 8px 12px;
+        min-height: 40px;
+      }
+      .tabs button[aria-selected='true'] {
+        border-bottom-color: var(--me-primary);
+        font-weight: 600;
+      }
       thead th {
         font-weight: 600;
         font-size: 12px;
@@ -195,6 +222,7 @@ export class MeSnapSettings extends EditorConsumer {
   constructor() {
     super();
     this.draft = null;
+    this.tab = 'snap';
   }
 
   protected override editorBound(): void {
@@ -220,10 +248,16 @@ export class MeSnapSettings extends EditorConsumer {
     const typesOf = (id: string) => new Set(d.targets[id]?.types ?? d.defaultTypes);
     return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('toolbar.snapSettings')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
-        <h2>Snapping</h2>
+        <h2>${t('topo.dialogTitle')}</h2>
         <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
-      <div class="grid">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="snap" aria-selected=${this.tab === 'snap'} @click=${() => (this.tab = 'snap')}>Snapping</button>
+        <button role="tab" data-tab="topology" aria-selected=${this.tab === 'topology'} @click=${() => (this.tab = 'topology')}>${t('topo.tab')}</button>
+      </div>
+      ${this.tab === 'topology'
+        ? this.renderTopology(d, layers)
+        : html`<div class="grid">
         <label for="en">${t('snapCfg.enabled')}</label>
         <input id="en" type="checkbox" .checked=${d.enabled} @change=${(e: Event) => update({ enabled: (e.target as HTMLInputElement).checked })} />
         <label for="tol">${t('snapCfg.tolerance')}</label>
@@ -327,11 +361,59 @@ export class MeSnapSettings extends EditorConsumer {
         <p class="hint muted">${t('snapCfg.zHint')}</p>
       </fieldset>
 
+      `}
       <footer>
         <button class="outline" @click=${() => (this.draft = this.editor!.getSnapConfig())}>${t('snapCfg.discard')}</button>
         <button class="primary" @click=${this.apply}>${t('common.apply')}</button>
       </footer>
     </div>`;
+  }
+
+  /** Pestaña «Topología»: activar la edición topológica, tolerancia y qué capas forman nodo entre sí. */
+  private renderTopology(d: SnapConfig, layers: LayerInfo[]) {
+    const topo = d.topology;
+    const ids = layers.map((l) => l.id);
+    const set = (patch: Partial<TopologyConfig>) => (this.draft = { ...d, topology: { ...topo, ...patch } });
+    return html`<div class="grid">
+        <label for="topo-en">${t('topo.enabled')}</label>
+        <input id="topo-en" type="checkbox" .checked=${topo.enabled} @change=${(e: Event) => set({ enabled: (e.target as HTMLInputElement).checked })} />
+        <label for="topo-tol">${t('topo.tolerance')}</label>
+        <span><input id="topo-tol" type="number" step="0.001" min="0" .value=${String(topo.tolerance)} @change=${(e: Event) => set({ tolerance: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })} /> m</span>
+      </div>
+      <p class="hint muted">${t('topo.hint')}</p>
+      <fieldset>
+        <legend>${t('topo.matrix')}</legend>
+        ${layers.length
+          ? html`<div class="matrix">
+                <table>
+                  <thead>
+                    <tr>
+                      <th></th>
+                      ${layers.map((l) => html`<th title=${l.name}>${l.name}</th>`)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${layers.map(
+                      (a) => html`<tr>
+                        <th class="row">${a.name}${hasNoTopology(topo, a.id, ids) ? html` <small class="muted">· ${t('topo.none')}</small>` : nothing}</th>
+                        ${layers.map(
+                          (b) => html`<td>
+                            <input
+                              type="checkbox"
+                              aria-label="${a.name} ↔ ${b.name}"
+                              .checked=${layersConnect(topo, a.id, b.id)}
+                              @change=${(e: Event) => (this.draft = { ...d, topology: setLayersConnect(topo, a.id, b.id, (e.target as HTMLInputElement).checked) })}
+                            />
+                          </td>`,
+                        )}
+                      </tr>`,
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <p class="hint muted">${t('topo.matrix.hint')}</p>`
+          : html`<p class="muted">${t('snapCfg.noLayers')}</p>`}
+      </fieldset>`;
   }
 
   private close = () => this.fire('me-close-dialog');

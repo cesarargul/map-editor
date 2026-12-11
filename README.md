@@ -274,6 +274,28 @@ editor.setSnapConfig({
 
 The configuration is serialisable JSON and can also be edited from the ⚙ button on the toolbar.
 
+### Topology (shared vertices)
+
+With **topological editing** on (the default; toggle it with `T` or in the *Topology* tab of the ⚙ dialog), vertices that coincide in plan are the **same node**:
+
+- **Moving** a shared vertex moves it in every feature that shares it (adjacent parcels, connected pipes…), in a single undo step.
+- **Dragging the midpoint** of a shared edge inserts the new vertex in both features.
+- **Deleting** a shared vertex (Alt+click or *Delete vertex*) removes it from all of them; a feature that would be left with too few vertices keeps it, with a warning.
+- **Elevation:** only the position in plan is shared. Each vertex keeps its own Z, so lines crossing at different levels can share a node. A vertex that had the same Z as the one you drag follows it when it inherits a new Z by snapping.
+- Shared vertices are drawn with a purple outline when the feature is selected.
+
+Which layers form nodes is set per layer in the *Topology* tab. By default each layer forms nodes only with itself. Tick a pair of layers to connect them (for example power lines with their poles), or untick a layer's whole row to leave it **without topology** (contour lines, boundaries, reference layers): you can still snap to it, but it never moves along. Rules are symmetric, and only editable and visible layers are changed. The rules travel with the snapping configuration:
+
+```ts
+editor.setSnapConfig({
+  topology: {
+    enabled: true,
+    tolerance: 0.001,                        // metres in plan to be the same node
+    rules: { lines: ['self', 'poles'], contours: [] },
+  },
+});
+```
+
 ## Geometry validation
 
 The shield button opens the **Validation** panel. Choose what to validate (active layer, visible layers, all layers or the selection) and press *Validate*. From then on, every edit re-checks only the features that change, so fixed issues disappear by themselves.
@@ -549,6 +571,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 | V · P · L · G · M · E · R · I | Select · Point · Line · Polygon · Move · Vertex table · Measure · WMS/WMTS information (P, L and G only when the active layer has that type) |
 | Ctrl+C · Ctrl+V | Copy the selection · Paste into the active layer |
 | S | Toggle snapping |
+| T | Toggle topological editing (shared vertices) |
 | Ctrl+Z · Ctrl+Y (Ctrl+Shift+Z) | Undo · Redo |
 | Delete / Backspace | Delete the selection (while drawing: remove the last vertex) |
 | Enter · double-click | Finish line or polygon |

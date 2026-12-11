@@ -1,0 +1,184 @@
+import { expect, test, type Page } from '@playwright/test';
+
+type LngLat = [number, number];
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+});
+
+/**
+ * Prepara capas en un marco local en metros alrededor de Madrid y encuadra el mapa. Devuelve las
+ * referencias de las entidades creadas (en el orden dado).
+ */
+async function setup(page: Page, layers: Array<{ name: string; kind: 'Point' | 'LineString' | 'Polygon'; z?: boolean; features: Array<{ coords: number[][] | number[][][]; props?: Record<string, unknown> }> }>, view: [number, number, number, number] = [-20, -20, 120, 120]) {
+  return page.evaluate(
+    ({ layers, view }) => {
+      const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+      const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+      const ll = (p: number[]) => [...window.mapEditorCore.fromMercator([ox! + p[0]! * k, oy! + p[1]! * k]).slice(0, 2), ...p.slice(2)];
+      const refs = [];
+      for (const l of layers) {
+        const info = window.editor.createLayer(l.name, l.kind, { fields: [{ name: 'nombre', type: 'string' }], hasZ: !!l.z });
+        for (const f of l.features) {
+          const geometry =
+            l.kind === 'LineString'
+              ? { type: 'LineString' as const, coordinates: (f.coords as number[][]).map(ll) }
+              : l.kind === 'Polygon'
+                ? { type: 'Polygon' as const, coordinates: (f.coords as number[][][]).map((r) => r.map(ll)) }
+                : { type: 'Point' as const, coordinates: ll(f.coords[0] as number[]) };
+          refs.push(...window.editor.applyEdit({ label: 'prueba', add: [{ layerId: info.id, geometry, properties: f.props ?? {} }] }));
+        }
+      }
+      window.editor.setSelection([]);
+      window.editor.map.fitBounds([...ll([view[0], view[1]]), ...ll([view[2], view[3]])] as [number, number, number, number], { padding: 60, animate: false });
+      return refs;
+    },
+    { layers, view },
+  );
+}
+
+/** Punto de pantalla de unas coordenadas locales en metros. */
+async function screen(page: Page, x: number, y: number) {
+  return page.evaluate(
+    ([x, y]) => {
+      const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+      const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+      const c = window.mapEditorCore.fromMercator([ox! + x! * k, oy! + y! * k]) as LngLat;
+      const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+      const p = window.editor.map.project(c);
+      return { x: rect.left + p.x, y: rect.top + p.y };
+    },
+    [x, y],
+  );
+}
+
+async function clickAt(page: Page, x: number, y: number) {
+  const p = await screen(page, x, y);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.click(p.x, p.y);
+}
+
+/** Geometrías de una capa en metros locales (redondeadas al metro: los arrastres son con el ratón). */
+async function local(page: Page, layerName: string) {
+  return page.evaluate((name) => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const conv = (c: unknown): unknown =>
+      typeof (c as number[])[0] === 'number'
+        ? (() => {
+            const [x, y] = window.mapEditorCore.toMercator(c as LngLat);
+            const z = (c as number[])[2];
+            const xy = [Math.round((x! - ox!) / k) + 0, Math.round((y! - oy!) / k) + 0];
+            return z === undefined ? xy : [...xy, z];
+          })()
+        : (c as unknown[]).map(conv);
+    const l = window.editor.getLayers().find((x) => x.name === name)!;
+    return window.editor.store
+      .getFeatures(l.id)
+      .filter((f) => f.status !== 'deleted')
+      .map((f) => ({ type: f.geometry!.type, coords: conv((f.geometry as { coordinates: unknown }).coordinates), props: f.properties }));
+  }, layerName);
+}
+
+/** Arrastra con el ratón de un punto a otro (metros locales). */
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  const a = await screen(page, ...from);
+  const b = await screen(page, ...to);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await page.mouse.up();
+}
+
+async function selectAndWaitHandles(page: Page, ref: { layerId: string; featureId: string }) {
+  await page.evaluate((r) => window.editor.setSelection([r]), ref);
+  await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-overlay-vertex'] }).length > 0);
+}
+
+const ring = (f: { coords: unknown }) => (f.coords as number[][][])[0]!;
+
+test('Topología: mover, insertar en la arista compartida y borrar un vértice cambia las dos parcelas', async ({ page }) => {
+  const [a] = await setup(page, [
+    {
+      name: 'Parcelas',
+      kind: 'Polygon',
+      features: [{ coords: [[[0, 0], [50, 0], [50, 50], [0, 50], [0, 0]]] }, { coords: [[[50, 0], [100, 0], [100, 50], [50, 50], [50, 0]]] }],
+    },
+  ]);
+  await selectAndWaitHandles(page, a!);
+  // El nodo compartido se marca en el mapa
+  expect(await page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-overlay-vertex'] }).filter((f) => f.properties['shared']).length)).toBe(2);
+
+  await drag(page, [50, 50], [60, 70]);
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).some((p) => p[0] === 60 && p[1] === 70))).toEqual([true, true]);
+
+  // Punto medio de la arista compartida: el vértice nuevo aparece en las dos
+  await selectAndWaitHandles(page, a!);
+  await drag(page, [55, 35], [45, 35]);
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).some((p) => p[0] === 45 && p[1] === 35))).toEqual([true, true]);
+  expect((await local(page, 'Parcelas')).map((f) => ring(f).length)).toEqual([6, 6]);
+
+  // Alt+clic borra el nodo en las dos
+  await selectAndWaitHandles(page, a!);
+  const v = await screen(page, 45, 35);
+  await page.keyboard.down('Alt');
+  await page.mouse.click(v.x, v.y);
+  await page.keyboard.up('Alt');
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).length)).toEqual([5, 5]);
+
+  // Deshacer vuelve a poner el vértice en las dos de una vez
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).length)).toEqual([6, 6]);
+});
+
+test('Topología 3D: el nodo se mueve en planta y cada línea conserva su cota (o sigue la del vértice si era la misma)', async ({ page }) => {
+  const [t1] = await setup(page, [
+    {
+      name: 'Tubos',
+      kind: 'LineString',
+      z: true,
+      features: [{ coords: [[0, 50, 5], [50, 50, 10]] }, { coords: [[50, 50, 10], [100, 50, 15]] }, { coords: [[50, 50, 12], [50, 100, 12]] }],
+    },
+  ]);
+  await selectAndWaitHandles(page, t1!);
+  await drag(page, [50, 50], [40, 30]);
+  await expect.poll(async () => (await local(page, 'Tubos')).map((f) => (f.coords as number[][]).find((p) => p[0] === 40 && p[1] === 30)?.[2] ?? null)).toEqual([10, 10, 12]);
+});
+
+test('Topología: capas distintas no forman nodo hasta que se configura, una capa puede quedar sin topología y T la desactiva', async ({ page }) => {
+  const [calle] = await setup(page, [
+    { name: 'Calles', kind: 'LineString', features: [{ coords: [[0, 50], [50, 50]] }] },
+    { name: 'Apoyos', kind: 'LineString', features: [{ coords: [[50, 50], [50, 100]] }] },
+  ]);
+  const ids = await page.evaluate(() => Object.fromEntries(window.editor.getLayers().map((l) => [l.name, l.id])));
+  const apoyoAt = async (x: number, y: number) => (await local(page, 'Apoyos'))[0]!.coords as number[][];
+  // Por defecto no: solo se mueve la calle
+  await selectAndWaitHandles(page, calle!);
+  await drag(page, [50, 50], [55, 45]);
+  await expect.poll(async () => ((await local(page, 'Calles'))[0]!.coords as number[][])[1]).toEqual([55, 45]);
+  expect((await apoyoAt(0, 0))[0]).toEqual([50, 50]);
+  await page.keyboard.press('Control+z');
+
+  // Con la regla «Calles ↔ Apoyos» desde el diálogo
+  await page.locator('me-toolbar button[aria-label="Configurar snapping"]').click();
+  const dlg = page.locator('me-snap-settings');
+  await dlg.locator('button[data-tab="topology"]').click();
+  await dlg.locator(`input[aria-label="Calles ↔ Apoyos"]`).check();
+  await expect(dlg.locator(`input[aria-label="Apoyos ↔ Calles"]`)).toBeChecked();
+  await dlg.locator('button.primary').click();
+  await expect.poll(() => page.evaluate((i) => window.mapEditorCore.layersConnect(window.editor.getTopologyConfig(), i['Calles']!, i['Apoyos']!), ids)).toBe(true);
+  await page.keyboard.press('Escape');
+  await selectAndWaitHandles(page, calle!);
+  await drag(page, [50, 50], [55, 45]);
+  await expect.poll(async () => (await apoyoAt(0, 0))[0]).toEqual([55, 45]);
+
+  // T desactiva la edición topológica
+  await page.keyboard.press('t');
+  await expect.poll(() => page.evaluate(() => window.editor.getTopologyConfig().enabled)).toBe(false);
+  await selectAndWaitHandles(page, calle!);
+  await drag(page, [55, 45], [60, 40]);
+  await expect.poll(async () => ((await local(page, 'Calles'))[0]!.coords as number[][])[1]).toEqual([60, 40]);
+  expect((await apoyoAt(0, 0))[0]).toEqual([55, 45]);
+});

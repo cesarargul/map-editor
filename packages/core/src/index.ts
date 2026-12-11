@@ -3,6 +3,7 @@ export { t, setLocale, getLocale, detectLocale, registerMessages, hasMessage, fo
 export * from './types.js';
 export { FeatureStore, inferFields, type HistoryEntry, type StoreEvents, type NewLayerInput, Transaction } from './store/store.js';
 export { Snapper, type SnapResult, type SnapQuery, lerpCoord } from './snapping/snapper.js';
+export { DEFAULT_TOPOLOGY_CONFIG, normalizeTopologyConfig, layersConnect, setLayersConnect, hasNoTopology, topologyRule, type TopologyConfig } from './topology/config.js';
 export { DEFAULT_SNAP_CONFIG, ALL_SNAP_TYPES, normalizeSnapConfig, resolveTargets, type SnapConfig, type SnapType, type SnapTargetOptions } from './snapping/config.js';
 export * from './geom/coords.js';
 export * from './geom/vertex-info.js';
@@ -30,7 +31,7 @@ export { defaultBasemaps, rasterStyle, ignWmts, type BasemapDef, type RasterBase
 export { IndexedDbSessionStorage, MemorySessionStorage, isValidView, type SessionStorage, type SavedSession, type SavedView, type SessionSummary, type AutosaveOptions } from './persistence/autosave.js';
 export { installDropZone, downloadBlob, filesFromDataTransfer, type DropZoneOptions } from './util/dropzone.js';
 export { Emitter } from './util/emitter.js';
-export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState, SnapRequest, ToolInput } from './tools/tool.js';
+export type { ToolId, Tool, ToolContext, ToolPointerEvent, EditState, SnapRequest, ToolInput, SharedVertex, SharedEdge } from './tools/tool.js';
 export { COMMANDS, mergeFeatures, reverseLine, reverseLineGeometry, requireEditableSelection, type CommandId, type CommandContext, type CommandState, type EditCommand } from './edit/commands.js';
 export { isEmptyOps, type EditOps } from './edit/ops.js';
 export * from './quality/types.js';
