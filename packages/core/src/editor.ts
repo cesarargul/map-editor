@@ -573,8 +573,18 @@ export class MapEditor {
       this.zoomLimits = null;
       this.map.setMinZoom(min);
       this.map.setMaxZoom(max);
+      this.refreshZoomButtons();
     } else this.applyScaleLock();
     this.emitScale();
+  }
+
+  /**
+   * Los botones de zoom de MapLibre solo se actualizan con un evento `move`: si al cambiar los límites
+   * el zoom no se mueve (ya era el del bloqueo), se quedarían como estaban. Un `jumpTo` vacío emite
+   * `move` sin cambiar la vista (si el mapa se está moviendo, ya lo hará él al terminar).
+   */
+  private refreshZoomButtons(): void {
+    if (!this.map.isMoving()) this.map.jumpTo({});
   }
 
   /** Fija el zoom a la escala bloqueada en la latitud actual (al desplazarse hacia el norte o el sur cambia). */
@@ -585,6 +595,7 @@ export class MapEditor {
     this.map.setMinZoom(0);
     this.map.setMaxZoom(z);
     this.map.setMinZoom(z);
+    this.refreshZoomButtons();
   }
 
   private emitScale(): void {
