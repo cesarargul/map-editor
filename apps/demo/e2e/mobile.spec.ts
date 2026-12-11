@@ -223,7 +223,7 @@ test('móvil: dibujar con toques, terminar con botón, arrastrar y borrar vérti
     cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
   await touch('touchStart', v.x, v.y);
   for (let i = 1; i <= 6; i++) {
-    await touch('touchMove', v.x + i * 5, v.y + i * 8);
+    await touch('touchMove', v.x + i * 5, v.y - i * 8);
     await page.waitForTimeout(30);
   }
   await touch('touchEnd');
@@ -235,7 +235,7 @@ test('móvil: dibujar con toques, terminar con botón, arrastrar y borrar vérti
   await expect.poll(geom).not.toBe(v.before);
 
   // Tocar el vértice lo activa; en una línea de 2 vértices, borrarlo debe avisar en lugar de romperla
-  await page.touchscreen.tap(v.x + 30, v.y + 48);
+  await page.touchscreen.tap(v.x + 30, v.y - 48);
   await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
   await expect(page.locator('map-editor .toast', { hasText: 'muy pocos vértices' })).toBeVisible();
 });
