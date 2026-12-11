@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - After opening a PR, watch it and send a **push notification** when its CI finishes (pass or fail). After a merge, watch the `pages.yml` run for the merge commit and notify when the deployment finishes.
 - Do not run prettier with its default config (the repo has none; the code is hand-formatted, long lines are normal).
 - Do not change how the PostGIS connector download link is built in the web component.
-- Pending for the end: snapping/topology phase 2.
+- Snapping/topology phase 2 in progress (see `topology/`): shared vertex editing done; next noding at crossings, dangles, polygon gaps/overlaps.
 
 ## Commands
 
@@ -49,6 +49,7 @@ Monorepo (pnpm workspaces): `packages/core`, `packages/web-component`, `packages
 - `gps/` — field capture: `GpsFix`/`GpsSettings`, weighted averaging, recording filter (`shouldRecord`) and accuracy circle; the editor owns `watchPosition`, follow mode, wake lock while recording and adds positions through `DrawTool.addPosition`. `feature-drawn` (`gps: true`) lets the UI open the quick attribute form.
 - `photos/` — feature photos: paths in a text field (`fotos`, `;`-separated, relative `fotos/IMG_….jpg`), blobs in `PhotoStorage` (IndexedDB namespaced by the autosave key, cleared with `discardSession`), resized/encoded with `preparePhoto` per `PhotoSettings` (`maxSize` 2048, `format` `webp`, `quality` 0.85 by default, JPEG fallback when the browser cannot encode WebP; the element remembers them in `localStorage`). `readFiles` returns loose/zipped images in `images`; `exportLayer({ photos: true })` zips data + photos.
 - `map/scale.ts` — scale-dependent visibility: `minScale`/`maxScale` (denominators) in `LayerStyle` and `LabelStyle`, applied by the renderer as MapLibre layer zoom ranges for the latitude of the map centre (recomputed on `moveend`; labels take the stricter of both ranges). Scale at 96 dpi; `editor.getScale()`, `setLayerScaleRange`, `scale-changed`. `setScaleLock(scale)` fixes the map min/max zoom to that scale (reapplied on `moveend` for the new latitude); `<me-scale>` shows the scale (editable with padlock only on desktop, `lockable`).
+- `topology/config.ts` — topology rules (`TopologyConfig`, nested in `SnapConfig.topology`): which layers form nodes (`rules[layer]`, symmetric, default `['self']`, `[]` = no topology), node tolerance in metres, `enabled` (`T`). The editor finds coincident vertices/edges through the snapper's R-tree (`sharedVertices`, `sharedEdges` in `ToolContext`); `SelectTool` moves, inserts and deletes shared vertices in one transaction, each vertex keeping its own Z. Pending: noding at crossings (with a node even at different levels, each line with its Z), dangles, polygon gaps/overlaps.
 - `snapping/`, `quality/` (validation rules with XY/Z tolerances), `persistence/` (IndexedDB autosave/recovery), `map/` (renderer, basemaps).
 - `wms/`, `wmts/`, `ogc/` (OGC API Features), `postgis/` (client of the local connector), `catastro/` (Spanish cadastre services), `catalog.ts` (service catalog search).
 - Remote requests go direct first and fall back to the CORS proxy (`wmsProxy`) on network/CORS errors.

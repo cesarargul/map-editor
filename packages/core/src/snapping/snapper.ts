@@ -127,6 +127,24 @@ export class Snapper {
     this.byFeature.delete(layerId);
   }
 
+  /** Vértices de las capas indicadas dentro de una caja (lon/lat). */
+  verticesIn(layerIds: string[], box: { minX: number; minY: number; maxX: number; maxY: number }): Array<{ layerId: string; featureId: string; path: VertexPath; coord: Position }> {
+    const out: Array<{ layerId: string; featureId: string; path: VertexPath; coord: Position }> = [];
+    for (const id of layerIds) {
+      for (const it of this.trees.get(id)?.search(box) ?? []) if (it.kind === 'vertex') out.push({ layerId: it.layerId, featureId: it.featureId, path: it.path, coord: it.coord });
+    }
+    return out;
+  }
+
+  /** Segmentos de las capas indicadas dentro de una caja (lon/lat), con las rutas de sus extremos. */
+  segmentsIn(layerIds: string[], box: { minX: number; minY: number; maxX: number; maxY: number }): Array<{ layerId: string; featureId: string; a: Position; b: Position; pathA: VertexPath; pathB: VertexPath }> {
+    const out: Array<{ layerId: string; featureId: string; a: Position; b: Position; pathA: VertexPath; pathB: VertexPath }> = [];
+    for (const id of layerIds) {
+      for (const it of this.trees.get(id)?.search(box) ?? []) if (it.kind === 'segment') out.push({ layerId: it.layerId, featureId: it.featureId, a: it.a, b: it.b, pathA: it.pathA, pathB: it.pathB });
+    }
+    return out;
+  }
+
   /** Busca el mejor punto de snap cerca de `query.point`. */
   snap(query: SnapQuery): SnapResult | null {
     const cfg = this.config;

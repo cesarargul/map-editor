@@ -143,7 +143,8 @@ test('edita un vértice, deshace y rehace', async ({ page }) => {
     return JSON.stringify(window.editor.store.getFeature(s.layerId, s.featureId)!.geometry);
   });
   expect(changed).not.toBe(original);
-  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
+  // Ese extremo es un nodo compartido con otra tubería: con la topología se mueven las dos
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~2');
 
   await page.keyboard.press('Control+z');
   await expect.poll(() => page.evaluate(() => {
@@ -151,7 +152,7 @@ test('edita un vértice, deshace y rehace', async ({ page }) => {
     return window.editor.store.changeSummary(l.id).modified;
   })).toBe(0);
   await page.keyboard.press('Control+y');
-  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~1');
+  await expect(page.locator('me-layer-panel .badge.modified')).toHaveText('~2');
 });
 
 test('edita atributos y borra con Supr', async ({ page }) => {

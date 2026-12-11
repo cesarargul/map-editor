@@ -18,7 +18,8 @@ test('móvil: se ve el aviso de carga al abrir ficheros desde el panel y al recu
   await page.locator('me-layer-panel input[type=file]').setInputFiles(new URL('../public/samples/red_abastecimiento.geojson', import.meta.url).pathname);
   await expect(busy).toBeVisible();
   await expect(busy).toContainText('Leyendo ficheros');
-  await expect(busy).toBeHidden();
+  // La primera carga en un runner de CI en frío puede pasar de los 5 s por defecto
+  await expect(busy).toBeHidden({ timeout: 20_000 });
   await expect(page.locator('me-layer-panel li')).toHaveCount(1);
 
   // Recuperar la sesión guardada tras recargar
@@ -28,7 +29,7 @@ test('móvil: se ve el aviso de carga al abrir ficheros desde el panel y al recu
   await page.locator('map-editor .banner button.primary').tap();
   await expect(busy).toBeVisible();
   await expect(busy).toContainText('Recuperando la sesión');
-  await expect(busy).toBeHidden();
+  await expect(busy).toBeHidden({ timeout: 20_000 });
 });
 
 test('móvil: tabla con muchos campos (scroll lateral y X visible) y nombres largos completos', async ({ page, context }) => {
@@ -1757,4 +1758,58 @@ test('móvil: herramientas CAD con toques (rectángulo con ancho escrito y dibuj
   await expect.poll(async () => (await local('Lindes')).length).toBe(3);
   const c = await local('Lindes');
   expect(Math.abs(c[2]![0]! - 50)).toBeLessThanOrEqual(1);
+});
+
+test('móvil: topología (pestaña de reglas sin desbordar y «Borrar vértice» quita el nodo en las dos parcelas)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const a = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const l = window.editor.createLayer('Parcelas', 'Polygon');
+    const ring = (pts: number[][]) => [pts.map(([x, y]) => ll(x!, y!))];
+    const refs = window.editor.applyEdit({
+      label: 'prueba',
+      add: [
+        { layerId: l.id, geometry: { type: 'Polygon', coordinates: ring([[0, 0], [50, 0], [50, 25], [50, 50], [0, 50], [0, 0]]) }, properties: {} },
+        { layerId: l.id, geometry: { type: 'Polygon', coordinates: ring([[50, 0], [100, 0], [100, 50], [50, 50], [50, 25], [50, 0]]) }, properties: {} },
+      ],
+    });
+    window.editor.map.fitBounds([...ll(-10, -10), ...ll(110, 110)] as [number, number, number, number], { padding: 20, animate: false });
+    return refs[0]!;
+  });
+  const counts = () =>
+    page.evaluate(() => {
+      const l = window.editor.getLayers()[0]!;
+      return window.editor.store.getFeatures(l.id).map((f) => (f.geometry as unknown as { coordinates: number[][][] }).coordinates[0]!.length);
+    });
+
+  // Pestaña «Topología» del diálogo de snapping
+  await page.locator('me-toolbar button[aria-label="Configurar snapping"]').tap();
+  const dlg = page.locator('me-snap-settings');
+  await dlg.locator('button[data-tab="topology"]').tap();
+  await expect(dlg.locator('#topo-en')).toBeChecked();
+  await expect(dlg.locator('input[aria-label="Parcelas ↔ Parcelas"]')).toBeChecked();
+  // Sin desbordar: las tablas se desplazan dentro de su recuadro, no el diálogo entero (en las dos pestañas)
+  const fits = () => dlg.locator('.dialog').evaluate((d) => d.getBoundingClientRect().right <= window.innerWidth + 1 && d.scrollWidth <= d.clientWidth + 1);
+  expect(await fits()).toBe(true);
+  await dlg.locator('button[data-tab="snap"]').tap();
+  expect(await fits()).toBe(true);
+  await dlg.locator('button[aria-label="Cerrar"]').tap();
+
+  // Tocar el vértice compartido (50, 25) y borrarlo con el botón
+  await page.evaluate((r) => window.editor.setSelection([r]), a);
+  await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-overlay-vertex'] }).length > 0);
+  const p = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const c = window.mapEditorCore.fromMercator([ox! + 50 * k, oy! + 25 * k]) as [number, number];
+    const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+    const q = window.editor.map.project(c);
+    return { x: rect.left + q.x, y: rect.top + q.y };
+  });
+  await page.touchscreen.tap(p.x, p.y);
+  await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
+  await expect.poll(counts).toEqual([5, 5]);
 });

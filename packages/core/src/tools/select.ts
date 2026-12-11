@@ -6,9 +6,16 @@ import { clone } from '../util/id.js';
 import { pt, type SnapRequest, type Tool, type ToolContext, type ToolPointerEvent } from './tool.js';
 import { tr } from '../messages/index.js';
 
+/** Entidad que comparte el nodo que se edita (topología): sus vértices en ese nodo y su cota original. */
+interface Partner {
+  ref: FeatureRef;
+  geometry: Geometry;
+  vertices: Array<{ path: VertexPath; z: number | undefined; follow: boolean }>;
+}
+
 type State =
   | { kind: 'idle' }
-  | { kind: 'vertex'; ref: FeatureRef; path: VertexPath; geometry: Geometry; moved: boolean }
+  | { kind: 'vertex'; ref: FeatureRef; path: VertexPath; geometry: Geometry; moved: boolean; partners: Partner[] }
   | { kind: 'box'; start: ScreenPoint; end: ScreenPoint };
 
 /**
@@ -39,8 +46,8 @@ export class SelectTool implements Tool {
 
   snapRequest(): SnapRequest | null {
     if (this.state.kind !== 'vertex') return null;
-    const { ref, path } = this.state;
-    return { editingLayerId: ref.layerId, excludeVertices: [{ ...ref, path }] };
+    const { ref, path, partners } = this.state;
+    return { editingLayerId: ref.layerId, excludeVertices: [{ ...ref, path }, ...partners.flatMap((p) => p.vertices.map((v) => ({ ...p.ref, path: v.path })))] };
   }
 
   /** Entidad editable seleccionada (solo si hay exactamente una). */
@@ -79,28 +86,48 @@ export class SelectTool implements Tool {
 
     if (handle.kind === 'vertex' && e.altKey) {
       this.suppressClick = true;
-      if (removeVertex(geometry, handle.path)) {
-        this.ctx.store.transact(tr('core.undo.deleteVertex'), (tx) => tx.setGeometry(target.layerId, target.featureId, geometry));
-      } else {
-        this.ctx.message('warning', tr('core.vertex.tooFew'));
-      }
+      this.removeVertexAt(target, handle.path);
       return;
     }
+    let partners: Partner[] = [];
     if (handle.kind === 'midpoint') {
       const seg = getSegments(geometry).find((s) => samePath(s.insertPath, handle.path));
       if (!seg) return;
-      insertVertex(geometry, handle.path, lerpCoord(seg.a, seg.b, 0.5, true));
+      const mid = lerpCoord(seg.a, seg.b, 0.5, true);
+      insertVertex(geometry, handle.path, mid);
+      // Arista compartida: el vértice nuevo se inserta también en las vecinas (cada una con su cota)
+      partners = this.ctx.sharedEdges(target, seg.a, seg.b).flatMap((edge) => {
+        const g = this.ctx.store.getFeature(edge.layerId, edge.featureId)?.geometry;
+        if (!g) return [];
+        const pg = clone(g);
+        const own = lerpCoord(edge.a, edge.b, 0.5, true);
+        insertVertex(pg, edge.insertPath, own);
+        return [{ ref: { layerId: edge.layerId, featureId: edge.featureId }, geometry: pg, vertices: [{ path: edge.insertPath, z: own[2], follow: sameZ(own[2], mid[2], this.ctx.zTolerance()) }] }];
+      });
+    } else {
+      const coord = vertexAt(geometry, handle.path);
+      if (coord) partners = this.partnersAt(target, coord);
     }
-    this.state = { kind: 'vertex', ref: target, path: handle.path, geometry, moved: handle.kind === 'midpoint' };
+    this.state = { kind: 'vertex', ref: target, path: handle.path, geometry, moved: handle.kind === 'midpoint', partners };
     this.ctx.redraw();
   }
 
   onPointerMove(e: ToolPointerEvent): void {
     const s = this.state;
     if (s.kind === 'vertex') {
-      setVertex(s.geometry, s.path, keepZ(e.coord, s.geometry, s.path));
+      const c = keepZ(e.coord, s.geometry, s.path);
+      setVertex(s.geometry, s.path, c);
       s.moved = true;
       this.ctx.preview(s.ref.layerId, s.ref.featureId, s.geometry);
+      // Los vértices del mismo nodo se mueven en planta; cada uno conserva su cota (o sigue la del
+      // vértice arrastrado si era la misma)
+      for (const p of s.partners) {
+        for (const v of p.vertices) {
+          const z = v.follow && c.length > 2 ? c[2] : v.z;
+          setVertex(p.geometry, v.path, z === undefined ? [c[0]!, c[1]!] : [c[0]!, c[1]!, z]);
+        }
+        this.ctx.preview(p.ref.layerId, p.ref.featureId, p.geometry);
+      }
       this.ctx.redraw();
     } else if (s.kind === 'box') {
       s.end = e.point;
@@ -116,9 +143,14 @@ export class SelectTool implements Tool {
       this.setActiveVertex(s.moved ? null : { ref: s.ref, path: s.path });
       if (s.moved) {
         const geometry = this.ctx.finalizeGeometry(s.ref.layerId, s.geometry);
-        this.ctx.store.transact(tr('core.undo.editVertex'), (tx) => tx.setGeometry(s.ref.layerId, s.ref.featureId, geometry));
+        const label = s.partners.length ? tr('core.undo.editSharedVertex', { count: s.partners.length + 1 }) : tr('core.undo.editVertex');
+        this.ctx.store.transact(label, (tx) => {
+          tx.setGeometry(s.ref.layerId, s.ref.featureId, geometry);
+          for (const p of s.partners) tx.setGeometry(p.ref.layerId, p.ref.featureId, this.ctx.finalizeGeometry(p.ref.layerId, p.geometry));
+        });
       }
       this.ctx.refresh(s.ref.layerId);
+      for (const l of new Set(s.partners.map((p) => p.ref.layerId))) if (l !== s.ref.layerId) this.ctx.refresh(l);
     } else if (s.kind === 'box') {
       // Sin arrastre es un toque: lo resuelve onClick (añadir o quitar la entidad)
       if (Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) > 3) {
@@ -151,15 +183,55 @@ export class SelectTool implements Tool {
   deleteActiveVertex(): void {
     const t = this.activeVertex;
     if (!t) return;
-    const feature = this.ctx.store.getFeature(t.ref.layerId, t.ref.featureId);
+    this.removeVertexAt(t.ref, t.path);
+    this.setActiveVertex(null);
+  }
+
+  /** Entidades con vértices en el mismo nodo que `coord` (topología), agrupadas por entidad. */
+  private partnersAt(ref: FeatureRef, coord: Position): Partner[] {
+    const zTol = this.ctx.zTolerance();
+    const out: Partner[] = [];
+    for (const v of this.ctx.sharedVertices(ref, coord)) {
+      let p = out.find((x) => sameRef(x.ref, v));
+      if (!p) {
+        const g = this.ctx.store.getFeature(v.layerId, v.featureId)?.geometry;
+        if (!g) continue;
+        p = { ref: { layerId: v.layerId, featureId: v.featureId }, geometry: clone(g), vertices: [] };
+        out.push(p);
+      }
+      p.vertices.push({ path: v.path, z: v.coord[2], follow: sameZ(v.coord[2], coord[2], zTol) });
+    }
+    return out;
+  }
+
+  /** Borra un vértice y, con topología, el mismo nodo en las entidades que lo comparten. */
+  private removeVertexAt(ref: FeatureRef, path: VertexPath): void {
+    const feature = this.ctx.store.getFeature(ref.layerId, ref.featureId);
     if (!feature?.geometry) return;
     const geometry = clone(feature.geometry);
-    if (removeVertex(geometry, t.path)) {
-      this.ctx.store.transact(tr('core.undo.deleteVertex'), (tx) => tx.setGeometry(t.ref.layerId, t.ref.featureId, geometry));
-    } else {
+    const coord = vertexAt(geometry, path);
+    if (!removeVertex(geometry, path)) {
       this.ctx.message('warning', tr('core.vertex.tooFew'));
+      return;
     }
-    this.setActiveVertex(null);
+    const partners = coord ? this.partnersAt(ref, coord) : [];
+    let kept = 0;
+    const changed = partners.filter((p) => {
+      // De mayor a menor para que las rutas sigan valiendo
+      const paths = p.vertices.map((v) => v.path).sort((a, b) => b[b.length - 1]! - a[a.length - 1]!);
+      let ok = false;
+      for (const vp of paths) {
+        if (removeVertex(p.geometry, vp)) ok = true;
+        else kept++;
+      }
+      return ok;
+    });
+    const label = changed.length ? tr('core.undo.deleteSharedVertex', { count: changed.length + 1 }) : tr('core.undo.deleteVertex');
+    this.ctx.store.transact(label, (tx) => {
+      tx.setGeometry(ref.layerId, ref.featureId, geometry);
+      for (const p of changed) tx.setGeometry(p.ref.layerId, p.ref.featureId, p.geometry);
+    });
+    if (kept) this.ctx.message('warning', tr('core.topology.keptVertex', { count: kept }));
   }
 
   private setActiveVertex(v: { ref: FeatureRef; path: VertexPath } | null): void {
@@ -232,6 +304,7 @@ export class SelectTool implements Tool {
           kind: 'vertex',
           path: JSON.stringify(v.path),
           endpoint: v.isEndpoint,
+          shared: this.ctx.isSharedVertex(target, v.coord),
           active:
             (s.kind === 'vertex' && samePath(s.path, v.path)) ||
             (s.kind === 'idle' && !!this.activeVertex && sameRef(this.activeVertex.ref, target) && samePath(this.activeVertex.path, v.path)),
@@ -250,7 +323,10 @@ export class SelectTool implements Tool {
   private cancel(): void {
     const s = this.state;
     this.state = { kind: 'idle' };
-    if (s.kind === 'vertex') this.ctx.refresh(s.ref.layerId);
+    if (s.kind === 'vertex') {
+      this.ctx.refresh(s.ref.layerId);
+      for (const l of new Set(s.partners.map((p) => p.ref.layerId))) if (l !== s.ref.layerId) this.ctx.refresh(l);
+    }
     this.ctx?.redraw();
   }
 }
@@ -264,6 +340,12 @@ function keepZ(coord: Position, geometry: Geometry, path: VertexPath): Position 
   const prev = vertexAt(geometry, path);
   if (prev && prev.length > 2) return [coord[0]!, coord[1]!, prev[2]!];
   return coord;
+}
+
+/** Dos cotas iguales (dentro de la tolerancia); sin cota en ninguna de las dos también cuenta como igual. */
+function sameZ(a: number | undefined, b: number | undefined, tol: number): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return Math.abs(a - b) <= tol;
 }
 
 function vertexAt(geometry: Geometry, path: VertexPath): Position | null {
