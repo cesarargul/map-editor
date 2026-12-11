@@ -759,6 +759,7 @@ export const es = {
   "core.service.status": "El servicio ha respondido {status}",
   "core.service.unreachable": "No se ha podido conectar con el servicio. Si existe, probablemente no permite el acceso desde el navegador (CORS): configura un proxy.",
   "core.session.restored": "Sesión anterior recuperada.",
+  "core.scale.noLabels": "La capa no tiene etiquetas",
   "core.session.saveFailed": "No se pudo guardar la sesión: {error}",
   "core.snap.off": "Snapping desactivado",
   "core.snap.on": "Snapping activado",

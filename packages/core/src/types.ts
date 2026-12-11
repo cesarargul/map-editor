@@ -84,6 +84,10 @@ export interface LayerStyle {
   thematic?: ThematicStyle;
   /** Etiquetas: texto compuesto con los valores de los campos. */
   label?: LabelStyle;
+  /** Escala más alejada a la que se ve la capa (denominador: 50000 = 1:50 000; sin definir, sin límite). */
+  minScale?: number;
+  /** Escala más cercana a la que se ve la capa (denominador: 500 = 1:500; sin definir, sin límite). */
+  maxScale?: number;
 }
 
 export interface LayerInfo {

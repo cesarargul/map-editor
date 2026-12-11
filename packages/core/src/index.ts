@@ -81,6 +81,7 @@ export {
   type RangeMethod,
   type RampName,
 } from './map/thematic.js';
+export { SCALE_PRESETS, hasScaleRange, inScaleRange, normalizeScaleRange, roundScale, scaleForZoom, zoomForScale, zoomRangeFor, type ScaleRange } from './map/scale.js';
 export { ContinueLineTool, continuedGeometry } from './tools/continue-line.js';
 export { SplitLineTool } from './tools/split-line.js';
 export { TransformTool, transformGeometry2D, type TransformMode } from './tools/transform.js';

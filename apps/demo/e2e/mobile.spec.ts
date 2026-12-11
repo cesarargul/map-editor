@@ -1595,3 +1595,86 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
   await expect(photos.locator('.thumb img')).toHaveCount(5);
   expect(await page.evaluate(() => window.editor.getPhotoSettings())).toEqual({ maxSize: 0, format: 'jpeg', quality: 0.92 });
 });
+
+test('móvil: visibilidad por escala de una capa y de sus etiquetas', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.evaluate(() => window.editor.zoomToLayer(window.editor.getLayers()[0]!.id));
+  await page.waitForFunction(() => !window.editor.map.isMoving());
+  const drawn = (kind = 'line') =>
+    page.evaluate(async (kind) => {
+      await new Promise((r) => (window.editor.map.loaded() ? r(null) : window.editor.map.once('idle', r)));
+      const id = `me-${window.editor.getLayers()[0]!.id}-${kind}`;
+      return window.editor.map.queryRenderedFeatures({ layers: [id] }).length;
+    }, kind);
+  await expect.poll(() => drawn()).toBeGreaterThan(0);
+  const scale = await page.evaluate(() => window.editor.getScale());
+
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  await panel.locator('button.symbol').tap();
+  await panel.locator('summary', { hasText: 'Visibilidad por escala' }).tap();
+  const status = panel.locator('details.scale p.status').first();
+  await expect(status).toContainText('la capa se ve');
+
+  // Más alejada: la mitad de la escala actual → la capa se oculta y la lista lo indica
+  const far = panel.locator('input.minScale');
+  await far.fill(`1:${Math.round(scale / 2)}`);
+  await far.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.editor.getLayers()[0]!.style.minScale)).toBe(Math.round(scale / 2));
+  await expect(status).toContainText('la capa no se ve');
+  await expect.poll(() => drawn()).toBe(0);
+  const badge = panel.locator('button.out-of-scale');
+  await expect(badge).toBeVisible();
+  // El panel no se desborda a lo ancho en el móvil
+  expect(await panel.locator('.style').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+
+  // Ir a verla: se acerca hasta su escala
+  await badge.tap();
+  await expect(badge).toHaveCount(0, { timeout: 5_000 });
+  await expect.poll(() => drawn()).toBeGreaterThan(0);
+  await expect(status).toContainText('la capa se ve');
+
+  // Más cercana con «Actual» → se oculta al acercarse más; vacío = sin límite
+  await panel.locator('details.scale button.use-current').nth(1).tap();
+  const closest = await page.evaluate(() => window.editor.getLayers()[0]!.style.maxScale!);
+  expect(closest).toBeGreaterThan(0);
+  await page.evaluate((s) => window.editor.zoomToScale(s / 3), closest);
+  await expect(badge).toBeVisible();
+  await expect.poll(() => drawn()).toBe(0);
+  await panel.locator('input.maxScale').fill('');
+  await panel.locator('input.maxScale').press('Enter');
+  await expect(badge).toHaveCount(0);
+  await expect.poll(() => drawn()).toBeGreaterThan(0);
+  await far.fill('');
+  await far.press('Enter');
+  expect(await page.evaluate(() => window.editor.getLayers()[0]!.style)).not.toHaveProperty('minScale', expect.any(Number));
+
+  // Etiquetas solo de cerca: la capa se ve, pero las etiquetas no
+  await panel.getByRole('tab', { name: 'Etiquetas' }).tap();
+  await panel.locator('select[aria-label="Insertar campo…"]').selectOption('material');
+  await expect.poll(() => drawn('label-line'), { timeout: 10_000 }).toBeGreaterThan(0);
+  const now = await page.evaluate(() => window.editor.getScale());
+  await panel.locator('summary', { hasText: 'Visibilidad de las etiquetas por escala' }).tap();
+  const labelFar = panel.locator('details.scale input.minScale');
+  await labelFar.fill(String(Math.round(now / 4)));
+  await labelFar.press('Enter');
+  await expect(panel.locator('details.scale p.status').first()).toContainText('las etiquetas no se ven');
+  expect(await page.evaluate(() => window.editor.getLayers()[0]!.style.label?.minScale)).toBe(Math.round(now / 4));
+  await expect.poll(() => drawn('label-line')).toBe(0);
+  expect(await drawn()).toBeGreaterThan(0);
+  await expect(panel.locator('button.out-of-scale')).toHaveCount(0);
+  // Acercarse sobre una tubería
+  await page.evaluate((s) => {
+    const ed = window.editor;
+    const f = ed.store.getFeatures(ed.getLayers()[0]!.id)[0]!;
+    const c = (f.geometry as { coordinates: number[][] }).coordinates;
+    const mid = c[Math.floor(c.length / 2)]!;
+    ed.map.jumpTo({ center: [mid[0]!, mid[1]!] });
+    ed.zoomToScale(s);
+  }, Math.round(now / 5));
+  await expect(panel.locator('details.scale p.status').first()).toContainText('las etiquetas se ven');
+  await expect.poll(() => drawn('label-line'), { timeout: 10_000 }).toBeGreaterThan(0);
+});
