@@ -16,12 +16,21 @@ import {
   SUPPORTED_EXTENSIONS,
   IMAGE_EXTENSIONS,
   getLocale,
+  hasScaleRange,
+  inScaleRange,
+  parseScale,
+  roundScale,
+  SCALE_PRESETS,
   t as coreT,
+  type ScaleRange,
 } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t, type UiKey } from '../i18n/index.js';
+
+/** Escala para mostrar: «1:4 500» con separador de miles del idioma. */
+const scaleText = (scale: number) => formatNumber(roundScale(scale));
 
 /** Texto comparable: minúsculas y sin tildes (para filtrar «via» y encontrar «Vía»). */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -158,6 +167,41 @@ export class MeLayerPanel extends EditorConsumer {
       }
       .name input {
         width: 100%;
+      }
+      /* Capa fuera de su rango de escalas: atenuada, con un botón para ir a verla */
+      li.out-of-scale .name {
+        color: var(--me-fg-muted);
+      }
+      li.out-of-scale button.symbol {
+        opacity: 0.55;
+      }
+      button.out-of-scale {
+        display: inline-block;
+        margin-top: 4px;
+        padding: 4px 10px;
+        min-height: 0;
+        font-size: 12px;
+        border-radius: 12px;
+        border: 1px dashed var(--me-fg-muted);
+        background: none;
+        color: var(--me-fg);
+      }
+      .style .scale-input {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        min-width: 0;
+        color: var(--me-fg-muted);
+      }
+      .style .scale-input input {
+        flex: 1 1 auto;
+        min-width: 0;
+        width: 100%;
+        font-size: 16px;
+        font-variant-numeric: tabular-nums;
+      }
+      .style .use-current {
+        padding: 4px 8px;
       }
       .name small {
         display: block;
@@ -497,7 +541,7 @@ export class MeLayerPanel extends EditorConsumer {
     this.styleTab = 'style';
     this.creating = false;
     this.filter = '';
-    this.watch = ['raster-layers-changed', 'layers-changed', 'active-layer-changed', 'features-changed'];
+    this.watch = ['raster-layers-changed', 'layers-changed', 'active-layer-changed', 'features-changed', 'scale-changed'];
   }
 
   override render() {
@@ -649,7 +693,9 @@ export class MeLayerPanel extends EditorConsumer {
     const ch = ed.store.changeSummary(l.id);
     const pending = ch.new + ch.modified + ch.deleted;
     const crs = l.source.crs + (l.source.crsGuessed ? ' (supuesto)' : '');
-    return html`<li class=${active ? 'active' : ''}>
+    const scale = ed.getScale();
+    const outOfScale = l.visible && !inScaleRange(l.style, scale);
+    return html`<li class="${active ? 'active' : ''} ${outOfScale ? 'out-of-scale' : ''}">
       <button class="icon" title=${t(l.visible ? 'layers.hide' : 'layers.show')} aria-label=${t(l.visible ? 'layers.hideLayer' : 'layers.showLayer')} @click=${() => ed.setLayerVisible(l.id, !l.visible)}>
         ${l.visible ? icons.eye : icons.eyeOff}
       </button>
@@ -684,6 +730,11 @@ export class MeLayerPanel extends EditorConsumer {
           ${ch.modified ? html`<span class="badge modified" title=${t('layers.badge.modified')}>~${ch.modified}</span>` : nothing}
           ${ch.deleted ? html`<span class="badge deleted" title=${t('layers.badge.deleted')}>−${ch.deleted}</span>` : nothing}
         </small>
+        ${outOfScale
+          ? html`<button class="out-of-scale" title=${t('layers.outOfScale.title', { scale: scaleText(scale) })} @click=${(e: Event) => (e.stopPropagation(), this.zoomIntoScale(l.style, scale))}>
+              ${t('layers.outOfScale')}
+            </button>`
+          : nothing}
       </div>
       <div class="actions">
         <button title=${t('layers.up')} aria-label=${t('layers.upLayer')} ?disabled=${top} @click=${() => this.move(l.id, 1)}>${icons.up}</button>
@@ -794,7 +845,66 @@ export class MeLayerPanel extends EditorConsumer {
         ? html`${range(t('style.pointSize'), st.pointRadius * 2, 2, 40, 1, px, (d) => set({ pointRadius: d / 2 }))}
           ${color(t('style.pointStroke'), st.pointStrokeColor, (pointStrokeColor) => set({ pointStrokeColor }))}
           ${range(t('style.pointStrokeWidth'), st.pointStrokeWidth, 0, 6, 0.5, px, (pointStrokeWidth) => set({ pointStrokeWidth }))}`
-        : nothing}`;
+        : nothing}
+      ${this.renderScaleRange(l, 'layer')}`;
+  }
+
+  /**
+   * Visibilidad por escala de la capa o de sus etiquetas: escala más alejada y más cercana (1:N, vacío
+   * = sin límite), cada una con un botón para tomar la escala actual del mapa.
+   */
+  private renderScaleRange(l: LayerInfo, target: 'layer' | 'labels') {
+    const ed = this.editor!;
+    const range: ScaleRange = (target === 'layer' ? l.style : l.style.label) ?? {};
+    const scale = ed.getScale();
+    const shown = ed.isLayerInScale(l.id, target);
+    const apply = (patch: ScaleRange) => {
+      try {
+        ed.setLayerScaleRange(l.id, { minScale: range.minScale, maxScale: range.maxScale, ...patch }, target);
+      } catch (err) {
+        ed.message('error', err instanceof Error ? err.message : String(err));
+      }
+    };
+    const row = (key: 'minScale' | 'maxScale') => {
+      const label = t(key === 'minScale' ? 'style.scale.min' : 'style.scale.max');
+      const v = range[key];
+      return html`<span>${label}</span>
+        <span class="scale-input"
+          >1:<input
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            list="scale-presets"
+            class=${key}
+            aria-label=${t('style.scale.input', { limit: label })}
+            placeholder=${t('style.scale.none')}
+            .value=${live(v ? formatNumber(v) : '')}
+            @change=${(e: Event) => {
+              const n = parseScale((e.target as HTMLInputElement).value);
+              apply({ [key]: n });
+              (e.target as HTMLInputElement).value = n ? formatNumber(n) : '';
+            }}
+        /></span>
+        <button class="outline use-current" title=${t('style.scale.useCurrent.title', { scale: scaleText(scale) })} @click=${() => apply({ [key]: roundScale(scale) })}>${t('style.scale.useCurrent')}</button>`;
+    };
+    return html`<details class="wide group scale" ?open=${hasScaleRange(range)}>
+      <summary>${t(target === 'layer' ? 'style.scale' : 'style.scale.labels')}</summary>
+      <div class="grid">
+        <p class="wide status ${shown ? '' : 'error'}" aria-live="polite">
+          ${t('style.scale.now', { scale: scaleText(scale) })} · ${t(shown ? (target === 'layer' ? 'style.scale.visible' : 'style.scale.labelsVisible') : target === 'layer' ? 'style.scale.hidden' : 'style.scale.labelsHidden')}
+        </p>
+        ${row('minScale')} ${row('maxScale')}
+        <datalist id="scale-presets">${SCALE_PRESETS.map((p) => html`<option value=${formatNumber(p)}></option>`)}</datalist>
+        <p class="wide status">${t(target === 'layer' ? 'style.scale.hint' : 'style.scale.labelsHint')}</p>
+      </div>
+    </details>`;
+  }
+
+  /** Acerca o aleja el mapa hasta la escala más próxima a la que se ve la capa. */
+  private zoomIntoScale(range: ScaleRange, scale: number) {
+    const ed = this.editor!;
+    if (range.minScale && scale > range.minScale) ed.zoomToScale(range.minScale * 0.98);
+    else if (range.maxScale && scale < range.maxScale) ed.zoomToScale(range.maxScale * 1.02);
   }
 
   /** Pestaña de etiquetas: texto (plantilla con campos y funciones), fuente, halo y colocación. */
@@ -943,6 +1053,7 @@ export class MeLayerPanel extends EditorConsumer {
                 </button>
               </div>
             </details>
+            ${this.renderScaleRange(l, 'labels')}
             <button class="outline remove-label" @click=${() => ed.setLayerLabel(l.id, null)}>${t('style.label.remove')}</button>`
         : nothing}`;
   }

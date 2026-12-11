@@ -27,6 +27,8 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Layer styles** by geometry type: colour, width, dash, opacity and point size.
 - **Colour by attribute**: by category (one colour per value) or by numeric range, with a legend.
 - **Labels** composed from fields and text functions, with font, bold, italic, halo and placement options.
+- **Scale-dependent visibility** for layers and their labels (show a layer or its labels only between two scales).
+- **Map scale** always visible (1:N); on desktop it can be typed and **locked** so you work at a fixed scale.
 - **Processing toolbox** with about 85 tools modelled on QGIS, with their options: geoprocessing (buffer, clip, difference, intersection, union, dissolve…), geometry tools, spatial joins and analysis, selection by location or attribute, grids and random points, and layer management, over whole layers or the selection.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
@@ -63,7 +65,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d gps`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d gps scale`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -461,6 +463,27 @@ The rest of the options are grouped:
   - **Show all, even if they overlap**. Otherwise, labels that would overlap are hidden.
 
 Labels always stay above all layers.
+
+### Map scale and scale lock
+
+The current map scale (1:N) is always shown: on desktop at the bottom, next to the status bar, and on a phone below the buttons on the right of the map. It updates while you zoom.
+
+On desktop you can also type a scale (`5000`, `1:5000` or `1:5.000`) or pick one of the suggested values, and the map zooms to it. The **padlock** next to it locks the scale: zooming in or out is disabled (mouse wheel, pinch, the + and − buttons, the keyboard and zooming to a layer), and you can only pan. This keeps work at the intended scale, without zooming in further than needed or capturing more detail than required. Typing another scale while locked locks the new one; click the padlock again to unlock. The lock is only offered on desktop.
+
+From code: `editor.setScaleLock(5000)` (or `true` for the current scale, `null` to unlock) and `editor.getScaleLock()`; the `scale-changed` event carries `{ scale, locked }`.
+
+### Scale-dependent visibility
+
+Both tabs of the style editor end with a **Scale-dependent visibility** section, for the layer and for its labels. It shows the current map scale and whether the layer (or its labels) is shown at it.
+
+- **Farthest** (1:N): when you zoom out beyond this scale the layer is hidden. For example, with 1:50,000 the layer disappears at 1:100,000.
+- **Closest** (1:N): when you zoom in beyond this scale the layer is hidden.
+- Type a scale as `5000`, `1:5000` or `1:5.000`, pick one of the suggested values, or tap **Current** to use the scale the map is at. Leave it empty for no limit.
+- Labels are never shown where their layer is hidden; a typical use is showing labels only up close (farthest 1:5,000).
+- A layer hidden by its scale range is dimmed in the list with an **Out of scale: go to it** button, which zooms in or out until it shows.
+- Hidden layers cannot be selected by tapping on the map, and snapping to visible layers only ignores them. Editing, the table and processing tools still work on them.
+
+The scale is the screen scale at 96 pixels per inch, measured at the centre of the map (like QGIS); in Web Mercator the same zoom level is a different scale at each latitude, and the editor takes that into account. The limits are saved with the session. From code: `editor.setLayerScaleRange(id, { minScale: 50000, maxScale: 500 })` (add `'labels'` as the third argument for the labels), `editor.getScale()`, `editor.zoomToScale(5000)`, `editor.isLayerInScale(id)` and the `scale-changed` event; the helpers `scaleForZoom(zoom, lat)` and `zoomForScale(scale, lat)` convert between both.
 
 From code: `editor.setLayerLabel(id, { text: '{UPPER(name)} ({code})', font: 'serif', bold: true, position: 'top' })` changes only the options given, and `null` removes the labels. `evaluateLabel(text, properties)` returns the text of a feature and `labelTemplateError(text)` reports syntax errors.
 

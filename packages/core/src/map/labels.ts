@@ -58,6 +58,10 @@ export interface LabelStyle {
   linePlacement: LabelLinePlacement;
   /** Distancia entre repeticiones a lo largo de una línea (px). */
   lineSpacing: number;
+  /** Escala más alejada a la que se ven las etiquetas (denominador; sin definir, sin límite). */
+  minScale?: number;
+  /** Escala más cercana a la que se ven las etiquetas (denominador; sin definir, sin límite). */
+  maxScale?: number;
 }
 
 export const DEFAULT_LABEL: LabelStyle = {

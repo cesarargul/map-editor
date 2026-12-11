@@ -5,6 +5,7 @@ import type { EditorFeature, LayerInfo, LayerStyle, LineDash } from '../types.js
 import { LABEL_FONTS, labelLayers, type LabelFont } from './labels.js';
 import type { RasterLayerInfo } from '../wms/source.js';
 import { thematicExpression } from './thematic.js';
+import { zoomRangeFor, type ScaleRange } from './scale.js';
 
 export const OVERLAY_SOURCE = 'me-overlay';
 export const ISSUES_SOURCE = 'me-issues';
@@ -81,6 +82,8 @@ export function layerPaint(base: LayerStyle, dim = 1) {
 }
 
 /** Quita las propiedades sin valor (MapLibre no las admite al crear la capa). */
+const hasRange = (r: ScaleRange | undefined) => !!r && (!!r.minScale || !!r.maxScale);
+
 const defined = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 export function toRenderFeature(f: Readonly<EditorFeature>): Feature {
@@ -121,6 +124,7 @@ export class Renderer {
       for (const [prop, value] of Object.entries(st[key].layout)) map.setLayoutProperty(id, prop as Parameters<MlMap['setLayoutProperty']>[1], value as never);
       for (const [prop, value] of Object.entries(st[key].paint)) map.setPaintProperty(id, prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
     }
+    this.applyScaleRange(layer);
     this.raiseLabels();
   }
 
@@ -349,6 +353,31 @@ export class Renderer {
       for (const [prop, value] of Object.entries(paint[key])) map.setPaintProperty(ids[key], prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
     }
     this.ensureLabels(layer);
+  }
+
+  /**
+   * Visibilidad por escala: rango de zoom de las capas de MapLibre de la capa (el de la capa) y de sus
+   * etiquetas (el más restrictivo de la capa y las etiquetas), para la latitud del centro del mapa.
+   */
+  private applyScaleRange(layer: LayerInfo): void {
+    const lat = this.map.getCenter().lat;
+    const st = layer.style;
+    const layerRange = zoomRangeFor(st, lat);
+    const labelRange = zoomRangeFor(st.label, lat);
+    const labels: [number, number] = [Math.max(layerRange[0], labelRange[0]), Math.min(layerRange[1], labelRange[1])];
+    if (labels[1] < labels[0]) labels[1] = labels[0];
+    const set = (id: string, [min, max]: [number, number]) => {
+      const l = this.map.getLayer(id);
+      if (!l || ((l.minzoom ?? 0) === min && (l.maxzoom ?? 24) === max)) return;
+      this.map.setLayerZoomRange(id, min, max);
+    };
+    for (const id of Object.values(renderLayerIds(layer.id))) set(id, layerRange);
+    for (const id of Object.values(labelLayerIds(layer.id))) set(id, labels);
+  }
+
+  /** Recalcula la visibilidad por escala (al mover el mapa cambia la latitud y con ella el zoom de cada escala). */
+  applyScaleRanges(): void {
+    for (const layer of this.store.getLayers()) if (hasRange(layer.style) || hasRange(layer.style.label)) this.applyScaleRange(layer);
   }
 
   /** Reordena las capas de MapLibre según el orden del almacén (la primera, abajo). */

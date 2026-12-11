@@ -760,6 +760,7 @@ export const en: Record<keyof typeof es, Message> = {
   "core.service.status": "The service responded {status}",
   "core.service.unreachable": "Could not connect to the service. If it exists, it probably does not allow access from the browser (CORS): configure a proxy.",
   "core.session.restored": "Previous session restored.",
+  "core.scale.noLabels": "The layer has no labels",
   "core.session.saveFailed": "The session could not be saved: {error}",
   "core.snap.off": "Snapping off",
   "core.snap.on": "Snapping on",

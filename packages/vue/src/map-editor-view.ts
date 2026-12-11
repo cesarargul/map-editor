@@ -25,8 +25,8 @@ export const MapEditorView = defineComponent({
     /** Clave del autoguardado: una por pantalla o proyecto. */
     storageKey: { type: String, default: 'default' },
     autosave: { type: Boolean, default: true },
-    /** Partes de la interfaz: `toolbar layers attributes table basemaps status search view3d gps`. */
-    ui: { type: String, default: 'toolbar layers attributes table basemaps status search view3d gps' },
+    /** Partes de la interfaz: `toolbar layers attributes table basemaps status search view3d gps scale`. */
+    ui: { type: String, default: 'toolbar layers attributes table basemaps status search view3d gps scale' },
     snapping: Object as PropType<Partial<SnapConfig>>,
     /** Tolerancias XY/Z y reglas de la validación de geometrías. */
     validation: Object as PropType<Partial<ValidationConfig>>,
