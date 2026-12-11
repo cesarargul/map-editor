@@ -57,8 +57,8 @@ export class MapEditorComponent implements OnInit, OnDestroy {
   /** Clave del autoguardado (una por pantalla/proyecto). Solo se lee al iniciar. */
   readonly storageKey = input<string>('default');
   readonly autosave = input<boolean>(true);
-  /** Partes de la interfaz: toolbar layers attributes table basemaps status search view3d gps (reactivo). */
-  readonly ui = input<string>('toolbar layers attributes table basemaps status search view3d gps');
+  /** Partes de la interfaz: toolbar layers attributes table basemaps status search view3d gps scale (reactivo). */
+  readonly ui = input<string>('toolbar layers attributes table basemaps status search view3d gps scale');
   /** Configuración de snapping (reactiva). */
   readonly snapping = input<Partial<SnapConfig>>();
   /** Tolerancias XY/Z y reglas de la validación (reactiva). */

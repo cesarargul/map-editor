@@ -737,6 +737,13 @@ export const es = {
   "style.label.letterSpacing": "Espacio entre letras",
   "style.label.allowOverlap": "Mostrar todas aunque se solapen",
   "style.label.placement.reset": "Restablecer posición",
+  // Escala del mapa
+  "scale.title": "Escala del mapa (a 96 píxeles por pulgada, en el centro)",
+  "scale.current": "Escala actual 1:{scale}",
+  "scale.input": "Escala del mapa: escribe o elige una",
+  "scale.lock": "Bloquear la escala: no se podrá acercar ni alejar, solo desplazarse",
+  "scale.unlock": "Escala bloqueada a 1:{scale}. Haz clic para desbloquearla",
+  "scale.lockLabel": "Bloquear la escala",
   "style.label.remove": "Quitar etiquetas",
   "style.scale": "Visibilidad por escala",
   "style.scale.labels": "Visibilidad de las etiquetas por escala",

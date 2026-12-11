@@ -82,3 +82,10 @@ export function roundScale(scale: number): number {
   const p = 10 ** (Math.floor(Math.log10(scale)) - 1);
   return Math.round(scale / p) * p;
 }
+
+/** Denominador de una escala escrita («1:5.000», «5000», «1/25 000»); vacía o no válida, `undefined`. */
+export function parseScale(text: string): number | undefined {
+  const digits = text.replace(/^\s*1\s*[:/]/, '').replace(/[^0-9]/g, '');
+  const n = Number(digits);
+  return digits && n > 0 ? n : undefined;
+}

@@ -15,11 +15,12 @@ import { DEFAULT_CATALOG_URL, MeCatalogDialog } from './components/catalog.js';
 import { MeSearch } from './components/search.js';
 import { MeView3D } from './components/view3d.js';
 import { MeGps } from './components/gps.js';
+import { MeScale } from './components/scale.js';
 import { MeFeaturePhotos } from './components/photos.js';
 import { MeProcessingDialog } from './components/processing.js';
 import { MapEditorElement } from './map-editor-element.js';
 
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D, MeGps, MeFeaturePhotos, MeProcessingDialog };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D, MeGps, MeScale, MeFeaturePhotos, MeProcessingDialog };
 export type { OpenServiceDetail } from './components/catalog.js';
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
@@ -30,6 +31,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-search': MeSearch,
   'me-view3d': MeView3D,
   'me-gps': MeGps,
+  'me-scale': MeScale,
   'me-feature-photos': MeFeaturePhotos,
   'me-layer-panel': MeLayerPanel,
   'me-attribute-panel': MeAttributePanel,
@@ -87,6 +89,7 @@ declare global {
     'me-search': MeSearch;
     'me-view3d': MeView3D;
     'me-gps': MeGps;
+    'me-scale': MeScale;
     'me-feature-photos': MeFeaturePhotos;
     'me-processing-dialog': MeProcessingDialog;
   }

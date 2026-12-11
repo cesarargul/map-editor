@@ -2302,3 +2302,56 @@ test('Información: si el servicio rechaza el formato (ArcGIS), prueba otro y lo
   await expect(panel.locator('section[data-layer]')).toContainText('Autovía A-6');
   expect(formats).toEqual(['application/json']);
 });
+
+test('Escala del mapa: se muestra, se escribe y se bloquea (rueda, botones e ir a la capa)', async ({ page }) => {
+  await ready(page);
+  await page.click('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  const scaleBox = page.locator('me-scale');
+  const input = scaleBox.locator('input');
+  const lock = scaleBox.locator('button.lock');
+  const scale = () => page.evaluate(() => window.editor.getScale());
+  const settled = () => page.waitForFunction(() => !window.editor.map.isMoving());
+
+  // Escribir una escala: el mapa va a ella y el cuadro la muestra
+  await input.fill('1:2.000');
+  await input.press('Enter');
+  await settled();
+  await expect.poll(scale).toBeCloseTo(2000, -1);
+  await expect(input).toHaveValue(/^2[.  ]?000$/);
+
+  // Bloquear: la rueda y los botones de zoom no la cambian; «ir a la capa» solo centra
+  await lock.click();
+  await expect(lock).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.editor.getScaleLock())).toBe(2000);
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -800);
+  await page.waitForTimeout(500);
+  await settled();
+  expect(await scale()).toBeCloseTo(2000, 0);
+  await expect(page.locator('.maplibregl-ctrl-zoom-in')).toBeDisabled();
+  await page.evaluate(() => window.editor.zoomToLayer(window.editor.getLayers()[0]!.id));
+  await page.waitForTimeout(800);
+  await settled();
+  expect(await scale()).toBeCloseTo(2000, 0);
+  // Al desplazarse se mantiene
+  await page.evaluate(() => window.editor.map.panBy([0, -300], { duration: 0 }));
+  await settled();
+  expect(await scale()).toBeCloseTo(2000, 0);
+  // Con la escala bloqueada, escribir otra la bloquea en la nueva
+  await input.fill('5000');
+  await input.press('Enter');
+  await settled();
+  expect(await page.evaluate(() => window.editor.getScaleLock())).toBe(5000);
+  expect(await scale()).toBeCloseTo(5000, 0);
+
+  // Desbloquear: vuelve a acercarse con la rueda
+  await lock.click();
+  await expect(lock).toHaveAttribute('aria-pressed', 'false');
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -800);
+  await page.waitForTimeout(500);
+  await settled();
+  expect(await scale()).toBeLessThan(4000);
+  await expect(input).not.toHaveValue(/^5[.  ]?000$/);
+});

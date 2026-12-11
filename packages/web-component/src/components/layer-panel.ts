@@ -18,6 +18,7 @@ import {
   getLocale,
   hasScaleRange,
   inScaleRange,
+  parseScale,
   roundScale,
   SCALE_PRESETS,
   t as coreT,
@@ -30,13 +31,6 @@ import { t, type UiKey } from '../i18n/index.js';
 
 /** Escala para mostrar: «1:4 500» con separador de miles del idioma. */
 const scaleText = (scale: number) => formatNumber(roundScale(scale));
-
-/** Denominador de una escala escrita («1:5.000», «5000», «1/25 000»); vacío o no válido, `undefined` (sin límite). */
-function parseScale(text: string): number | undefined {
-  const digits = text.replace(/^\s*1\s*[:/]/, '').replace(/[^0-9]/g, '');
-  const n = Number(digits);
-  return digits && n > 0 ? n : undefined;
-}
 
 /** Texto comparable: minúsculas y sin tildes (para filtrar «via» y encontrar «Vía»). */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

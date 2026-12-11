@@ -48,7 +48,7 @@ import { MoveTool } from './tools/move.js';
 import { SelectTool, samePath, sameRef } from './tools/select.js';
 import type { EditState, Tool, ToolContext, ToolId, ToolPointerEvent } from './tools/tool.js';
 import { LABEL_FONTS, normalizeLabel, type LabelFont, type LabelStyle } from './map/labels.js';
-import { inScaleRange, normalizeScaleRange, scaleForZoom, zoomForScale, type ScaleRange } from './map/scale.js';
+import { inScaleRange, normalizeScaleRange, roundScale, scaleForZoom, zoomForScale, type ScaleRange } from './map/scale.js';
 import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
 import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
@@ -239,8 +239,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'feature-drawn': FeatureRef & { gps: boolean };
   /** Han cambiado la resolución o el formato de las fotos nuevas. */
   'photo-settings-changed': PhotoSettings;
-  /** Ha cambiado la escala del mapa (al terminar de moverlo; denominador, sin redondear). */
-  'scale-changed': { scale: number };
+  /** Ha cambiado la escala del mapa (al terminar de moverlo; denominador, sin redondear) o su bloqueo (`locked`: escala bloqueada o `null`). */
+  'scale-changed': { scale: number; locked: number | null };
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
@@ -532,10 +532,55 @@ export class MapEditor {
     return scaleForZoom(this.map.getZoom(), this.map.getCenter().lat);
   }
 
-  /** Lleva el mapa a esa escala (sin mover el centro). */
+  /** Lleva el mapa a esa escala (sin mover el centro). Con la escala bloqueada, la bloquea en la nueva. */
   zoomToScale(scale: number): void {
     if (!(scale > 0)) return;
+    if (this.scaleLock !== null) return this.setScaleLock(scale);
     this.map.easeTo({ zoom: zoomForScale(scale, this.map.getCenter().lat), duration: 400 });
+  }
+
+  /** Escala bloqueada (denominador) o `null`. */
+  private scaleLock: number | null = null;
+  /** Límites de zoom del mapa antes de bloquear la escala. */
+  private zoomLimits: [number, number] | null = null;
+
+  /** Escala bloqueada (denominador) o `null` si se puede acercar y alejar libremente. */
+  getScaleLock(): number | null {
+    return this.scaleLock;
+  }
+
+  /**
+   * Bloquea la escala del mapa (`null` la desbloquea): no se puede acercar ni alejar (rueda, pellizco,
+   * botones, teclado ni «ir a la capa»), solo desplazarse. Sirve para trabajar a una escala concreta
+   * sin tomar más detalle del necesario. `true` bloquea la escala actual (redondeada).
+   */
+  setScaleLock(scale: number | true | null): void {
+    const value = scale === true ? roundScale(this.getScale()) : scale !== null && scale > 0 ? Math.round(scale) : null;
+    if (value === this.scaleLock) return;
+    if (value !== null && !this.zoomLimits) this.zoomLimits = [this.map.getMinZoom(), this.map.getMaxZoom()];
+    this.scaleLock = value;
+    if (value === null) {
+      const [min, max] = this.zoomLimits ?? [0, 22];
+      this.zoomLimits = null;
+      this.map.setMinZoom(min);
+      this.map.setMaxZoom(max);
+    } else this.applyScaleLock();
+    this.emitScale();
+  }
+
+  /** Fija el zoom a la escala bloqueada en la latitud actual (al desplazarse hacia el norte o el sur cambia). */
+  private applyScaleLock(): void {
+    if (this.scaleLock === null) return;
+    const z = Math.max(0, Math.min(24, zoomForScale(this.scaleLock, this.map.getCenter().lat)));
+    if (Math.abs(this.map.getMinZoom() - z) < 1e-6 && Math.abs(this.map.getMaxZoom() - z) < 1e-6) return;
+    this.map.setMinZoom(0);
+    this.map.setMaxZoom(z);
+    this.map.setMinZoom(z);
+  }
+
+  private emitScale(): void {
+    this.lastScale = this.getScale();
+    this.events.emit('scale-changed', { scale: this.lastScale, locked: this.scaleLock });
   }
 
   /**
@@ -568,11 +613,11 @@ export class MapEditor {
   private bindScale(): void {
     this.lastScale = this.getScale();
     const onMoveEnd = () => {
+      this.applyScaleLock();
       this.renderer.applyScaleRanges();
       const scale = this.getScale();
       if (Math.abs(scale - this.lastScale) / this.lastScale < 1e-4) return;
-      this.lastScale = scale;
-      this.events.emit('scale-changed', { scale });
+      this.emitScale();
     };
     this.map.on('moveend', onMoveEnd);
     this.disposers.push(() => this.map.off('moveend', onMoveEnd));

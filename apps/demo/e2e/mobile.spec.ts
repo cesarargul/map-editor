@@ -1611,6 +1611,11 @@ test('móvil: visibilidad por escala de una capa y de sus etiquetas', async ({ p
     }, kind);
   await expect.poll(() => drawn()).toBeGreaterThan(0);
   const scale = await page.evaluate(() => window.editor.getScale());
+  // En el móvil la escala se ve (sin candado: el bloqueo es solo de escritorio)
+  const shown = page.locator('me-scale .scale');
+  await expect(shown).toBeVisible();
+  await expect(shown).toHaveText(/^1:[\d.\u00a0 ]+$/);
+  await expect(page.locator('me-scale button.lock')).toHaveCount(0);
 
   await page.locator('map-editor button[aria-label="Paneles"]').tap();
   const panel = page.locator('me-layer-panel');

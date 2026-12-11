@@ -738,6 +738,13 @@ export const en: Record<keyof typeof es, Message> = {
   "style.label.letterSpacing": "Letter spacing",
   "style.label.allowOverlap": "Show all, even if they overlap",
   "style.label.placement.reset": "Reset position",
+  // Map scale
+  "scale.title": "Map scale (at 96 pixels per inch, at the centre)",
+  "scale.current": "Current scale 1:{scale}",
+  "scale.input": "Map scale: type or pick one",
+  "scale.lock": "Lock the scale: zooming in or out is disabled, only panning",
+  "scale.unlock": "Scale locked at 1:{scale}. Click to unlock it",
+  "scale.lockLabel": "Lock the scale",
   "style.label.remove": "Remove labels",
   "style.scale": "Scale-dependent visibility",
   "style.scale.labels": "Scale-dependent label visibility",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasScaleRange, inScaleRange, normalizeScaleRange, roundScale, scaleForZoom, zoomForScale, zoomRangeFor } from '../src/map/scale.js';
+import { hasScaleRange, inScaleRange, normalizeScaleRange, parseScale, roundScale, scaleForZoom, zoomForScale, zoomRangeFor } from '../src/map/scale.js';
 
 describe('escala del mapa', () => {
   it('escala y zoom son inversos y dependen de la latitud', () => {
@@ -46,5 +46,13 @@ describe('escala del mapa', () => {
     expect(roundScale(123456)).toBe(120000);
     expect(roundScale(487)).toBe(490);
     expect(roundScale(0)).toBe(0);
+  });
+
+  it('lee escalas escritas de varias formas', () => {
+    expect(parseScale('1:5.000')).toBe(5000);
+    expect(parseScale('25 000')).toBe(25000);
+    expect(parseScale('1/50,000')).toBe(50000);
+    expect(parseScale('')).toBeUndefined();
+    expect(parseScale('0')).toBeUndefined();
   });
 });
