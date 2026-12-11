@@ -18,7 +18,8 @@ test('móvil: se ve el aviso de carga al abrir ficheros desde el panel y al recu
   await page.locator('me-layer-panel input[type=file]').setInputFiles(new URL('../public/samples/red_abastecimiento.geojson', import.meta.url).pathname);
   await expect(busy).toBeVisible();
   await expect(busy).toContainText('Leyendo ficheros');
-  await expect(busy).toBeHidden();
+  // La primera carga en un runner de CI en frío puede pasar de los 5 s por defecto
+  await expect(busy).toBeHidden({ timeout: 20_000 });
   await expect(page.locator('me-layer-panel li')).toHaveCount(1);
 
   // Recuperar la sesión guardada tras recargar
@@ -28,7 +29,7 @@ test('móvil: se ve el aviso de carga al abrir ficheros desde el panel y al recu
   await page.locator('map-editor .banner button.primary').tap();
   await expect(busy).toBeVisible();
   await expect(busy).toContainText('Recuperando la sesión');
-  await expect(busy).toBeHidden();
+  await expect(busy).toBeHidden({ timeout: 20_000 });
 });
 
 test('móvil: tabla con muchos campos (scroll lateral y X visible) y nombres largos completos', async ({ page, context }) => {
