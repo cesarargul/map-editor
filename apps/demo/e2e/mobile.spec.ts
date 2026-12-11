@@ -884,6 +884,8 @@ test('móvil: copiar y pegar desde el menú en la misma capa', async ({ page }) 
   await page.locator('me-geometry-menu button[data-action="copy"]').tap();
   await menuButton.tap();
   const paste = page.locator('me-geometry-menu button[data-action="paste"]');
+  // El menú es largo: «Pegar» se alcanza desplazándolo
+  await paste.scrollIntoViewIfNeeded();
   await expect(paste).toBeInViewport();
   await paste.tap();
   await expect(page.locator('me-paste-dialog')).toHaveCount(0); // mismos campos: sin diálogo

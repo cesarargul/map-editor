@@ -345,8 +345,8 @@ test('las herramientas de dibujo solo aparecen si la capa activa es de ese tipo'
   // Sin capa activa tampoco
   await page.evaluate(() => window.editor.setActiveLayer(null));
   for (const l of ['Dibujar punto', 'Dibujar línea', 'Dibujar polígono']) await expect(draw(l)).toHaveCount(0);
-  // Rotar y Escalar actúan sobre la selección (de cualquier capa editable), no sobre la capa activa
-  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale', 'measure', 'info']);
+  // Rotar, Escalar y Simetría actúan sobre la selección (de cualquier capa editable), no sobre la capa activa
+  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale', 'measure', 'info', 'mirror']);
 });
 
 test('capa nueva enganchada a elementos 3D: pasa a 3D y el snap sobre lo dibujado devuelve Z', async ({ page }) => {
