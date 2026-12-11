@@ -940,7 +940,8 @@ test('menú Geometría: Invertir línea con motivos cuando no se puede, una sola
   await menuButton.click();
   await expect(menu).toBeVisible();
   const box = (await page.locator('map-editor #map').boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 80);
+  // (a un lado: abajo en el centro está la barra de acciones)
+  await page.mouse.click(box.x + 60, box.y + box.height - 140);
   await expect(menu).toHaveCount(0);
 });
 

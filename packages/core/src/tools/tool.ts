@@ -148,6 +148,10 @@ export interface EditState {
   constrainable: boolean;
   /** Datos que pide la herramienta (radio, ancho, copia…). */
   inputs: ToolInput[];
+  /** La entidad que se edita (seleccionar/vértices) tiene vértices que son nodos compartidos (topología). */
+  sharedVertices: boolean;
+  /** Los vértices compartidos se mueven juntos (si no, cada entidad se edita por separado). */
+  linkShared: boolean;
 }
 
 export interface Tool {

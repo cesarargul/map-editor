@@ -283,6 +283,7 @@ With **topological editing** on (the default; toggle it with `T` or in the *Topo
 - **Deleting** a shared vertex (Alt+click or *Delete vertex*) removes it from all of them; a feature that would be left with too few vertices keeps it, with a warning.
 - **Elevation:** only the position in plan is shared. Each vertex keeps its own Z, so lines crossing at different levels can share a node. A vertex that had the same Z as the one you drag follows it when it inherits a new Z by snapping.
 - Shared vertices are drawn with a purple outline when the feature is selected.
+- **Editing one feature on its own:** when the selected feature has shared vertices, the action bar shows *Move shared vertices together*. Untick it to move, insert or delete a vertex in that feature only (detaching it from its neighbours); tick it again to go back to joint editing. It only affects editing: the layer rules stay as they are. From code: `editor.setLinkSharedVertices(false)`.
 
 Which layers form nodes is set per layer in the *Topology* tab. By default each layer forms nodes only with itself. Tick a pair of layers to connect them (for example power lines with their poles), or untick a layer's whole row to leave it **without topology** (contour lines, boundaries, reference layers): you can still snap to it, but it never moves along. Rules are symmetric, and only editable and visible layers are changed. The rules travel with the snapping configuration:
 

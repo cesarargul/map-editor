@@ -223,7 +223,7 @@ test('móvil: dibujar con toques, terminar con botón, arrastrar y borrar vérti
     cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
   await touch('touchStart', v.x, v.y);
   for (let i = 1; i <= 6; i++) {
-    await touch('touchMove', v.x + i * 5, v.y + i * 8);
+    await touch('touchMove', v.x + i * 5, v.y - i * 8);
     await page.waitForTimeout(30);
   }
   await touch('touchEnd');
@@ -235,7 +235,7 @@ test('móvil: dibujar con toques, terminar con botón, arrastrar y borrar vérti
   await expect.poll(geom).not.toBe(v.before);
 
   // Tocar el vértice lo activa; en una línea de 2 vértices, borrarlo debe avisar en lugar de romperla
-  await page.touchscreen.tap(v.x + 30, v.y + 48);
+  await page.touchscreen.tap(v.x + 30, v.y - 48);
   await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
   await expect(page.locator('map-editor .toast', { hasText: 'muy pocos vértices' })).toBeVisible();
 });
@@ -1809,6 +1809,24 @@ test('móvil: topología (pestaña de reglas sin desbordar y «Borrar vértice»
     const q = window.editor.map.project(c);
     return { x: rect.left + q.x, y: rect.top + q.y };
   });
+  // Con «Mover juntos los vértices compartidos» desmarcado, el borrado solo afecta a la seleccionada
+  const link = page.locator('me-edit-actions input[data-input="linkShared"]');
+  await expect(link).toBeChecked();
+  const bar = page.locator('me-edit-actions .bar');
+  expect(await bar.evaluate((b) => b.getBoundingClientRect().right <= window.innerWidth + 1 && b.getBoundingClientRect().left >= -1)).toBe(true);
+  // Encima del panel de atributos, sin taparlo
+  const attrTop = await page.locator('me-attribute-panel').evaluate((a) => a.getBoundingClientRect().top);
+  expect(await bar.evaluate((b) => b.getBoundingClientRect().bottom)).toBeLessThanOrEqual(attrTop + 1);
+  await link.tap();
+  await expect(link).not.toBeChecked();
+  await page.touchscreen.tap(p.x, p.y);
+  await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
+  await expect.poll(counts).toEqual([5, 6]);
+  await page.evaluate(() => window.editor.undo());
+  await expect.poll(counts).toEqual([6, 6]);
+
+  await link.tap();
+  await expect(link).toBeChecked();
   await page.touchscreen.tap(p.x, p.y);
   await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
   await expect.poll(counts).toEqual([5, 5]);

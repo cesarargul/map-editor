@@ -121,6 +121,8 @@ export const en: Record<keyof typeof es, Message> = {
   "actions.operation": "Operation actions",
   "actions.vertex": "Vertex actions",
   "actions.deleteVertex": "Delete vertex",
+  "actions.linkShared": "Move shared vertices together",
+  "actions.linkShared.title": "Uncheck it to move a shared vertex in this feature only, detaching it from the others.",
   // Panel de capas
   "layers.title": "Layers",
   "layers.titleFiltered": "Layers ({shown} of {total})",

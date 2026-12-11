@@ -133,6 +133,37 @@ test('Topología: mover, insertar en la arista compartida y borrar un vértice c
   await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).length)).toEqual([6, 6]);
 });
 
+test('Topología: con «Mover juntos los vértices compartidos» desmarcado el vértice se separa y solo cambia una parcela', async ({ page }) => {
+  const [a] = await setup(page, [
+    {
+      name: 'Parcelas',
+      kind: 'Polygon',
+      features: [{ coords: [[[0, 0], [50, 0], [50, 50], [0, 50], [0, 0]]] }, { coords: [[[50, 0], [100, 0], [100, 50], [50, 50], [50, 0]]] }],
+    },
+  ]);
+  await selectAndWaitHandles(page, a!);
+  const link = page.locator('me-edit-actions input[data-input="linkShared"]');
+  await expect(link).toBeChecked();
+  await link.uncheck();
+  await expect.poll(() => page.evaluate(() => window.editor.getEditState().linkShared)).toBe(false);
+  // Las reglas no cambian: solo la edición
+  expect(await page.evaluate(() => window.editor.getTopologyConfig().enabled)).toBe(true);
+
+  // Punto medio de la arista compartida: el vértice nuevo solo va a la seleccionada
+  await drag(page, [50, 25], [45, 25]);
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).length)).toEqual([6, 5]);
+  // Vértice compartido: se separa
+  await selectAndWaitHandles(page, a!);
+  await drag(page, [50, 50], [60, 70]);
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).some((p) => p[0] === 60 && p[1] === 70))).toEqual([true, false]);
+
+  // Al volver a marcarlo, los nodos que siguen compartidos se mueven juntos otra vez
+  await link.check();
+  await selectAndWaitHandles(page, a!);
+  await drag(page, [50, 0], [50, -10]);
+  await expect.poll(async () => (await local(page, 'Parcelas')).map((f) => ring(f).some((p) => p[0] === 50 && p[1] === -10))).toEqual([true, true]);
+});
+
 test('Topología 3D: el nodo se mueve en planta y cada línea conserva su cota (o sigue la del vértice si era la misma)', async ({ page }) => {
   const [t1] = await setup(page, [
     {
