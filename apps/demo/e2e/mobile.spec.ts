@@ -1814,6 +1814,9 @@ test('móvil: topología (pestaña de reglas sin desbordar y «Borrar vértice»
   await expect(link).toBeChecked();
   const bar = page.locator('me-edit-actions .bar');
   expect(await bar.evaluate((b) => b.getBoundingClientRect().right <= window.innerWidth + 1 && b.getBoundingClientRect().left >= -1)).toBe(true);
+  // Encima del panel de atributos, sin taparlo
+  const attrTop = await page.locator('me-attribute-panel').evaluate((a) => a.getBoundingClientRect().top);
+  expect(await bar.evaluate((b) => b.getBoundingClientRect().bottom)).toBeLessThanOrEqual(attrTop + 1);
   await link.tap();
   await expect(link).not.toBeChecked();
   await page.touchscreen.tap(p.x, p.y);
