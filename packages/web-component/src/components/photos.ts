@@ -1,0 +1,325 @@
+import { css, html, nothing, type PropertyValues } from 'lit';
+import { photoName, type FeatureRef } from '@map-editor/core';
+import { EditorConsumer } from '../base.js';
+import { icons } from '../icons.js';
+import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
+
+/**
+ * Fotos de una entidad, dentro del panel de atributos: miniaturas, botones para hacer una foto con
+ * la cámara o elegirlas de la galería, y un visor a pantalla completa (anterior/siguiente, descargar
+ * y quitar).
+ */
+export class MeFeaturePhotos extends EditorConsumer {
+  static override properties = { ...EditorConsumer.properties, featureRef: { attribute: false }, urls: { state: true }, viewing: { state: true } };
+  declare featureRef: FeatureRef | null;
+  /** URL de cada foto (`null`: no está guardada en este navegador). */
+  declare urls: Map<string, string | null>;
+  /** Índice de la foto abierta en el visor. */
+  declare viewing: number | null;
+  private loadedKey = '';
+  private loadSeq = 0;
+
+  static override styles = [
+    theme,
+    controls,
+    css`
+      :host {
+        display: block;
+        margin-top: 10px;
+      }
+      h4 {
+        margin: 0 0 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--me-fg-muted);
+      }
+      .grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .thumb {
+        width: 72px;
+        height: 72px;
+        padding: 0;
+        border-radius: 6px;
+        overflow: hidden;
+        justify-content: center;
+        background: var(--me-bg-muted, #eee);
+      }
+      .thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .thumb.missing {
+        flex-direction: column;
+        font-size: 10px;
+        color: var(--me-fg-muted);
+        padding: 4px;
+        text-align: center;
+        word-break: break-all;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 6px;
+        flex-wrap: wrap;
+      }
+      /* Botones que abren el selector de ficheros (el <input> va dentro, oculto) */
+      label.button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 12px;
+        min-height: 40px;
+        box-sizing: border-box;
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+        cursor: pointer;
+        background: var(--me-bg);
+        color: var(--me-fg);
+      }
+      label.button:hover {
+        background: var(--me-hover, rgba(0, 0, 0, 0.05));
+      }
+      label.button input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        pointer-events: none;
+      }
+      /* <dialog> modal: va en la capa superior del navegador, por encima de paneles y avisos */
+      dialog.viewer {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        margin: 0;
+        padding: 0;
+        border: none;
+        background: #000;
+        color: #fff;
+        box-sizing: border-box;
+      }
+      dialog.viewer[open] {
+        display: flex;
+        flex-direction: column;
+      }
+      dialog.viewer::backdrop {
+        background: rgba(0, 0, 0, 0.6);
+      }
+      .viewer header {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px;
+      }
+      .viewer .name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      .viewer button,
+      .viewer a {
+        color: #fff;
+        background: transparent;
+        border: none;
+        min-width: 40px;
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+      }
+      .viewer button:hover:not(:disabled),
+      .viewer a:hover {
+        background: rgba(255, 255, 255, 0.15);
+      }
+      .viewer button:disabled {
+        opacity: 0.3;
+      }
+      .viewer .stage {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 8px 8px;
+      }
+      .viewer img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+      }
+      .viewer .nav button {
+        font-size: 32px;
+        min-width: 56px;
+      }
+      .viewer .nav {
+        display: flex;
+        justify-content: center;
+        gap: 24px;
+        padding: 0 0 12px;
+      }
+      .viewer .missing {
+        color: #ccc;
+        text-align: center;
+        padding: 16px;
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.featureRef = null;
+    this.urls = new Map();
+    this.viewing = null;
+    this.watch = ['features-changed', 'layers-changed'];
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.revoke(this.urls);
+    this.urls = new Map();
+    this.loadedKey = '';
+  }
+
+  private paths(): string[] {
+    return this.editor && this.featureRef ? this.editor.getFeaturePhotos(this.featureRef) : [];
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    const paths = this.paths();
+    const key = `${this.featureRef?.layerId}/${this.featureRef?.featureId}|${paths.join(';')}`;
+    if (key !== this.loadedKey) {
+      this.loadedKey = key;
+      void this.load(paths);
+    }
+    const dialog = this.renderRoot.querySelector<HTMLDialogElement>('dialog.viewer');
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  /** Crea las URL de las fotos (reutiliza las que ya había). */
+  private async load(paths: string[]): Promise<void> {
+    const seq = ++this.loadSeq;
+    const ed = this.editor;
+    if (!ed) return;
+    const next = new Map<string, string | null>();
+    for (const p of paths) {
+      if (this.urls.has(p)) {
+        next.set(p, this.urls.get(p)!);
+        continue;
+      }
+      const blob = await ed.getPhoto(p).catch(() => null);
+      if (seq !== this.loadSeq) {
+        this.revoke(new Map([...next].filter(([k]) => !this.urls.has(k))));
+        return;
+      }
+      next.set(p, blob ? URL.createObjectURL(blob) : null);
+    }
+    this.revoke(new Map([...this.urls].filter(([k]) => !next.has(k))));
+    this.urls = next;
+    if (this.viewing !== null && this.viewing >= paths.length) this.viewing = paths.length ? paths.length - 1 : null;
+  }
+
+  private revoke(urls: Map<string, string | null>): void {
+    for (const u of urls.values()) if (u) URL.revokeObjectURL(u);
+  }
+
+  private onKey = (e: KeyboardEvent) => {
+    if (this.viewing === null) return;
+    const n = this.paths().length;
+    if (e.key === 'Escape') this.viewing = null;
+    else if (e.key === 'ArrowLeft' && this.viewing > 0) this.viewing--;
+    else if (e.key === 'ArrowRight' && this.viewing < n - 1) this.viewing++;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  private async onFiles(e: Event): Promise<void> {
+    const input = e.target as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    if (files.length && this.editor && this.featureRef) await this.editor.addPhotos(this.featureRef, files);
+  }
+
+  override render() {
+    const ed = this.editor;
+    const ref = this.featureRef;
+    if (!ed || !ref) return nothing;
+    const paths = this.paths();
+    const canEdit = ed.getPhotoAvailability(ref) === null;
+    if (!paths.length && !canEdit) return nothing;
+    return html`
+      <h4>${t('photos.title', { count: paths.length })}</h4>
+      ${paths.length
+        ? html`<div class="grid">
+            ${paths.map((p, i) => {
+              const url = this.urls.get(p);
+              return url
+                ? html`<button class="thumb" title=${photoName(p)} aria-label=${t('photos.open', { name: photoName(p) })} @click=${() => (this.viewing = i)}><img src=${url} alt="" /></button>`
+                : html`<button class="thumb missing" title=${t('photos.missing')} aria-label=${t('photos.open', { name: photoName(p) })} @click=${() => (this.viewing = i)}>${icons.camera}<span>${photoName(p)}</span></button>`;
+            })}
+          </div>`
+        : nothing}
+      ${canEdit
+        ? html`<div class="actions">
+            <label class="button">${icons.camera} ${t('photos.camera')}<input type="file" accept="image/*" capture="environment" @change=${(e: Event) => void this.onFiles(e)} /></label>
+            <label class="button">${icons.image} ${t('photos.gallery')}<input type="file" accept="image/*" multiple @change=${(e: Event) => void this.onFiles(e)} /></label>
+          </div>`
+        : nothing}
+      ${this.viewing !== null && paths[this.viewing] ? this.renderViewer(paths, this.viewing, canEdit) : nothing}
+    `;
+  }
+
+  private renderViewer(paths: string[], i: number, canEdit: boolean) {
+    const path = paths[i]!;
+    const url = this.urls.get(path);
+    const name = photoName(path);
+    return html`<dialog
+      class="viewer"
+      aria-label=${t('photos.viewer')}
+      @keydown=${this.onKey}
+      @cancel=${(e: Event) => {
+        e.preventDefault();
+        this.viewing = null;
+      }}
+    >
+      <header>
+        <span class="name" title=${path}>${name} · ${i + 1}/${paths.length}</span>
+        ${url ? html`<a href=${url} download=${name} title=${t('photos.download')} aria-label=${t('photos.download')}>${icons.download}</a>` : nothing}
+        ${canEdit
+          ? html`<button
+              title=${t('photos.remove')}
+              aria-label=${t('photos.remove')}
+              @click=${() => {
+                if (!confirm(t('photos.remove.confirm', { name }))) return;
+                this.editor!.removePhoto(this.featureRef!, path);
+              }}
+            >
+              ${icons.trash}
+            </button>`
+          : nothing}
+        <button title=${t('photos.close')} aria-label=${t('photos.close')} @click=${() => (this.viewing = null)}>${icons.close}</button>
+      </header>
+      <div class="stage">${url ? html`<img src=${url} alt=${name} />` : html`<div class="missing">${t('photos.missing.long', { name })}</div>`}</div>
+      ${paths.length > 1
+        ? html`<div class="nav">
+            <button aria-label=${t('photos.prev')} title=${t('photos.prev')} ?disabled=${i === 0} @click=${() => (this.viewing = i - 1)}>‹</button>
+            <button aria-label=${t('photos.next')} title=${t('photos.next')} ?disabled=${i === paths.length - 1} @click=${() => (this.viewing = i + 1)}>›</button>
+          </div>`
+        : nothing}
+    </dialog>`;
+  }
+}

@@ -30,6 +30,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Processing toolbox** with about 85 tools modelled on QGIS, with their options: geoprocessing (buffer, clip, difference, intersection, union, dissolve…), geometry tools, spatial joins and analysis, selection by location or attribute, grids and random points, and layer management, over whole layers or the selection.
 - **Remote data:** OGC API Features collections and PostgreSQL/PostGIS tables as editable layers (saving back to the database with conflict detection), WMS and WMTS services as background layers, GetFeatureInfo queries and Spanish Cadastre (Catastro) data.
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
+- **Photos of features:** take them with the phone camera or pick them from the gallery, view them full screen, and export them in a ZIP next to the data (`fotos/` folder, relative paths in a `fotos` field, as used by QGIS).
 - **Field capture with the phone's GPS:** your location on the map with its accuracy, points and vertices at your position (optionally averaged), lines and polygons recorded as you walk, and a quick attribute form.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
 - **Service catalogue:** a search box for thousands of public WMS and WMTS layers (Spanish SDI directory and others).
@@ -377,6 +378,14 @@ editor.on('view3d-changed', ({ enabled, settings }) => { /* ... */ });
 new MapEditor({ container, view3d: { terrainUrl: 'https://tiles.example/{z}/{x}/{y}.png', terrainEncoding: 'mapbox' } });
 ```
 
+## Photos
+
+Each feature can have photos. With one feature selected, the attributes panel shows its thumbnails and two buttons: **Camera** (opens the phone camera) and **Gallery** (pick one or more images). Photos are reduced to 2048 px on the longer side and saved as JPEG named after the date and time (`IMG_20261211_103012.jpg`). Their paths are stored in a text field called `fotos`, separated by `;` (`fotos/IMG_20261211_103012.jpg;fotos/IMG_20261211_103101.jpg`); the field is added to the layer with the first photo and is shown as the gallery, not as a text box. Tapping a thumbnail opens a full-screen viewer with previous/next, download and **Remove the photo**. Adding and removing photos can be undone.
+
+The images are stored in the browser (IndexedDB) next to the autosaved session, so they are there after reloading or restoring the session; discarding the session deletes them. When downloading a layer that has photos, **Include the photos** (checked by default) produces a ZIP with the data file and the photos at the paths of the `fotos` field (relative paths, ready for QGIS's attachment widget; unsafe or absolute paths go to `fotos/<name>`). Images loaded together with data files, loose or inside a ZIP (for example one exported by the editor), are matched to the features by file name.
+
+From code: `editor.addPhotos(ref, files)`, `getFeaturePhotos(ref)`, `removePhoto(ref, path)`, `getPhoto(path)` (a `Blob`), `getLayerPhotos(layerId)` and `exportLayer(id, { photos: true })`. The `photos` option of `MapEditor` sets the field name, the maximum size (`0` keeps the original) and the storage (`PhotoStorage`).
+
 ## Field capture (GPS)
 
 The target button under **3D** and the processing toolbox turns on the device location (the browser asks for permission; it only works on `https` pages). Your position is drawn as a blue dot with a circle showing its accuracy, and the map follows it until you move the map by hand. The gear button below shows the current accuracy and altitude and the capture settings:
@@ -525,5 +534,6 @@ Other languages or custom texts can be added with `registerMessages('fr', { … 
 - WMS and WMTS layers can only be shown when the service offers them in Web Mercator.
 - ED50 is transformed with approximate parameters (±1–2 m); centimetre accuracy needs the NTv2 grid.
 - Layer autosave serialises every layer on each save (debounced 1.5 s). With layers of hundreds of thousands of features, disable it or provide your own `SessionStorage`.
+- Photos live in the browser where they were taken until the layer is exported with them; another device or browser only sees their paths. Browser storage has a quota (usually a share of the free disk space).
 - GPS capture uses the browser location, so its accuracy is that of the device (typically 3–10 m on a phone); there is no support for external RTK receivers. Recording stops if the screen turns off or the browser goes to the background.
 - The `tile.openstreetmap.org` usage policy does not allow heavy use: in production, set `osm-tile-url` to your own tile provider.

@@ -205,6 +205,7 @@ export const es = {
   "export.scope.all": "Capa completa (estado actual)",
   "export.scope.changes": "Solo cambios",
   "export.fileName": "Nombre del fichero",
+  "export.photos": { one: "Incluir la foto (ZIP con la carpeta fotos)", other: "Incluir las {count} fotos (ZIP con la carpeta fotos)" },
   "export.hint.z": "La capa es 3D: se conserva la Z.",
   "export.hint.crsGuessed": "Atención: el CRS de origen se dedujo automáticamente.",
   "export.hint": "KML y GPX siempre se exportan en WGS84. «Solo cambios» añade el atributo",
@@ -542,6 +543,20 @@ export const es = {
   "search.addParcel.title": "Descargar la parcela del Catastro a la capa «Parcelas del Catastro»",
   "search.remove": "Quitar del mapa",
   // Vista 3D
+  // Fotos
+  "photos.title": { one: "Fotos (1)", other: "Fotos ({count})" },
+  "photos.camera": "Cámara",
+  "photos.gallery": "Galería",
+  "photos.open": "Ver la foto {name}",
+  "photos.missing": "Esta foto no está guardada en este navegador",
+  "photos.missing.long": "La foto «{name}» no está guardada en este navegador. Carga el ZIP o la carpeta con las fotos junto a los datos.",
+  "photos.viewer": "Visor de fotos",
+  "photos.download": "Descargar la foto",
+  "photos.remove": "Quitar la foto",
+  "photos.remove.confirm": "¿Quitar la foto «{name}» de la entidad?",
+  "photos.close": "Cerrar el visor",
+  "photos.prev": "Foto anterior",
+  "photos.next": "Foto siguiente",
   // GPS
   "gps.label": "GPS",
   "gps.on": "GPS: mostrar mi posición y capturar con ella",

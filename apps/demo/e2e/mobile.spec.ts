@@ -1450,3 +1450,113 @@ test('móvil: captura en campo con el GPS (punto con sus atributos, promedio y r
   await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-gps-point'] }).length === 0);
   await expect(actions.getByRole('button', { name: 'Vértice aquí' })).toHaveCount(0);
 });
+
+test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar en ZIP y recuperar la sesión)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const layer = window.editor.createLayer('Arquetas', 'Point', { fields: [{ name: 'nombre', type: 'string' }] });
+    const id = window.editor.store.transact('prueba', (tx) => tx.add(layer.id, { type: 'Point', coordinates: [-3.7, 40.4] }, { nombre: 'A-1' }));
+    window.editor.setSelection([{ layerId: layer.id, featureId: id }]);
+  });
+  const attrs = page.locator('me-attribute-panel');
+  await attrs.locator('button[aria-label="Mostrar atributos"]').tap();
+  const photos = attrs.locator('me-feature-photos');
+  await expect(photos).toContainText('Fotos (0)');
+  await expect(photos.getByText('Cámara')).toBeInViewport();
+  await expect(photos.locator('input[capture="environment"]')).toHaveCount(1);
+
+  // Dos fotos desde la galería: se guardan como JPEG con nombre de fecha y hora en el campo «fotos»
+  await photos.locator('input[multiple]').setInputFiles([
+    { name: 'roja.png', mimeType: 'image/png', buffer: solidPng(220, 30, 30) },
+    { name: 'verde.png', mimeType: 'image/png', buffer: solidPng(30, 200, 30) },
+  ]);
+  await expect(photos).toContainText('Fotos (2)');
+  await expect(photos.locator('.thumb img')).toHaveCount(2);
+  const value = () => page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers()[0]!.id)[0]!.properties['fotos'] as string | null);
+  expect(await value()).toMatch(/^fotos\/IMG_\d{8}_\d{6}\.jpg;fotos\/IMG_\d{8}_\d{6}_2\.jpg$/);
+  expect(await page.evaluate(() => window.editor.getLayers()[0]!.fields.map((f) => f.name))).toEqual(['nombre', 'fotos']);
+  // El campo se ve como galería, no como texto
+  await expect(attrs.locator('input[aria-label="fotos"]')).toHaveCount(0);
+
+  // Visor a pantalla completa: siguiente, quitar (con confirmación) y cerrar
+  await photos.locator('.thumb').first().tap();
+  const viewer = photos.getByRole('dialog', { name: 'Visor de fotos' });
+  await expect(viewer).toBeVisible();
+  await expect(viewer).toContainText('1/2');
+  const vb = (await viewer.boundingBox())!;
+  expect(vb.width).toBeCloseTo(page.viewportSize()!.width, 0);
+  expect(await viewer.locator('.stage img').evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth))).toBe(256);
+  await viewer.getByRole('button', { name: 'Foto siguiente' }).tap();
+  await expect(viewer).toContainText('2/2');
+  page.once('dialog', (d) => void d.accept());
+  await viewer.getByRole('button', { name: 'Quitar la foto' }).tap();
+  await expect(photos).toContainText('Fotos (1)');
+  await expect(viewer).toContainText('1/1');
+  await viewer.getByRole('button', { name: 'Cerrar el visor' }).tap();
+  await expect(viewer).toHaveCount(0);
+  // Deshacer devuelve la foto quitada
+  await page.evaluate(() => window.editor.undo());
+  await expect(photos).toContainText('Fotos (2)');
+  await expect(photos.locator('.thumb img')).toHaveCount(2);
+
+  // Una foto grande se reduce a 2048 px de lado mayor
+  const size = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 4000;
+    c.height = 3000;
+    c.getContext('2d')!.fillRect(0, 0, 10, 10);
+    const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.8));
+    const ref = window.editor.getSelection()[0]!;
+    const [path] = await window.editor.addPhotos(ref, [blob]);
+    const bmp = await createImageBitmap((await window.editor.getPhoto(path!))!);
+    return [bmp.width, bmp.height];
+  });
+  expect(size).toEqual([2048, 1536]);
+  await expect(photos).toContainText('Fotos (3)');
+
+  // Exportar con las fotos: ZIP con el GeoJSON y la carpeta fotos/
+  const names = await page.evaluate(async () => {
+    const res = await window.editor.exportLayer(window.editor.getLayers()[0]!.id, { format: 'geojson', photos: true });
+    const text = new TextDecoder('latin1').decode(res.data);
+    return { file: res.fileName, entries: [...text.matchAll(/(arquetas\.geojson|fotos\/IMG_[\d_]+\.jpg)/gi)].map((m) => m[1]) };
+  });
+  expect(names.file).toBe('Arquetas.zip');
+  expect(new Set(names.entries).size).toBe(4);
+  // En el diálogo de exportar aparece la opción, marcada
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await page.locator('me-layer-panel li button[aria-label="Descargar capa"]').first().tap();
+  await expect(page.locator('me-export-dialog')).toContainText('Incluir las 3 fotos');
+  await expect(page.locator('me-export-dialog #photos')).toBeChecked();
+  await page.locator('me-export-dialog button', { hasText: 'Cancelar' }).tap();
+
+  // Fotos cargadas con los datos (sueltas o en un ZIP) se ven en sus entidades
+  await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const png = new Uint8Array(await (await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/png'))).arrayBuffer());
+    const gj = JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [-3.71, 40.41] }, properties: { fotos: 'DCIM/externa.png' } }] });
+    await window.editor.loadFiles([
+      { name: 'externas.geojson', data: new TextEncoder().encode(gj) },
+      { name: 'DCIM/externa.png', data: png },
+    ]);
+    const l = window.editor.getLayers().find((x) => x.name === 'externas')!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await expect(photos).toContainText('Fotos (1)');
+  await expect(photos.locator('.thumb img')).toHaveCount(1);
+
+  // Las fotos siguen en el navegador al recuperar la sesión
+  await page.waitForTimeout(2500); // autoguardado (1,5 s después del último cambio)
+  await page.reload();
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('map-editor .banner button.primary').tap();
+  await page.waitForFunction(() => window.editor.getLayers().length === 2);
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'Arquetas')!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
+  });
+  await attrs.locator('button[aria-label="Mostrar atributos"]').tap();
+  await expect(photos.locator('.thumb img')).toHaveCount(3);
+});

@@ -74,6 +74,7 @@ export class MeExportDialog extends EditorConsumer {
     if (!ed || !layer) return nothing;
     const ch = ed.store.changeSummary(layer.id);
     const original = defaultExportFormat(layer.source.format);
+    const photos = this.editor!.getLayerPhotos(layer.id).length;
     const tag = ` (${t(layer.source.format === 'memory' || layer.source.format === 'ogcapi' ? 'export.recommended' : 'export.original')})`;
     const crsOptions = KNOWN_CRS.some((c) => c.code === layer.source.crs) ? KNOWN_CRS : [{ code: layer.source.crs, name: t('export.originalCrs') }, ...KNOWN_CRS];
     return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('layers.downloadLayer')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
@@ -97,6 +98,10 @@ export class MeExportDialog extends EditorConsumer {
         </select>
         <label for="name">${t('export.fileName')}</label>
         <input id="name" .value=${layer.source.fileName ?? layer.name} />
+        ${photos
+          ? html`<span></span>
+              <label class="check" style="display:flex;align-items:center;gap:8px"><input id="photos" type="checkbox" checked style="width:18px;height:18px" />${t('export.photos', { count: photos })}</label>`
+          : nothing}
       </div>
       <p class="hint muted">
         ${layer.source.hasZ ? t('export.hint.z') + ' ' : ''}${layer.source.crsGuessed ? t('export.hint.crsGuessed') + ' ' : ''}${t('export.hint')} <code>_cambio</code>.
@@ -121,6 +126,7 @@ export class MeExportDialog extends EditorConsumer {
         crs: q<HTMLSelectElement>('#crs').value,
         scope: q<HTMLSelectElement>('#scope').value as ExportScope,
         fileName: q<HTMLInputElement>('#name').value.trim() || 'capa',
+        photos: !!this.renderRoot.querySelector<HTMLInputElement>('#photos')?.checked,
       });
       this.close();
     } catch (err) {

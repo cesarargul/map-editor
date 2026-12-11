@@ -206,6 +206,7 @@ export const en: Record<keyof typeof es, Message> = {
   "export.scope.all": "Whole layer (current state)",
   "export.scope.changes": "Changes only",
   "export.fileName": "File name",
+  "export.photos": { one: "Include the photo (ZIP with the fotos folder)", other: "Include the {count} photos (ZIP with the fotos folder)" },
   "export.hint.z": "The layer is 3D: Z is kept.",
   "export.hint.crsGuessed": "Warning: the source CRS was guessed automatically.",
   "export.hint": "KML and GPX are always exported in WGS84. “Changes only” adds the attribute",
@@ -543,6 +544,20 @@ export const en: Record<keyof typeof es, Message> = {
   "search.addParcel.title": "Download the cadastral parcel to the “Cadastral parcels” layer",
   "search.remove": "Remove from map",
   // Vista 3D
+  // Fotos
+  "photos.title": { one: "Photos (1)", other: "Photos ({count})" },
+  "photos.camera": "Camera",
+  "photos.gallery": "Gallery",
+  "photos.open": "View photo {name}",
+  "photos.missing": "This photo is not stored in this browser",
+  "photos.missing.long": "The photo “{name}” is not stored in this browser. Load the ZIP or folder with the photos together with the data.",
+  "photos.viewer": "Photo viewer",
+  "photos.download": "Download the photo",
+  "photos.remove": "Remove the photo",
+  "photos.remove.confirm": "Remove the photo “{name}” from the feature?",
+  "photos.close": "Close the viewer",
+  "photos.prev": "Previous photo",
+  "photos.next": "Next photo",
   // GPS
   "gps.label": "GPS",
   "gps.on": "GPS: show my location and capture with it",
