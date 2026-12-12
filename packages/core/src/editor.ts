@@ -36,6 +36,7 @@ import { clone, uid } from './util/id.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
+import { applyTopoFix, type TopoFix } from './quality/topology.js';
 import { FeatureStore, type StoreEvents, type Transaction } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
@@ -248,7 +249,7 @@ export interface EditorEvents extends Record<string, unknown> {
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
-const POINT_RULES = new Set(['duplicate-vertex', 'stacked-vertex', 'spike', 'z-jump', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
+const POINT_RULES = new Set(['missing-node', 'dangle', 'duplicate-vertex', 'stacked-vertex', 'spike', 'z-jump', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
 
 const DRAW_KIND: Partial<Record<ToolId, Exclude<GeometryKind, 'Mixed'>>> = {
   'draw-point': 'Point',
@@ -331,6 +332,16 @@ export class MapEditor {
     if (options.layerOrder) this.setLayerOrderMode(options.layerOrder);
     this.setSearchOptions(options.search ?? {});
     this.validator = new Validator(normalizeValidationConfig(options.validation));
+    // Reglas de topología de la validación: todas las capas que forman nodo (visibles o no), con el índice del snapping
+    this.validator.topology = {
+      connectedLayers: (layerId) => {
+        const cfg = this.snapper.config.topology;
+        return this.store.getLayers().filter((l) => layersConnect(cfg, layerId, l.id)).map((l) => l.id);
+      },
+      segmentsIn: (layerIds, box) => this.snapper.segmentsIn(layerIds, box),
+      verticesIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box),
+      nodeTolerance: () => this.snapper.config.topology.tolerance,
+    };
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
     const container = typeof options.container === 'string' ? document.querySelector<HTMLElement>(options.container) : options.container;
@@ -3499,12 +3510,18 @@ export class MapEditor {
    */
   fixIssues(ids: string[]): number {
     const groups = new Map<string, { layerId: string; featureId: string; ids: Set<string> }>();
+    const topo: Array<{ issue: ValidationIssue; fix: TopoFix }> = [];
     let locked = 0;
     for (const id of ids) {
       const issue = this.validator.get(id);
       if (!issue || !issue.fixable || issue.ignored) continue;
       if (!this.store.getLayer(issue.layerId)?.editable) {
         locked++;
+        continue;
+      }
+      const fix = this.validator.topologyFix(id);
+      if (fix) {
+        topo.push({ issue, fix });
         continue;
       }
       const key = issue.layerId + '\u0000' + issue.featureId;
@@ -3521,12 +3538,13 @@ export class MapEditor {
       const next = this.validator.fixedGeometry(layer, f, g.ids);
       if (next !== undefined) changes.push({ layerId: g.layerId, featureId: g.featureId, geometry: next, count: g.ids.size });
     }
+    const unneeded = topo.length ? this.applyTopologyFixes(topo, changes) : 0;
     if (!changes.length) {
       if (ids.length && !locked) this.message('warning', tr('core.validation.fixFailed'));
       return 0;
     }
-    const count = changes.reduce((n, c) => n + c.count, 0);
-    const first = this.validator.get([...groups.values()][0]!.ids.values().next().value!);
+    const count = changes.reduce((n, c) => n + c.count, unneeded);
+    const first = this.validator.get([...groups.values()][0]?.ids.values().next().value ?? topo[0]?.issue.id ?? '');
     const label = count === 1 && first ? `Corregir: ${RULE_INFO[first.rule].label.toLowerCase()}` : `Corregir ${count} incidencias`;
     const deleted = changes.filter((c) => c.geometry === null);
     if (deleted.length) this.setSelection(this.selection.filter((r) => !deleted.some((d) => d.layerId === r.layerId && d.featureId === r.featureId)));
@@ -3538,6 +3556,46 @@ export class MapEditor {
     });
     this.message('info', tr('core.validation.fixed', { count }));
     return count;
+  }
+
+  /**
+   * Arreglos de cruces sin nodo y extremos sueltos: se aplican uno tras otro sobre copias de las
+   * geometrías (primero los nodos y luego los extremos), y cada uno se recalcula sobre lo que han
+   * dejado los anteriores. Añade a `changes` las entidades que cambian (también las de destino).
+   */
+  private applyTopologyFixes(topo: Array<{ issue: ValidationIssue; fix: TopoFix }>, changes: Array<{ layerId: string; featureId: string; geometry: Geometry | null; count: number }>): number {
+    const k = (layerId: string, featureId: string) => layerId + '\u0000' + featureId;
+    const work = new Map<string, { layerId: string; featureId: string; geometry: Geometry | null; before: string; change?: (typeof changes)[number] }>();
+    for (const c of changes) work.set(k(c.layerId, c.featureId), { layerId: c.layerId, featureId: c.featureId, geometry: c.geometry, before: '', change: c });
+    const ws = {
+      get: (layerId: string, featureId: string): Geometry | null => {
+        const key = k(layerId, featureId);
+        let w = work.get(key);
+        if (!w) {
+          const f = this.store.getFeature(layerId, featureId);
+          const geometry = f && f.status !== 'deleted' && this.store.getLayer(layerId)?.editable ? clone(f.geometry) : null;
+          w = { layerId, featureId, geometry, before: JSON.stringify(geometry) };
+          work.set(key, w);
+        }
+        return w.geometry;
+      },
+    };
+    const opts = { tolerance: this.snapper.config.topology.tolerance, dangleDistance: this.validator.config.dangleDistance };
+    const ordered = [...topo.filter((t) => t.fix.rule === 'missing-node'), ...topo.filter((t) => t.fix.rule === 'dangle')];
+    const done = new Map<string, number>();
+    let extra = 0;
+    for (const t of ordered) {
+      if (!applyTopoFix(ws, t.issue, t.fix, opts)) continue;
+      const key = k(t.issue.layerId, t.issue.featureId);
+      done.set(key, (done.get(key) ?? 0) + 1);
+    }
+    for (const [key, w] of work) {
+      const n = done.get(key) ?? 0;
+      if (w.change) w.change.count += n;
+      else if (w.geometry && JSON.stringify(w.geometry) !== w.before) changes.push({ layerId: w.layerId, featureId: w.featureId, geometry: w.geometry, count: n });
+      else extra += n; // ya no hacía falta (otro arreglo del lote la ha resuelto): cuenta como arreglada
+    }
+    return extra;
   }
 
   /** Lleva el mapa a una incidencia, selecciona su entidad y la marca (y su vértice, si lo tiene). */
@@ -3687,6 +3745,10 @@ export class MapEditor {
   setSnapConfig(config: Partial<SnapConfig>): void {
     this.snapper.config = normalizeSnapConfig({ ...this.snapper.config, ...config, topology: { ...this.snapper.config.topology, ...config.topology } });
     this.topoCache.clear();
+    if (config.topology && this.validator.ran) {
+      this.validator.refreshTopology(this.store);
+      this.emitValidation();
+    }
     this.events.emit('snap-config-changed', { config: this.getSnapConfig() });
   }
 
@@ -3907,7 +3969,10 @@ export class MapEditor {
       this.topoCache.clear();
       this.renderer.removeLayer(layerId);
       this.snapper.removeLayer(layerId);
-      if (this.validator.removeLayer(layerId)) this.emitValidation();
+      if (this.validator.removeLayer(layerId) || this.validator.ran) {
+        this.validator.refreshTopology(this.store);
+        this.emitValidation();
+      }
       layersChanged();
       this.autosaver?.schedule();
     });

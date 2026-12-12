@@ -328,10 +328,18 @@ The shield button opens the **Validation** panel. Choose what to validate (activ
 | Incomplete Z in a 3D layer | Warning | Complete the Z |
 | Elevation jump (a vertex above or below both neighbours by more than the threshold, 10 m by default) | Warning | Interpolate the elevation from the neighbours |
 | Duplicate feature in the same layer | Warning | Delete the copy |
+| Crossing without node: two features of layers that form nodes cross, touch or overlap without a shared vertex | Warning | Add the vertex |
+| Dangle: a line end stops short of, or overshoots, another line or polygon outline of a layer it forms nodes with | Warning | Join the end |
+
+**Topology rules.** *Crossing without node* and *Dangle* compare each feature with the features of the layers it forms nodes with (the *Topology* tab of the ⚙ dialog; by default each layer only with itself, hidden layers included). A layer without topology is not checked.
+
+- **Crossing without node:** X crossings, T junctions (only the feature whose segment is touched is flagged) and overlapping stretches. Lines crossing at different elevations (more than the Z tolerance apart) are a crossing at different levels, not a missing node. The fix inserts the vertex in that feature, with the Z interpolated along its own segment; fixing all inserts it in both.
+- **Dangle:** a line end that stops closer than the *dangle distance* (1 m by default) to another line or polygon outline without touching it, or that crosses it and sticks out less than that distance. Ends far from everything (dead ends) and lines running alongside another one are not flagged, nor are closed lines. The fix moves the end onto the other line (keeping its own Z) or trims it at the crossing, and inserts the node in the other feature with its interpolated Z. When two dangling ends face each other, one is joined to the other's end without moving it.
+- Example: walls that end at buildings. Make the walls layer form nodes with the buildings layer: walls that stop short of a façade or slightly enter it are flagged and fixed onto the outline, which gets the new vertex. Remember that the same rule also links shared vertices when editing.
 
 The elevation jump rule finds isolated vertices with a wrong Z (typical of 3D captures, they show up as spikes in the 3D view). Steady slopes and steps are not flagged, nor are the ends of a line, which only have one neighbour.
 
-Tap an issue to go to it on the map; fix one issue or all issues of a rule in one undoable step; ignore issues you accept as valid. Settings include XY and Z tolerances (1 mm by default), minimum length and area, spike angle, elevation jump threshold and active rules. The report can be downloaded as CSV or GeoJSON, and downloading a layer with errors asks for confirmation.
+Tap an issue to go to it on the map; fix one issue or all issues of a rule in one undoable step; ignore issues you accept as valid. Settings include XY and Z tolerances (1 mm by default), minimum length and area, spike angle, elevation jump threshold, dangle distance and active rules. The report can be downloaded as CSV or GeoJSON, and downloading a layer with errors asks for confirmation.
 
 The rules can also be used without a map: `checkGeometry(geometry, { config, hasZ })` and the `Validator` class.
 

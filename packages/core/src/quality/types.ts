@@ -20,7 +20,9 @@ export type RuleId =
   | 'tiny-geometry'
   | 'missing-z'
   | 'z-jump'
-  | 'duplicate-feature';
+  | 'duplicate-feature'
+  | 'missing-node'
+  | 'dangle';
 
 export interface RuleInfo {
   id: RuleId;
@@ -68,6 +70,8 @@ export const RULES: readonly RuleInfo[] = [
   rule('missing-z', 'warning', true),
   rule('z-jump', 'warning', true),
   rule('duplicate-feature', 'warning', true),
+  rule('missing-node', 'warning', true),
+  rule('dangle', 'warning', true),
 ];
 
 export const RULE_INFO = Object.fromEntries(RULES.map((r) => [r.id, r])) as Record<RuleId, RuleInfo>;
@@ -85,6 +89,8 @@ export interface ValidationConfig {
   spikeAngle: number;
   /** Salto de cota (metros): un vértice que queda por encima o por debajo de sus dos vecinos más que esto es un pico de cota. */
   zJump: number;
+  /** Distancia de extremo suelto (metros): el extremo de una línea que se queda a menos de esto de otra línea (o del contorno de un polígono) de una capa con la que forma nodo, o que la cruza y sobresale menos de esto. */
+  dangleDistance: number;
   /** Reglas desactivadas (`false`). Por defecto todas activas. */
   rules: Partial<Record<RuleId, boolean>>;
 }
@@ -96,6 +102,7 @@ export const DEFAULT_VALIDATION_CONFIG: ValidationConfig = {
   minArea: 0.01,
   spikeAngle: 1,
   zJump: 10,
+  dangleDistance: 1,
   rules: {},
 };
 
@@ -110,6 +117,7 @@ export function normalizeValidationConfig(c: Partial<ValidationConfig> | undefin
     minArea: nonNegative(c?.minArea, d.minArea),
     spikeAngle: Math.min(90, nonNegative(c?.spikeAngle, d.spikeAngle)),
     zJump: nonNegative(c?.zJump, d.zJump),
+    dangleDistance: nonNegative(c?.dangleDistance, d.dangleDistance),
     rules: { ...(c?.rules ?? {}) },
   };
 }

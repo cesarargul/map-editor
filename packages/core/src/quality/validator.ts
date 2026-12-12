@@ -4,6 +4,8 @@ import { localFrame, planDistance, zDiffers } from './planar.js';
 import { applyFix, checkGeometry, comparePathDesc, FIX_ORDER, positions, type GeometryIssue } from './rules.js';
 import { isRuleEnabled, RULE_INFO, RULES, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './types.js';
 import { tr } from '../messages/index.js';
+import { bbox } from '../geom/coords.js';
+import { checkTopology, featureKey, type TopoFix, type TopologySource } from './topology.js';
 
 /** Lo que el validador necesita del almacén (FeatureStore lo cumple). */
 export interface FeatureSource {
@@ -89,6 +91,14 @@ export class Validator {
   private layers = new Map<string, LayerState>();
   /** Incidencias que el usuario ha dado por buenas (por id). */
   readonly ignored = new Set<string>();
+  /** Capas que forman nodo e índice espacial, para las reglas entre entidades (cruces sin nodo, extremos sueltos). */
+  topology: TopologySource | null = null;
+  /** Incidencias de topología por entidad (`featureKey`), con sus arreglos por id de incidencia. */
+  private topo = new Map<string, ValidationIssue[]>();
+  private topoFix = new Map<string, TopoFix>();
+  /** Dependencias: entidad vecina → entidades validadas que la consultaron (y al revés). */
+  private deps = new Map<string, Set<string>>();
+  private depsOf = new Map<string, Set<string>>();
 
   constructor(public config: ValidationConfig) {}
 
@@ -123,6 +133,7 @@ export class Validator {
   /** Valida desde cero (sustituye la validación anterior). `pause` permite ceder el control cada cierto número de entidades. */
   async run(src: FeatureSource, targets: ValidationTarget[], pause?: () => Promise<void>, chunk = 400): Promise<void> {
     this.layers.clear();
+    this.clearTopology();
     let n = 0;
     for (const t of targets) {
       const layer = src.getLayer(t.layerId);
@@ -147,10 +158,27 @@ export class Validator {
       }
       for (const ids of st.buckets.values()) this.recomputeBucket(src, layer.id, st, ids);
     }
+    if (!this.topology) return;
+    for (const layerId of this.layers.keys()) {
+      for (const f of src.getFeatures(layerId)) {
+        if (!this.isTarget(layerId, f.id)) continue;
+        this.checkTopo(src, layerId, f.id);
+        if (pause && ++n % chunk === 0) await pause();
+      }
+    }
   }
 
-  /** Vuelve a comprobar entidades cambiadas. Devuelve `true` si la capa estaba validada. */
+  /**
+   * Vuelve a comprobar entidades cambiadas (y, para las reglas de topología, las validadas que las
+   * tocan). Devuelve `true` si ha cambiado algo de la validación.
+   */
   update(src: FeatureSource, layerId: string, featureIds: string[]): boolean {
+    const geometry = this.updateGeometry(src, layerId, featureIds);
+    const topology = this.updateTopology(src, layerId, featureIds);
+    return geometry || topology;
+  }
+
+  private updateGeometry(src: FeatureSource, layerId: string, featureIds: string[]): boolean {
     const st = this.layers.get(layerId);
     const layer = src.getLayer(layerId);
     if (!st || !layer) return false;
@@ -210,14 +238,114 @@ export class Validator {
       }
     }
     for (const ids of st.buckets.values()) this.recomputeBucket(src, layerId, st, ids);
+    for (const f of src.getFeatures(layerId)) if (this.isTarget(layerId, f.id) || this.topo.has(featureKey(layerId, f.id))) this.checkTopo(src, layerId, f.id);
+  }
+
+  /** Vuelve a calcular las incidencias de topología de todo lo validado (p. ej. al cambiar las reglas de topología o quitar una capa). */
+  refreshTopology(src: FeatureSource): void {
+    this.clearTopology();
+    for (const layerId of this.layers.keys()) for (const f of src.getFeatures(layerId)) if (this.isTarget(layerId, f.id)) this.checkTopo(src, layerId, f.id);
   }
 
   removeLayer(layerId: string): boolean {
+    const prefix = featureKey(layerId, '');
+    for (const k of [...this.topo.keys(), ...this.depsOf.keys()]) if (k.startsWith(prefix)) this.dropTopo(k);
     return this.layers.delete(layerId);
   }
 
   clear(): void {
     this.layers.clear();
+    this.clearTopology();
+  }
+
+  /** Arreglo de una incidencia de topología (`undefined` si no lo es). */
+  topologyFix(id: string): TopoFix | undefined {
+    return this.topoFix.get(id);
+  }
+
+  private isTarget(layerId: string, featureId: string): boolean {
+    const st = this.layers.get(layerId);
+    return !!st && (st.all || st.featureIds.has(featureId));
+  }
+
+  private clearTopology(): void {
+    this.topo.clear();
+    this.topoFix.clear();
+    this.deps.clear();
+    this.depsOf.clear();
+  }
+
+  /** Olvida las incidencias y dependencias de topología de una entidad. */
+  private dropTopo(k: string): void {
+    for (const i of this.topo.get(k) ?? []) this.topoFix.delete(i.id);
+    this.topo.delete(k);
+    for (const n of this.depsOf.get(k) ?? []) {
+      const s = this.deps.get(n);
+      s?.delete(k);
+      if (s && !s.size) this.deps.delete(n);
+    }
+    this.depsOf.delete(k);
+  }
+
+  /** Comprueba los cruces sin nodo y los extremos sueltos de una entidad validada. */
+  private checkTopo(src: FeatureSource, layerId: string, featureId: string): void {
+    const k = featureKey(layerId, featureId);
+    this.dropTopo(k);
+    const f = src.getFeature(layerId, featureId);
+    const missingNode = isRuleEnabled(this.config, 'missing-node');
+    const dangle = isRuleEnabled(this.config, 'dangle');
+    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle)) return;
+    const r = checkTopology(layerId, featureId, f.geometry, this.topology, { dangleDistance: this.config.dangleDistance, zTolerance: this.config.zTolerance, missingNode, dangle });
+    this.depsOf.set(k, r.neighbors);
+    for (const n of r.neighbors) {
+      const s = this.deps.get(n) ?? new Set<string>();
+      s.add(k);
+      this.deps.set(n, s);
+    }
+    if (!r.findings.length) return;
+    const issues = r.findings.map((g): ValidationIssue => {
+      const id = issueId(g.rule, layerId, featureId, g.key);
+      this.topoFix.set(id, g.fix);
+      return {
+        id,
+        rule: g.rule,
+        severity: RULE_INFO[g.rule].severity,
+        layerId,
+        featureId,
+        ...(g.path ? { path: g.path } : {}),
+        ...(g.part ? { part: g.part } : {}),
+        location: g.location,
+        message: g.message,
+        fixable: true,
+      };
+    });
+    this.topo.set(k, issues);
+  }
+
+  /** Tras cambiar entidades: vuelve a comprobar la topología de ellas y de las validadas que las tocan (antes o ahora). */
+  private updateTopology(src: FeatureSource, layerId: string, featureIds: string[]): boolean {
+    const topology = this.topology;
+    if (!topology || !this.ran) return false;
+    const affected = new Map<string, [string, string]>();
+    const validated = topology.connectedLayers(layerId).filter((id) => this.layers.has(id));
+    const margin = this.config.dangleDistance + topology.nodeTolerance();
+    for (const id of featureIds) {
+      const k = featureKey(layerId, id);
+      if (this.isTarget(layerId, id) || this.topo.has(k) || this.depsOf.has(k)) affected.set(k, [layerId, id]);
+      for (const d of this.deps.get(k) ?? []) {
+        const [l, f] = d.split('\u0000') as [string, string];
+        affected.set(d, [l, f]);
+      }
+      const b = validated.length ? bbox(src.getFeature(layerId, id)?.geometry ?? null) : null;
+      if (!b) continue;
+      const dLat = margin / 111_320;
+      const dLon = dLat / Math.max(0.01, Math.cos((((b[1] + b[3]) / 2) * Math.PI) / 180));
+      for (const s of topology.segmentsIn(validated, { minX: b[0] - dLon, minY: b[1] - dLat, maxX: b[2] + dLon, maxY: b[3] + dLat })) {
+        if (this.isTarget(s.layerId, s.featureId)) affected.set(featureKey(s.layerId, s.featureId), [s.layerId, s.featureId]);
+      }
+    }
+    for (const [l, f] of affected.values()) this.checkTopo(src, l, f);
+    return affected.size > 0;
   }
 
   /** Todas las incidencias, en el orden de las capas validadas y de las reglas. */
@@ -228,6 +356,7 @@ export class Validator {
       for (const issues of st.issues.values()) out.push(...issues);
       out.push(...st.dup.values());
     }
+    for (const issues of this.topo.values()) out.push(...issues);
     const marked = out.map((i) => (this.ignored.has(i.id) ? { ...i, ignored: true } : i)).filter((i) => opts.includeIgnored || !i.ignored);
     // Orden estable: por regla (errores primero) conservando el orden de las entidades
     return marked.map((i, n) => ({ i, n })).sort((a, b) => order.get(a.i.rule)! - order.get(b.i.rule)! || a.n - b.n).map((x) => x.i);
@@ -237,7 +366,7 @@ export class Validator {
     const [, layerId, featureId] = id.split('|');
     const st = layerId ? this.layers.get(layerId) : undefined;
     if (!st || !featureId) return null;
-    const found = st.issues.get(featureId)?.find((i) => i.id === id) ?? (st.dup.get(featureId)?.id === id ? st.dup.get(featureId)! : null);
+    const found = st.issues.get(featureId)?.find((i) => i.id === id) ?? (st.dup.get(featureId)?.id === id ? st.dup.get(featureId)! : null) ?? this.topo.get(featureKey(layerId!, featureId))?.find((i) => i.id === id) ?? null;
     return found ? (this.ignored.has(id) ? { ...found, ignored: true } : found) : null;
   }
 
@@ -245,7 +374,7 @@ export class Validator {
   featureIssues(layerId: string, featureId: string): ValidationIssue[] {
     const st = this.layers.get(layerId);
     if (!st) return [];
-    const all = [...(st.issues.get(featureId) ?? []), ...(st.dup.has(featureId) ? [st.dup.get(featureId)!] : [])];
+    const all = [...(st.issues.get(featureId) ?? []), ...(st.dup.has(featureId) ? [st.dup.get(featureId)!] : []), ...(this.topo.get(featureKey(layerId, featureId)) ?? [])];
     return all.filter((i) => !this.ignored.has(i.id));
   }
 

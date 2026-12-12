@@ -38,6 +38,7 @@ export * from './quality/types.js';
 export { checkGeometry, applyFix, type GeometryIssue, type CheckContext, type FixContext } from './quality/rules.js';
 export { Validator, checkFeature, sameGeometry, type ValidationTarget, type FeatureSource } from './quality/validator.js';
 export { issuesToCsv, issuesToGeoJson, type IssueReportRow } from './quality/report.js';
+export { checkTopology, applyTopoFix, insertNodeAt, type TopologySource, type TopoFix, type TopoFinding, type TopoCheckOptions } from './quality/topology.js';
 export { PART_COLOR, SELECTED_COLOR } from './map/renderer.js';
 export {
   DEFAULT_LABEL,

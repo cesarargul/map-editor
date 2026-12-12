@@ -1831,3 +1831,53 @@ test('móvil: topología (pestaña de reglas sin desbordar y «Borrar vértice»
   await page.locator('me-edit-actions button', { hasText: 'Borrar vértice' }).tap();
   await expect.poll(counts).toEqual([5, 5]);
 });
+
+test('móvil: extremo suelto de un muro contra un edificio, con el arreglo y la distancia en los ajustes sin desbordar', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(async () => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const muros = window.editor.createLayer('Muros', 'LineString');
+    const edificios = window.editor.createLayer('Edificios', 'Polygon');
+    window.editor.applyEdit({
+      label: 'prueba',
+      add: [
+        { layerId: muros.id, geometry: { type: 'LineString', coordinates: [ll(-10, 5), ll(-0.5, 5)] }, properties: {} },
+        { layerId: edificios.id, geometry: { type: 'Polygon', coordinates: [[ll(0, 0), ll(10, 0), ll(10, 10), ll(0, 10), ll(0, 0)]] }, properties: {} },
+      ],
+    });
+    window.editor.setSelection([]);
+    window.editor.setTopologyConfig({ rules: { [muros.id]: ['self', edificios.id] } });
+    window.editor.map.fitBounds([...ll(-12, -2), ...ll(12, 12)] as [number, number, number, number], { padding: 20, animate: false });
+    await window.editor.validate({ scope: 'all' });
+  });
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').tap();
+  const panel = page.locator('me-issues-panel');
+  const item = panel.locator('section[data-rule="dangle"] li');
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText('se queda a 0,5 m');
+  const fix = item.locator('button:has-text("Arreglar")');
+  await expect(fix).toBeInViewport();
+  await fix.tap();
+  await expect(panel.locator('section[data-rule="dangle"]')).toHaveCount(0);
+  const end = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const l = window.editor.getLayers().find((x) => x.name === 'Muros')!;
+    const c = (window.editor.store.getFeatures(l.id)[0]!.geometry as GeoJSON.LineString).coordinates[1]!;
+    return Math.round(((window.mapEditorCore.toMercator(c)[0]! - ox!) / k) * 1000) / 1000 + 0;
+  });
+  expect(end).toBe(0);
+
+  // La distancia de extremo suelto, en los ajustes de la validación, dentro de la pantalla
+  await panel.locator('button[aria-label="Configurar la validación"]').tap();
+  const dlg = page.locator('me-validation-settings');
+  const input = dlg.locator('#dangleDistance');
+  await input.scrollIntoViewIfNeeded();
+  await expect(input).toHaveValue('1');
+  await expect(input).toBeInViewport();
+  const box = (await input.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
