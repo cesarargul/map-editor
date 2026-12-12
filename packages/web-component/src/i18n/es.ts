@@ -122,6 +122,9 @@ export const es = {
   "actions.deleteVertex": "Borrar vértice",
   "actions.linkShared": "Mover juntos los vértices compartidos",
   "actions.linkShared.title": "Desmárcalo para mover un vértice compartido solo en esta entidad, separándolo de las demás.",
+  "actions.nodeCrossings": "Nodos en cruces",
+  "actions.nodeCrossings.short": "Nodos",
+  "actions.nodeCrossings.title": "Crear un nodo (vértice compartido) donde lo que dibujas o editas corta o toca a otras geometrías de las capas con las que forma nodo. Cada una conserva su cota.",
   // Panel de capas
   "layers.title": "Capas",
   "layers.titleFiltered": "Capas ({shown} de {total})",

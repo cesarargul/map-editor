@@ -61,7 +61,10 @@ export interface SnapRequest {
 /** API que el editor ofrece a las herramientas. */
 export interface ToolContext {
   readonly map: MlMap;
+  /** Almacén: sus transacciones crean los nodos en los cruces si la herramienta lo admite (ver `EditState.nodeCrossings`). */
   readonly store: FeatureStore;
+  /** El almacén sin nodos en cruces (p. ej. al borrar vértices, que no deben volver a unirse). */
+  readonly plainStore: FeatureStore;
   readonly projector: Projector;
   activeLayerId(): string | null;
   getSelection(): FeatureRef[];
@@ -152,6 +155,8 @@ export interface EditState {
   sharedVertices: boolean;
   /** Los vértices compartidos se mueven juntos (si no, cada entidad se edita por separado). */
   linkShared: boolean;
+  /** «Nodos en cruces» (casilla de las herramientas que lo admiten), o `null` si no se aplica ahora. */
+  nodeCrossings: boolean | null;
 }
 
 export interface Tool {

@@ -10,6 +10,7 @@ import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeatur
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { layersConnect, type TopologyConfig } from './topology/config.js';
+import { applyNodeInserts, segmentNodes, type NodeInsert, type NodeSegment } from './topology/noding.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
 import { isEmptyOps, type EditOps } from './edit/ops.js';
@@ -31,11 +32,11 @@ import { readOgcItems, readOgcService, SaveError, type OgcCollection, type OgcSe
 import { readGeoJsonObject } from './io/index.js';
 import { proxiedUrl, rasterTileUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
 import { parseWmtsCapabilities, wmtsCapabilitiesUrl, type WmtsCapabilities } from './wmts/capabilities.js';
-import { uid } from './util/id.js';
+import { clone, uid } from './util/id.js';
 import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
-import { FeatureStore, type StoreEvents } from './store/store.js';
+import { FeatureStore, type StoreEvents, type Transaction } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
 import { DrawTool } from './tools/draw.js';
@@ -289,6 +290,9 @@ function nextPaint(): Promise<void> {
  * Editor vectorial headless sobre MapLibre. No incluye interfaz: la interfaz (Web Component,
  * Angular o propia) usa esta API y sus eventos.
  */
+/** Herramientas que crean nodos en los cruces al editar (con la casilla «Nodos en cruces»). */
+const NODING_TOOLS = new Set<ToolId>(['draw-line', 'draw-polygon', 'select', 'vertices', 'move', 'rotate', 'scale', 'continue-line', 'extend-line', 'trim-line', 'fillet', 'mirror', 'draw-rectangle', 'draw-circle']);
+
 export class MapEditor {
   readonly events = new Emitter<EditorEvents>();
   readonly store = new FeatureStore();
@@ -901,6 +905,7 @@ export class MapEditor {
       inputs: this.tool.inputs?.() ?? [],
       sharedVertices: this.selectionHasSharedVertices(),
       linkShared: this.linkShared,
+      nodeCrossings: this.nodingApplies() ? this.nodeCrossingsOn : null,
       ...this.tool.editState?.(),
     };
   }
@@ -936,6 +941,105 @@ export class MapEditor {
     if (!g) return false;
     const vertices = getVertices(g);
     return vertices.length <= 5000 && vertices.some((v) => this.isSharedVertex(sel[0]!, v.coord));
+  }
+
+  /** Crear nodos en los cruces al editar con las herramientas que lo admiten. */
+  private nodeCrossingsOn = true;
+
+  /**
+   * Nodos en cruces: con `true` (por defecto), al dibujar o editar con las herramientas que lo admiten
+   * se inserta un vértice donde la geometría corta o toca a otras de las capas con las que forma nodo.
+   */
+  setNodeCrossings(on: boolean): void {
+    if (this.nodeCrossingsOn === on) return;
+    this.nodeCrossingsOn = on;
+    this.events.emit('edit-state-changed', this.getEditState());
+  }
+
+  /** La herramienta activa crea nodos en los cruces y la capa que se edita tiene topología. */
+  private nodingApplies(): boolean {
+    if (!NODING_TOOLS.has(this.tool.id) || !this.snapper.config.topology.enabled) return false;
+    const layers = new Set(this.selection.map((r) => r.layerId));
+    if (this.activeLayer) layers.add(this.activeLayer);
+    return [...layers].some((id) => this.isEditable(id) && this.topologyLayers(id).length > 0);
+  }
+
+  /** El almacén tal cual, pero sus transacciones crean los nodos en los cruces (si está activado). */
+  private nodingStore(): FeatureStore {
+    const store = this.store;
+    const transact = <T>(label: string, fn: (tx: Transaction) => T): T => {
+      let points: Position[] = [];
+      const result = store.transact(label, (tx) => {
+        const r = fn(tx);
+        if (this.nodeCrossingsOn && this.nodingApplies()) points = this.nodeTransaction(tx);
+        return r;
+      });
+      if (points.length) this.renderer.flashNodes(points);
+      return result;
+    };
+    return new Proxy(store, {
+      get(target, prop) {
+        if (prop === 'transact') return transact;
+        const v = Reflect.get(target, prop, target) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+  }
+
+  /**
+   * Inserta los vértices de nodo donde las entidades cambiadas en la transacción cortan o tocan a otras
+   * de las capas con las que forman nodo (y entre ellas). Devuelve los nodos creados.
+   */
+  private nodeTransaction(tx: Transaction): Position[] {
+    const tol = this.snapper.config.topology.tolerance;
+    const key = (layerId: string, featureId: string) => `${layerId}\u0000${featureId}`;
+    const changed: Array<{ ref: FeatureRef; key: string; layers: string[]; segments: NodeSegment[] }> = [];
+    for (const c of tx.featureChanges.values()) {
+      const f = this.store.getFeature(c.layerId, c.featureId);
+      if (!f?.geometry || f.status === 'deleted') continue;
+      const layers = this.topologyLayers(c.layerId);
+      if (!layers.length) continue;
+      const k = key(c.layerId, c.featureId);
+      const segments = getSegments(f.geometry).map((sg) => ({ key: k, a: sg.a, b: sg.b, insertPath: sg.insertPath }));
+      if (segments.length) changed.push({ ref: { layerId: c.layerId, featureId: c.featureId }, key: k, layers, segments });
+    }
+    if (!changed.length) return [];
+    const changedKeys = new Set(changed.map((c) => c.key));
+    const refs = new Map<string, FeatureRef>(changed.map((c) => [c.key, c.ref]));
+    const inserts: NodeInsert[] = [];
+    const cfg = this.snapper.config.topology;
+    changed.forEach((f, i) => {
+      for (const s of f.segments) {
+        const a = this.metreBox(s.a, tol);
+        const b = this.metreBox(s.b, tol);
+        const box = { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) };
+        // Con las demás entidades (el índice no tiene aún los cambios de esta transacción: esas van aparte)
+        for (const sg of this.snapper.segmentsIn(f.layers, box)) {
+          const k = key(sg.layerId, sg.featureId);
+          if (changedKeys.has(k)) continue;
+          const hits = segmentNodes(s, { key: k, a: sg.a, b: sg.b, insertPath: [...sg.pathA.slice(0, -1), sg.pathA[sg.pathA.length - 1]! + 1] }, tol);
+          if (hits.length) refs.set(k, { layerId: sg.layerId, featureId: sg.featureId });
+          inserts.push(...hits);
+        }
+        // Con las otras entidades cambiadas
+        for (const g of changed.slice(i + 1)) {
+          if (!layersConnect(cfg, f.ref.layerId, g.ref.layerId)) continue;
+          for (const t of g.segments) inserts.push(...segmentNodes(s, t, tol));
+        }
+      }
+    });
+    const points: Position[] = [];
+    for (const [k, ref] of refs) {
+      const mine = inserts.filter((x) => x.key === k);
+      if (!mine.length) continue;
+      const g = clone(this.store.getFeature(ref.layerId, ref.featureId)?.geometry ?? null);
+      if (!g) continue;
+      const done = applyNodeInserts(g, mine, tol);
+      if (!done.length) continue;
+      tx.setGeometry(ref.layerId, ref.featureId, g);
+      for (const p of done) if (!points.some((q) => this.metres(p, q) <= tol)) points.push(p);
+    }
+    return points;
   }
 
   /** Si un vértice es nodo compartido (caché por posición; se vacía al cambiar entidades o reglas). */
@@ -3107,6 +3211,11 @@ export class MapEditor {
    * las entidades cambiadas y nuevas, que quedan seleccionadas salvo con `select: 'keep'`.
    */
   applyEdit(ops: EditOps): FeatureRef[] {
+    return this.applyEditWith(ops, false);
+  }
+
+  /** `applyEdit`; con `node`, crea además los nodos en los cruces (ediciones de las herramientas). */
+  private applyEditWith(ops: EditOps, node: boolean): FeatureRef[] {
     if (isEmptyOps(ops)) return [];
     const layers = new Set([...(ops.update ?? []), ...(ops.add ?? []), ...(ops.remove ?? [])].map((x) => x.layerId));
     const locked = [...layers].map((id) => this.store.getLayer(id)).find((l) => !l || !l.editable || !l.visible);
@@ -3119,7 +3228,8 @@ export class MapEditor {
     const removed = ops.remove ?? [];
     if (removed.length) this.setSelection(this.selection.filter((r) => !removed.some((x) => sameRef(x, r))));
     const result: FeatureRef[] = updates.map((u) => ({ layerId: u.layerId, featureId: u.featureId }));
-    this.store.transact(ops.label, (tx) => {
+    const store = node ? this.nodingStore() : this.store;
+    store.transact(ops.label, (tx) => {
       for (const u of updates) tx.setGeometry(u.layerId, u.featureId, u.geometry);
       for (const a of adds) result.push({ layerId: a.layerId, featureId: tx.add(a.layerId, a.geometry, a.properties ?? {}) });
       for (const r of removed) tx.delete(r.layerId, r.featureId);
@@ -3735,7 +3845,9 @@ export class MapEditor {
     const self = this;
     return {
       map: this.map,
-      store: this.store,
+      // Las ediciones de las herramientas crean nodos en los cruces (si procede) en la misma transacción
+      store: this.nodingStore(),
+      plainStore: this.store,
       projector: this.projector,
       activeLayerId: () => self.activeLayer,
       getSelection: () => self.getSelection(),
@@ -3754,7 +3866,7 @@ export class MapEditor {
       message: (lvl, t) => self.message(lvl, t),
       stateChanged: () => self.emitEditState(),
       created: (ref, info) => self.events.emit('feature-drawn', { ...ref, gps: info.gps }),
-      applyEdit: (ops) => self.applyEdit(ops),
+      applyEdit: (ops) => self.applyEditWith(ops, true),
       identify: (p) => void self.identify(p),
       sharedVertices: (r, c) => (self.linkShared ? self.sharedVertices(r, c) : []),
       sharedEdges: (r, a, b) => (self.linkShared ? self.sharedEdges(r, a, b) : []),

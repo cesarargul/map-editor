@@ -1063,6 +1063,8 @@ test('Rotar y Escalar: arrastrando respecto al centro de la selección, con Apli
   await loadSample(page, 'red_abastecimiento.geojson');
   await focusOn(page, 440275, 4474000, 17);
   await page.evaluate(() => {
+    // Solo se comprueba la transformación: sin nodos en los cruces con las otras tuberías
+    window.editor.setNodeCrossings(false);
     const l = window.editor.getLayers()[0]!;
     window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[1]!.id }]); // T-002: 440200 → 440350
   });

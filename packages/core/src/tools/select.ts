@@ -227,7 +227,8 @@ export class SelectTool implements Tool {
       return ok;
     });
     const label = changed.length ? tr('core.undo.deleteSharedVertex', { count: changed.length + 1 }) : tr('core.undo.deleteVertex');
-    this.ctx.store.transact(label, (tx) => {
+    // Sin nodos en cruces: el vértice borrado no debe volver a aparecer por tocar el tramo de una vecina
+    this.ctx.plainStore.transact(label, (tx) => {
       tx.setGeometry(ref.layerId, ref.featureId, geometry);
       for (const p of changed) tx.setGeometry(p.ref.layerId, p.ref.featureId, p.geometry);
     });

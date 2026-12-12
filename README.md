@@ -285,6 +285,14 @@ With **topological editing** on (the default; toggle it with `T` or in the *Topo
 - Shared vertices are drawn with a purple outline when the feature is selected.
 - **Editing one feature on its own:** when the selected feature has shared vertices, the action bar shows *Move shared vertices together*. Untick it to move, insert or delete a vertex in that feature only (detaching it from its neighbours); tick it again to go back to joint editing. It only affects editing: the layer rules stay as they are. From code: `editor.setLinkSharedVertices(false)`.
 
+**Nodes at crossings.** While a drawing or editing tool is active (draw line or polygon, vertex editing, move, rotate/scale, continue/extend/trim line, fillet, mirror, rectangle, circle) the action bar shows *Nodes at crossings*, ticked by default. When you finish an edit, a vertex is inserted wherever the geometry crosses or touches another one of the layers it forms nodes with, in both of them and in the same undo step:
+
+- **X crossing:** a new vertex in each line at the crossing point.
+- **T junction:** a line end resting on another line's segment (for example after snapping to an edge) adds a vertex to that line.
+- **Overlapping segments:** nodes where the common stretch starts and ends.
+- **Elevation:** the node is shared in plan; each feature gets the Z interpolated along its own segment, so a crossing at different levels becomes a node with two elevations.
+- New nodes flash in purple for half a second. Untick the box to draw or edit without creating nodes (`editor.setNodeCrossings(false)` from code).
+
 Which layers form nodes is set per layer in the *Topology* tab. By default each layer forms nodes only with itself. Tick a pair of layers to connect them (for example power lines with their poles), or untick a layer's whole row to leave it **without topology** (contour lines, boundaries, reference layers): you can still snap to it, but it never moves along. Rules are symmetric, and only editable and visible layers are changed. The rules travel with the snapping configuration:
 
 ```ts

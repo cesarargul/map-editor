@@ -213,3 +213,48 @@ test('Topología: capas distintas no forman nodo hasta que se configura, una cap
   await expect.poll(async () => ((await local(page, 'Calles'))[0]!.coords as number[][])[1]).toEqual([60, 40]);
   expect((await apoyoAt(0, 0))[0]).toEqual([55, 45]);
 });
+
+test('Nodos en cruces: al dibujar una línea que cruza otra se crea un nodo en las dos (cada una con su cota) y se resalta; con la casilla desmarcada, no', async ({ page }) => {
+  await setup(page, [{ name: 'Tubos', kind: 'LineString', z: true, features: [{ coords: [[0, 50, 5], [100, 50, 15]] }] }]);
+  await page.locator('me-toolbar button[aria-label="Dibujar línea"]').click();
+  const nodes = page.locator('me-edit-actions input[data-input="nodeCrossings"]');
+  await expect(nodes).toBeChecked();
+
+  const a = await screen(page, 50, 0);
+  const b = await screen(page, 50, 100);
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.dblclick(b.x, b.y);
+  await expect.poll(async () => (await local(page, 'Tubos')).length).toBe(2);
+  // La línea que ya estaba recibe el vértice con su cota interpolada (10); la nueva, el mismo punto en planta
+  await expect.poll(async () => ((await local(page, 'Tubos'))[0]!.coords as number[][]).map((p) => [p[0], p[1], Math.round(p[2]! * 100) / 100].join(','))).toEqual(['0,50,5', '50,50,10', '100,50,15']);
+  expect(((await local(page, 'Tubos'))[1]!.coords as number[][]).map((p) => p.slice(0, 2).join(','))).toEqual(['50,0', '50,50', '50,100']);
+  // Resalte del nodo durante medio segundo
+  await expect.poll(() => page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-flash'] }).length)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-flash'] }).length), { timeout: 3000 }).toBe(0);
+  // Un solo paso de deshacer: desaparecen la línea nueva y el nodo
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => ((await local(page, 'Tubos'))[0]!.coords as number[][]).length).toBe(2);
+  expect((await local(page, 'Tubos')).length).toBe(1);
+
+  // Sin la casilla no se crean nodos
+  await page.locator('me-toolbar button[aria-label="Dibujar línea"]').click();
+  await nodes.uncheck();
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.dblclick(b.x, b.y);
+  await expect.poll(async () => (await local(page, 'Tubos')).length).toBe(2);
+  expect((await local(page, 'Tubos')).map((f) => (f.coords as number[][]).length)).toEqual([2, 2]);
+});
+
+test('Nodos en cruces: llevar el extremo de una línea sobre otra (unión en T) inserta el vértice en la otra', async ({ page }) => {
+  const [, ramal] = await setup(page, [
+    { name: 'Calles', kind: 'LineString', features: [{ coords: [[0, 50], [100, 50]] }, { coords: [[30, 0], [30, 30]] }] },
+  ]);
+  await selectAndWaitHandles(page, ramal!);
+  await expect(page.locator('me-edit-actions input[data-input="nodeCrossings"]')).toBeChecked();
+  await drag(page, [30, 30], [30, 50]);
+  await expect.poll(async () => ((await local(page, 'Calles'))[0]!.coords as number[][]).map((p) => p.join(','))).toEqual(['0,50', '30,50', '100,50']);
+  // Ahora es un nodo compartido: moverlo arrastra las dos
+  await selectAndWaitHandles(page, ramal!);
+  await drag(page, [30, 50], [40, 60]);
+  await expect.poll(async () => (await local(page, 'Calles')).map((f) => (f.coords as number[][]).some((p) => p[0] === 40 && p[1] === 60))).toEqual([true, true]);
+});
