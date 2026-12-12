@@ -1918,10 +1918,7 @@ test('móvil: menú de selección junto a «Seleccionar» (dentro de la pantalla
   await page.waitForSelector('body[data-ready=true]');
   await page.tap('[data-sample="red_abastecimiento.geojson"]');
   await page.waitForFunction(() => window.editor.getLayers().length === 1);
-  await page.evaluate(() => {
-    const l = window.editor.getLayers()[0]!;
-    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[2]!.id }]);
-  });
+  await page.evaluate(() => window.editor.setSelection([]));
   const caret = page.locator('me-toolbar button[aria-label="Opciones de selección"]');
   await expect(caret).toBeInViewport({ ratio: 1 });
   await caret.tap();
@@ -1929,6 +1926,16 @@ test('móvil: menú de selección junto a «Seleccionar» (dentro de la pantalla
   await expect(menu).toBeInViewport({ ratio: 1 });
   await menu.locator('button[data-action="connected"]').tap();
   await expect(menu).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.editor.getTool())).toBe('select-network');
+  // Tocar la última tubería (en el centro de su tramo) selecciona las tres
+  const p = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    const c = (window.editor.store.getFeatures(l.id)[2]!.geometry as GeoJSON.LineString).coordinates;
+    const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+    const q = window.editor.map.project([(c[0]![0]! + c[1]![0]!) / 2, (c[0]![1]! + c[1]![1]!) / 2]);
+    return { x: rect.left + q.x, y: rect.top + q.y };
+  });
+  await page.touchscreen.tap(p.x, p.y);
   await expect.poll(() => page.evaluate(() => window.editor.getSelection().length)).toBe(3);
 
   // «Añadir a la selección» desde el menú: el botón de la herramienta cambia de icono

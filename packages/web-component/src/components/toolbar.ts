@@ -138,10 +138,20 @@ export class MeToolbar extends EditorConsumer {
     const additive = ed.isAdditiveSelection();
     return html`<div class="bar panel" role="toolbar" aria-label=${t('toolbar.label')}>
       ${TOOLS.filter((tl) => ed.isToolAvailable(tl.id)).map((tl) => {
-        const b = html`<button class="icon" title="${toolText(tl.id, 'label')} (${tl.key})" aria-label=${toolText(tl.id, 'label')} aria-pressed=${tool === tl.id} @click=${() => ed.setTool(tl.id)}>
-          ${tl.id === 'select' && additive ? icons.selectAdd : icons[tl.icon]}
+        if (tl.id !== 'select') {
+          return html`<button class="icon" title="${toolText(tl.id, 'label')} (${tl.key})" aria-label=${toolText(tl.id, 'label')} aria-pressed=${tool === tl.id} @click=${() => ed.setTool(tl.id)}>${icons[tl.icon]}</button>`;
+        }
+        // «Seleccionar» muestra el modo activo del menú de selección (red conectada, añadir)
+        const network = tool === 'select-network';
+        const b = html`<button
+          class="icon"
+          title="${toolText(network ? 'select-network' : 'select', 'label')} (${tl.key})"
+          aria-label=${toolText('select', 'label')}
+          aria-pressed=${tool === 'select' || network}
+          @click=${() => ed.setTool('select')}
+        >
+          ${network ? icons.network : additive ? icons.selectAdd : icons.select}
         </button>`;
-        if (tl.id !== 'select') return b;
         return html`<div class="split">
           ${b}<button
             class="icon caret"

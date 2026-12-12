@@ -222,15 +222,23 @@ test('Nodos en cruces: al dibujar una línea que cruza otra se crea un nodo en l
 
   const a = await screen(page, 50, 0);
   const b = await screen(page, 50, 100);
+  // Resalte del nodo durante medio segundo: se vigila desde antes de terminar la línea (en un equipo lento las comprobaciones de después tardan más que el resalte)
+  const flashed = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const check = () => window.editor.map.queryRenderedFeatures({ layers: ['me-flash'] }).length > 0;
+        const timer = setInterval(() => check() && (clearInterval(timer), resolve(true)), 20);
+        setTimeout(() => (clearInterval(timer), resolve(false)), 5000);
+      }),
+  );
   await page.mouse.click(a.x, a.y);
   await page.mouse.dblclick(b.x, b.y);
+  expect(await flashed).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-flash'] }).length), { timeout: 3000 }).toBe(0);
   await expect.poll(async () => (await local(page, 'Tubos')).length).toBe(2);
   // La línea que ya estaba recibe el vértice con su cota interpolada (10); la nueva, el mismo punto en planta
   await expect.poll(async () => ((await local(page, 'Tubos'))[0]!.coords as number[][]).map((p) => [p[0], p[1], Math.round(p[2]! * 100) / 100].join(','))).toEqual(['0,50,5', '50,50,10', '100,50,15']);
   expect(((await local(page, 'Tubos'))[1]!.coords as number[][]).map((p) => p.slice(0, 2).join(','))).toEqual(['50,0', '50,50', '50,100']);
-  // Resalte del nodo durante medio segundo
-  await expect.poll(() => page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-flash'] }).length)).toBeGreaterThan(0);
-  await expect.poll(() => page.evaluate(() => window.editor.map.queryRenderedFeatures({ layers: ['me-flash'] }).length), { timeout: 3000 }).toBe(0);
   // Un solo paso de deshacer: desaparecen la línea nueva y el nodo
   await page.keyboard.press('Control+z');
   await expect.poll(async () => ((await local(page, 'Tubos'))[0]!.coords as number[][]).length).toBe(2);
@@ -365,30 +373,40 @@ test('Conectividad con Z: el extremo que llega a otra cota se marca y se iguala;
   await expect(item).toContainText('2 m de diferencia de cota');
   await expect(panel.locator('section[data-rule="missing-node"]')).toHaveCount(0);
 
-  // Sin arreglar, la acometida no está conectada en 3D
+  // Herramienta «Seleccionar red conectada» desde el menú de la flecha; sin arreglar, la acometida no está conectada en 3D
   const caret = page.locator('me-toolbar button[aria-label="Opciones de selección"]');
-  const connected = async () => {
-    await page.evaluate((r) => window.editor.setSelection([r]), refs[0]!);
-    await caret.click();
-    await page.locator('me-selection-menu button[data-action="connected"]').click();
-    await expect(page.locator('me-selection-menu')).toHaveCount(0);
-  };
+  await page.evaluate(() => window.editor.setSelection([]));
+  await caret.click();
+  await page.locator('me-selection-menu button[data-action="connected"]').click();
+  await expect(page.locator('me-selection-menu')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.editor.getTool())).toBe('select-network');
+  await expect(page.locator('me-toolbar button[aria-label="Seleccionar y editar vértices"]')).toHaveAttribute('aria-pressed', 'true');
   const selected = () => page.evaluate((all) => window.editor.getSelection().map((s) => all.findIndex((r) => r.featureId === s.featureId)).sort(), refs);
-  await connected();
+  await clickAt(page, 10, 50);
   await expect.poll(selected).toEqual([0, 2]);
 
   await item.locator('button:has-text("Arreglar")').click();
   await expect(panel.locator('section[data-rule="z-mismatch"]')).toHaveCount(0);
   expect(((await local(page, 'Tuberías'))[1]!.coords as number[][]).map((p) => p[2])).toEqual([10, 12]);
 
-  await connected();
+  // Ahora sí: tocar la acometida selecciona toda la red (sin la tubería que pasa por encima ni la aislada)
+  await expect.poll(() => page.evaluate(() => window.editor.getTool())).toBe('select-network');
+  await page.waitForFunction(() => !window.editor.map.isMoving()); // ir a la incidencia anima el mapa
+  await expect(page.locator('map-editor .busy')).toHaveCount(0);
+  // Al acercar el mapa, los avisos tapan la acometida: se cierran
+  await page.evaluate(() => ((document.querySelector('map-editor') as unknown as { toasts: unknown[] }).toasts = []));
+  await expect(page.locator('map-editor .toast')).toHaveCount(0);
+  await clickAt(page, 50, 60);
   await expect.poll(selected).toEqual([0, 1, 2]);
-  await expect(page.locator('map-editor .toasts')).toContainText('Red conectada: 2 entidades añadidas a la selección.');
-
-  // Sin nada seleccionado, la opción está desactivada y dice por qué
-  await page.evaluate(() => window.editor.setSelection([]));
-  await caret.click();
-  const opt = page.locator('me-selection-menu button[data-action="connected"]');
-  await expect(opt).toBeDisabled();
-  await expect(opt).toContainText('Selecciona una entidad.');
+  await expect(page.locator('map-editor .toasts')).toContainText('Red conectada: 3 entidades.');
+  // Tocar la aislada sustituye la selección; Mayús+clic añade su red
+  await clickAt(page, 0, 10);
+  await expect.poll(selected).toEqual([4]);
+  await page.keyboard.down('Shift');
+  await clickAt(page, 20, 70);
+  await page.keyboard.up('Shift');
+  await expect.poll(selected).toEqual([3, 4]);
+  // Esc vuelve a Seleccionar
+  await page.keyboard.press('Escape');
+  await expect.poll(() => page.evaluate(() => window.editor.getTool())).toBe('select');
 });

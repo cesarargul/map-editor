@@ -93,7 +93,6 @@ export class MeSelectionMenu extends EditorConsumer {
     if (!ed) return nothing;
     const tool = ed.getTool();
     const additive = ed.isAdditiveSelection();
-    const connected = ed.getSelectConnectedAvailability();
     const layerReason = ed.getSelectLayerAvailability();
     const layerName = ed.getActiveLayerId() ? ed.getLayer(ed.getActiveLayerId()!)?.name : null;
     const item = (o: { id: string; icon: keyof typeof icons; label: string; help: string; reason?: string | null; pressed?: boolean; checkbox?: boolean; run: () => unknown }) =>
@@ -129,13 +128,13 @@ export class MeSelectionMenu extends EditorConsumer {
           checkbox: true,
           run: () => {
             ed.setAdditiveSelection(!additive);
-            if (!additive && tool !== 'select') ed.setTool('select');
+            if (!additive && tool !== 'select' && tool !== 'select-network') ed.setTool('select');
           },
         })}
       </ul>
       <div class="sep"></div>
       <ul>
-        ${item({ id: 'connected', icon: 'network', label: t('selection.connected'), help: t('selection.connected.help'), reason: connected, run: () => ed.selectConnected().catch((e: Error) => ed.message('warning', e.message)) })}
+        ${item({ id: 'connected', icon: 'network', label: t('selection.connected'), help: t('selection.connected.help'), pressed: tool === 'select-network', run: () => ed.setTool('select-network') })}
         ${item({ id: 'all', icon: 'selectAll', label: t('selection.all'), help: t('selection.all.help', { layer: layerName ?? '' }), reason: layerReason, run: () => ed.selectAll() })}
         ${item({ id: 'invert', icon: 'selectInvert', label: t('selection.invert'), help: t('selection.invert.help', { layer: layerName ?? '' }), reason: layerReason, run: () => ed.invertSelection() })}
       </ul>

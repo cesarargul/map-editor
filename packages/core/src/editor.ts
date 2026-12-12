@@ -11,6 +11,7 @@ import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type Autosa
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { layersConnect, type TopologyConfig } from './topology/config.js';
 import { traceNetwork } from './topology/network.js';
+import { SelectNetworkTool } from './tools/select-network.js';
 import { applyNodeInserts, pointNode, segmentNodes, type NodeInsert, type NodeSegment } from './topology/noding.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
@@ -365,6 +366,7 @@ export class MapEditor {
     this.renderer = new Renderer(this.map, this.store, this.coarse, this.labelFonts);
     this.tools = {
       select: new SelectTool('select'),
+      'select-network': new SelectNetworkTool(),
       'draw-point': new DrawTool('draw-point'),
       'draw-line': new DrawTool('draw-line'),
       'draw-polygon': new DrawTool('draw-polygon'),
@@ -815,6 +817,21 @@ export class MapEditor {
       return await fn();
     } finally {
       if (--this.busyDepth === 0) this.events.emit('busy-changed', { busy: false, label: null });
+    }
+  }
+
+  /** Como `withBusy`, pero solo avisa de que está ocupado si tarda más de `delay` ms (operaciones normalmente instantáneas). */
+  private async withBusyIfSlow<T>(label: string, fn: () => Promise<T>, delay = 250): Promise<T> {
+    let shown = false;
+    const timer = setTimeout(() => {
+      shown = true;
+      if (this.busyDepth++ === 0) this.events.emit('busy-changed', { busy: true, label });
+    }, delay);
+    try {
+      return await fn();
+    } finally {
+      clearTimeout(timer);
+      if (shown && --this.busyDepth === 0) this.events.emit('busy-changed', { busy: false, label: null });
     }
   }
 
@@ -3748,12 +3765,14 @@ export class MapEditor {
    * pasa también por capas ocultas, pero solo se seleccionan las entidades de capas visibles. En
    * 3D, dos vértices con cotas distintas (más que la tolerancia Z del snapping) no están conectados.
    */
-  async selectConnected(): Promise<FeatureRef[]> {
-    const reason = this.getSelectConnectedAvailability();
-    if (reason) throw new Error(reason);
+  async selectConnected(from?: FeatureRef[], opts: { add?: boolean; replaceWith?: boolean } = {}): Promise<FeatureRef[]> {
     const src = this.validator.topology!;
-    const start = this.selection.filter((r) => src.connectedLayers(r.layerId).length);
-    const found = await this.withBusy(tr('core.busy.network'), () =>
+    if (!from) {
+      const reason = this.getSelectConnectedAvailability();
+      if (reason) throw new Error(reason);
+    }
+    const start = (from ?? this.selection).filter((r) => src.connectedLayers(r.layerId).length);
+    const found = await this.withBusyIfSlow(tr('core.busy.network'), () =>
       traceNetwork(
         start,
         src,
@@ -3764,7 +3783,14 @@ export class MapEditor {
         { tolerance: this.snapper.config.topology.tolerance, zTolerance: this.snapper.config.zTolerance },
       ),
     );
-    const add = found.filter((r) => this.store.getLayer(r.layerId)?.visible && !this.selection.some((x) => sameRef(x, r)));
+    const visible = found.filter((r) => this.store.getLayer(r.layerId)?.visible);
+    if (opts.replaceWith && !opts.add) {
+      // Herramienta «Seleccionar red conectada»: la red sustituye a la selección
+      this.setSelection(visible);
+      this.message('info', tr('core.select.network', { count: visible.length }));
+      return visible;
+    }
+    const add = visible.filter((r) => !this.selection.some((x) => sameRef(x, r)));
     this.setSelection([...this.selection, ...add]);
     this.message('info', add.length ? tr('core.select.connected', { count: add.length }) : tr('core.select.connectedNone'));
     return add;
@@ -4027,6 +4053,13 @@ export class MapEditor {
       created: (ref, info) => self.events.emit('feature-drawn', { ...ref, gps: info.gps }),
       applyEdit: (ops) => self.applyEditWith(ops, true),
       identify: (p) => void self.identify(p),
+      selectNetwork: async (r, add) => {
+        if (!self.validator.topology?.connectedLayers(r.layerId).length) {
+          self.message('warning', tr('core.select.noTopology'));
+          return;
+        }
+        await self.selectConnected([r], { add, replaceWith: true });
+      },
       sharedVertices: (r, c) => (self.linkShared ? self.sharedVertices(r, c) : []),
       sharedEdges: (r, a, b) => (self.linkShared ? self.sharedEdges(r, a, b) : []),
       isSharedVertex: (r, c) => self.isSharedVertex(r, c),

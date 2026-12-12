@@ -8,6 +8,7 @@ import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.
 
 export type ToolId =
   | 'select'
+  | 'select-network'
   | 'draw-point'
   | 'draw-line'
   | 'draw-polygon'
@@ -109,6 +110,8 @@ export interface ToolContext {
   zTolerance(): number;
   /** Consulta las capas WMS/WMTS visibles en un punto (GetFeatureInfo); el resultado llega por evento. */
   identify(lngLat: Position): void;
+  /** Selecciona la red conectada a una entidad (`add`: la añade a la selección actual). */
+  selectNetwork(ref: FeatureRef, add: boolean): Promise<void>;
 }
 
 /** Vértice de otra entidad que es el mismo nodo (topología). */
