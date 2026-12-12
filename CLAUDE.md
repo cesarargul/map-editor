@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **One PR per delivery.** If two changes are requested, open two PRs (the second after the first is merged when they share the branch).
 - Commits and PRs must **not** include a `Claude-Session:` line nor "Generated with Claude Code". A `Co-Authored-By` trailer is fine.
 - After opening a PR, watch it and send a **push notification** when its CI finishes (pass or fail). After a merge, watch the `pages.yml` run for the merge commit and notify when the deployment finishes.
+- Project skills in `.claude/skills/`: `/entrega` (full PR cycle: checks, docs, commit and push, PR, CI watch, post-merge deploy watch and branch reset) and `/propuesta` (explain a large feature, with cases, Z handling, what is left out and closed questions, before writing code).
 - Do not run prettier with its default config (the repo has none; the code is hand-formatted, long lines are normal).
 - Do not change how the PostGIS connector download link is built in the web component.
 - Snapping/topology phase 2 in progress (see `topology/`): shared vertex editing and noding at crossings done; next dangles, polygon gaps/overlaps (and points on lines, crossing-without-node validation).
