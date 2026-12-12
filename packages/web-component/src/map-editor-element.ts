@@ -87,6 +87,7 @@ export class MapEditorElement extends LitElement {
     recoverable: { state: true },
     issuesOpen: { state: true },
     geometryOpen: { state: true },
+    selectionOpen: { state: true },
     searchOpen: { state: true },
     issuesCollapsed: { state: true },
     busyLabel: { state: true },
@@ -134,6 +135,8 @@ export class MapEditorElement extends LitElement {
   declare issuesCollapsed: boolean;
   /** Menú «Geometría» abierto. */
   declare geometryOpen: boolean;
+  /** Menú de selección abierto (flecha junto a «Seleccionar»). */
+  declare selectionOpen: boolean;
   /** Buscador de lugares abierto. */
   declare searchOpen: boolean;
   declare tableOpen: boolean;
@@ -599,6 +602,7 @@ export class MapEditorElement extends LitElement {
     this.issuesOpen = false;
     this.issuesCollapsed = false;
     this.geometryOpen = false;
+    this.selectionOpen = false;
     this.busyLabel = null;
     this.featureInfo = null;
     this.whenReady = new Promise((r) => (this.resolveReady = r));
@@ -669,6 +673,7 @@ export class MapEditorElement extends LitElement {
         // la herramienta «Vértices» abre su tabla abajo, en lugar de la validación
         if (tool === 'vertices') this.issuesOpen = false;
         this.geometryOpen = false;
+        this.selectionOpen = false;
         // al dejar la herramienta «Información» se cierra su panel
         if (tool !== 'info' && this.featureInfo?.lngLat) ed.clearFeatureInfo();
         this.requestUpdate();
@@ -704,8 +709,9 @@ export class MapEditorElement extends LitElement {
       (() => {
         const onKey = (e: KeyboardEvent) => {
           if (this.dialog) return;
-          if (e.key === 'Escape' && this.geometryOpen) {
+          if (e.key === 'Escape' && (this.geometryOpen || this.selectionOpen)) {
             this.geometryOpen = false;
+            this.selectionOpen = false;
             e.preventDefault();
             return;
           }
@@ -747,8 +753,11 @@ export class MapEditorElement extends LitElement {
       this.resolveReady(ed);
       this.emit('editor-ready', { editor: ed });
     });
-    // Tocar el mapa cierra el menú «Geometría»
-    const closeMenu = () => (this.geometryOpen = false);
+    // Tocar el mapa cierra los menús «Geometría» y de selección
+    const closeMenu = () => {
+      this.geometryOpen = false;
+      this.selectionOpen = false;
+    };
     container.addEventListener('pointerdown', closeMenu);
     this.cleanup.push(() => container.removeEventListener('pointerdown', closeMenu));
     // Ajustar el mapa cuando cambie el tamaño del contenedor
@@ -861,10 +870,15 @@ export class MapEditorElement extends LitElement {
                     @me-open-snap-settings=${() => (this.dialog = { kind: 'snap' })}
                     @me-toggle-issues-panel=${() => this.toggleIssues()}
                     .geometryOpen=${this.geometryOpen}
+                    .selectionOpen=${this.selectionOpen}
                     @me-toggle-geometry-menu=${() => {
                       this.geometryOpen = !this.geometryOpen;
-                      // El menú y el buscador ocupan el mismo sitio
-                      if (this.geometryOpen) this.searchOpen = false;
+                      // Los menús y el buscador ocupan el mismo sitio
+                      if (this.geometryOpen) this.searchOpen = this.selectionOpen = false;
+                    }}
+                    @me-toggle-selection-menu=${() => {
+                      this.selectionOpen = !this.selectionOpen;
+                      if (this.selectionOpen) this.searchOpen = this.geometryOpen = false;
                     }}
                   ></me-toolbar>`
                 : nothing}
@@ -875,6 +889,9 @@ export class MapEditorElement extends LitElement {
                     @me-close-geometry-menu=${() => (this.geometryOpen = false)}
                     @me-open-distance-dialog=${(e: CustomEvent<{ kind: 'offset' | 'buffer' | 'centerline' | CadDialogKind }>) => (this.dialog = { kind: e.detail.kind })}
                   ></me-geometry-menu>`
+                : nothing}
+              ${this.selectionOpen && this.has('toolbar')
+                ? html`<me-selection-menu class="geo-menu panel" .editor=${ed} @me-close-selection-menu=${() => (this.selectionOpen = false)}></me-selection-menu>`
                 : nothing}
               ${this.renderSide(ed)}
               ${this.has('view3d') || this.has('toolbar') || this.has('gps') || this.mobileScale(ed)
@@ -894,7 +911,7 @@ export class MapEditorElement extends LitElement {
                     .open=${this.searchOpen}
                     @me-toggle-search=${(e: CustomEvent<{ open: boolean }>) => {
                       this.searchOpen = e.detail.open;
-                      if (this.searchOpen) this.geometryOpen = false;
+                      if (this.searchOpen) this.geometryOpen = this.selectionOpen = false;
                     }}
                   ></me-search>`
                 : nothing}

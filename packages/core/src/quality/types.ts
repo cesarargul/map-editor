@@ -23,7 +23,8 @@ export type RuleId =
   | 'duplicate-feature'
   | 'missing-node'
   | 'dangle'
-  | 'point-off-line';
+  | 'point-off-line'
+  | 'z-mismatch';
 
 export interface RuleInfo {
   id: RuleId;
@@ -74,6 +75,7 @@ export const RULES: readonly RuleInfo[] = [
   rule('missing-node', 'warning', true),
   rule('dangle', 'warning', true),
   rule('point-off-line', 'warning', true),
+  rule('z-mismatch', 'warning', true),
 ];
 
 export const RULE_INFO = Object.fromEntries(RULES.map((r) => [r.id, r])) as Record<RuleId, RuleInfo>;

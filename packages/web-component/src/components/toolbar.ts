@@ -23,9 +23,11 @@ export const toolText = (id: ToolId, what: ToolText): string => t(`tool.${id}.${
 
 /** Barra de herramientas de edición. */
 export class MeToolbar extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, issuesOpen: { type: Boolean }, geometryOpen: { type: Boolean } };
+  static override properties = { ...EditorConsumer.properties, issuesOpen: { type: Boolean }, geometryOpen: { type: Boolean }, selectionOpen: { type: Boolean } };
   /** El menú «Geometría» está abierto. */
   declare geometryOpen: boolean;
+  /** El menú de selección está abierto. */
+  declare selectionOpen: boolean;
   /** El panel de validación está abierto (botón pulsado). */
   declare issuesOpen: boolean;
   static override styles = [
@@ -57,6 +59,21 @@ export class MeToolbar extends EditorConsumer {
       }
       .issues {
         position: relative;
+      }
+      /* «Seleccionar» con su flecha de menú (debajo en la barra vertical, al lado en móvil) */
+      .split {
+        display: flex;
+        flex-direction: column;
+      }
+      button.caret {
+        padding: 0;
+        height: 14px;
+        min-height: 0;
+        justify-content: center;
+      }
+      button.caret svg {
+        width: 14px;
+        height: 14px;
       }
       .issues .count {
         position: absolute;
@@ -91,6 +108,15 @@ export class MeToolbar extends EditorConsumer {
           height: auto;
           margin: 2px 4px;
         }
+        .split {
+          flex-direction: row;
+          flex: none;
+        }
+        button.icon.caret {
+          width: 22px;
+          height: auto;
+          padding: 0;
+        }
       }
     `,
   ];
@@ -99,6 +125,7 @@ export class MeToolbar extends EditorConsumer {
     super();
     this.issuesOpen = false;
     this.geometryOpen = false;
+    this.selectionOpen = false;
     this.watch = ['validation-changed', 'tool-changed', 'history-changed', 'selection-changed', 'snap-config-changed', 'selection-mode-changed', 'active-layer-changed', 'layers-changed', 'available-tools-changed'];
   }
 
@@ -110,11 +137,24 @@ export class MeToolbar extends EditorConsumer {
     const sel = ed.getSelection().length;
     const additive = ed.isAdditiveSelection();
     return html`<div class="bar panel" role="toolbar" aria-label=${t('toolbar.label')}>
-      ${TOOLS.filter((tl) => ed.isToolAvailable(tl.id)).map(
-        (tl) => html`<button class="icon" title="${toolText(tl.id, 'label')} (${tl.key})" aria-label=${toolText(tl.id, 'label')} aria-pressed=${tool === tl.id} @click=${() => ed.setTool(tl.id)}>
-          ${icons[tl.icon]}
-        </button>`,
-      )}
+      ${TOOLS.filter((tl) => ed.isToolAvailable(tl.id)).map((tl) => {
+        const b = html`<button class="icon" title="${toolText(tl.id, 'label')} (${tl.key})" aria-label=${toolText(tl.id, 'label')} aria-pressed=${tool === tl.id} @click=${() => ed.setTool(tl.id)}>
+          ${tl.id === 'select' && additive ? icons.selectAdd : icons[tl.icon]}
+        </button>`;
+        if (tl.id !== 'select') return b;
+        return html`<div class="split">
+          ${b}<button
+            class="icon caret"
+            title=${t('selection.menu')}
+            aria-label=${t('selection.menu')}
+            aria-haspopup="menu"
+            aria-expanded=${!!this.selectionOpen}
+            @click=${() => this.fire('me-toggle-selection-menu')}
+          >
+            ${icons.caret}
+          </button>
+        </div>`;
+      })}
       <button
         class="icon"
         title=${t('toolbar.geometry.title')}
@@ -127,15 +167,6 @@ export class MeToolbar extends EditorConsumer {
         ${icons.geometry}
       </button>
       <div class="sep"></div>
-      <button
-        class="icon"
-        title=${t(additive ? 'toolbar.additive.on' : 'toolbar.additive.off')}
-        aria-label=${t('toolbar.additive')}
-        aria-pressed=${additive}
-        @click=${() => ed.setAdditiveSelection(!additive)}
-      >
-        ${icons.selectAdd}
-      </button>
       <button class="icon" title="${t('toolbar.delete')} (${t('key.delete')})" aria-label=${t('toolbar.delete')} ?disabled=${!sel} @click=${() => ed.deleteSelected()}>${icons.trash}</button>
       <button class="icon" title="${t('toolbar.undo')} (Ctrl+Z)" aria-label=${t('toolbar.undo')} ?disabled=${!ed.canUndo()} @click=${() => ed.undo()}>${icons.undo}</button>
       <button class="icon" title="${t('toolbar.redo')} (Ctrl+Y)" aria-label=${t('toolbar.redo')} ?disabled=${!ed.canRedo()} @click=${() => ed.redo()}>${icons.redo}</button>

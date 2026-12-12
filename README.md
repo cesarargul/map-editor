@@ -19,7 +19,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Open files by drag and drop** (files or whole folders): GeoJSON, Shapefile (loose or zipped), KML/KMZ, GPX, GeoPackage and FlatGeobuf; DXF, GML, CSV, MapInfo, DGN, FileGDB and more through GDAL-WASM, loaded only when needed.
 - **Round trip without losses:** the original CRS (e.g. ETRS89 / UTM 30N) and the Z coordinate are kept; UTM is inferred when a file declares no CRS. Download the whole layer or only the changes, in the same or another format and CRS.
 - **Change tracking** per feature (new / modified / deleted), unlimited undo/redo and **autosave** in the browser (IndexedDB): layers, changes, undo history and map view are recovered when the page is reopened.
-- **Editing:** select (click, Shift, rectangle), draw points, lines and polygons, edit vertices, move, delete, attributes (form, table and fields), vertex table with editable coordinates.
+- **Editing:** select (click, Shift, rectangle, connected network, all, invert), draw points, lines and polygons, edit vertices, move, delete, attributes (form, table and fields), vertex table with editable coordinates.
 - **Attribute table:** search, sort by any column, filter by selection, changes or map view, select the rows shown and calculate a field in many rows at once (fixed value, another field, length, area, Z or vertex count).
 - **Geometry tools:** reverse, continue and split lines, rotate, scale, merge, cut polygons, parallel offset, buffer, polygon centerlines, copy and paste between layers with attribute mapping, distance and bearing input while drawing, measure.
 - **CAD tools:** orthogonal drawing, perpendicular and parallel guides, relative angles, extend and trim lines, fillet, orthogonalize, mirror, rectangles and circles, points along a line, simplify and densify, move by distance and bearing.
@@ -306,6 +306,17 @@ editor.setSnapConfig({
 });
 ```
 
+### Selection menu
+
+The small arrow next to the *Select* button opens the selection menu:
+
+- **Select** — the selection tool.
+- **Add to selection** — a mode that replaces Shift (handy on a phone): each tap adds or removes a feature and dragging draws a selection rectangle. While it is on, the *Select* button shows a cursor with a plus sign.
+- **Select connected network** — adds to the selection everything joined to it through shared vertices, and so on (a whole pipe network from one pipe), in the layers that form nodes (*Topology* tab), hidden layers included in the search, though only features of visible layers are selected. In 3D, two vertices at different elevations (more than the snapping Z tolerance, 1 cm) are not connected, so a crossing at different levels stops the network; points and vertices without Z connect regardless of elevation. A line passing over another one without a vertex is not connected (validation flags it as a *crossing without node*).
+- **Select all** and **Invert selection** — in the active layer.
+
+Each option explains why it cannot be used at that moment. From code: `await editor.selectConnected()`, `editor.selectAll()`, `editor.invertSelection()`.
+
 ## Geometry validation
 
 The shield button opens the **Validation** panel. Choose what to validate (active layer, visible layers, all layers or the selection) and press *Validate*. From then on, every edit re-checks only the features that change, so fixed issues disappear by themselves.
@@ -332,12 +343,14 @@ The shield button opens the **Validation** panel. Choose what to validate (activ
 | Crossing without node: two features of layers that form nodes cross, touch or overlap without a shared vertex | Warning | Add the vertex |
 | Dangle: a line end stops short of, or overshoots, another line or polygon outline of a layer it forms nodes with | Warning | Join the end |
 | Point off line: a point stops short of a line or polygon outline of a layer it forms nodes with | Warning | Move it onto the line |
+| Node with different elevations: a line end meets a vertex of a layer it forms nodes with at another Z | Warning | Match the elevation |
 
-**Topology rules.** *Crossing without node* and *Dangle* compare each feature with the features of the layers it forms nodes with (the *Topology* tab of the ⚙ dialog; by default each layer only with itself, hidden layers included). A layer without topology is not checked.
+**Topology rules.** *Crossing without node*, *Dangle*, *Point off line* and *Node with different elevations* compare each feature with the features of the layers it forms nodes with (the *Topology* tab of the ⚙ dialog; by default each layer only with itself, hidden layers included). A layer without topology is not checked.
 
 - **Crossing without node:** X crossings, T junctions (only the feature whose segment is touched is flagged) and overlapping stretches. Lines crossing at different elevations (more than the Z tolerance apart) are a crossing at different levels, not a missing node. The fix inserts the vertex in that feature, with the Z interpolated along its own segment; fixing all inserts it in both.
 - **Dangle:** a line end that stops closer than the *dangle distance* (1 m by default) to another line or polygon outline without touching it, or that crosses it and sticks out less than that distance. Ends far from everything (dead ends) and lines running alongside another one are not flagged, nor are closed lines. The fix moves the end onto the other line (keeping its own Z) or trims it at the crossing, and inserts the node in the other feature with its interpolated Z. When two dangling ends face each other, one is joined to the other's end without moving it.
 - **Point off line:** a point closer than the dangle distance to a line or polygon outline, without touching it (for example a pole next to its power line, or a valve next to its pipe). The fix moves the point onto the nearest place of the line (keeping its own Z) and inserts the vertex in the line. A point lying on a line with no vertex under it is a *crossing without node* of the line. Points far from everything are not flagged.
+- **Node with different elevations:** a line end that coincides in plan with a vertex of another line or polygon (a node) but whose Z differs by more than the Z tolerance, so they are not connected in 3D (for example a service pipe whose end was captured 2 m above the main). Where two lines pass over each other and neither ends there, it is a crossing at different levels and is not flagged, so the two-elevation nodes created by *Nodes at crossings* are fine. Points are not compared with lines. The fix gives the end the Z of the line passing through (a T junction); when only line ends meet, all of them take the mean (or the Z of one in a locked layer). Only the Z of those vertices changes.
 - Example: walls that end at buildings. Make the walls layer form nodes with the buildings layer: walls that stop short of a façade or slightly enter it are flagged and fixed onto the outline, which gets the new vertex. Remember that the same rule also links shared vertices when editing.
 
 The elevation jump rule finds isolated vertices with a wrong Z (typical of 3D captures, they show up as spikes in the 3D view). Steady slopes and steps are not flagged, nor are the ends of a line, which only have one neighbour.
@@ -579,7 +592,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 
 - Tapping adds vertices. While drawing, a bar shows **Finish**, **Remove vertex** and **Cancel** (instead of double-click, Enter, Backspace and Esc), and the **90°** button for orthogonal drawing (instead of Shift).
 - With *Select*, tap a feature and then one of its vertices to drag it or delete it with **Delete vertex**.
-- The **Add to selection** button replaces Shift: each tap adds or removes a feature, and dragging draws a selection rectangle.
+- **Add to selection** (in the menu of the arrow next to *Select*) replaces Shift: each tap adds or removes a feature, and dragging draws a selection rectangle.
 - Handles are larger and snapping and selection tolerances are doubled on touch screens.
 - On narrow screens the layers panel starts collapsed and the attributes of the selected feature open in a collapsible bottom sheet.
 - With the GPS on, points and vertices can be taken at your position and lines recorded while walking (see [Field capture](#field-capture-gps)).

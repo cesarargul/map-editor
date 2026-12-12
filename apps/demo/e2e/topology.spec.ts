@@ -341,3 +341,54 @@ test('Puntos sobre líneas: dibujar un apoyo sobre el tendido crea el vértice e
   await expect.poll(tendido).toEqual(['0,50', '70,50', '100,50']);
   expect((await local(page, 'Apoyos'))[0]!.coords).toEqual([70, 50]);
 });
+
+test('Conectividad con Z: el extremo que llega a otra cota se marca y se iguala; «Seleccionar red conectada» sigue los nodos con la misma cota', async ({ page }) => {
+  const refs = await setup(page, [
+    {
+      name: 'Tuberías',
+      kind: 'LineString',
+      z: true,
+      features: [
+        { coords: [[0, 50, 10], [20, 50, 10], [50, 50, 10], [100, 50, 10]] }, // 0: principal
+        { coords: [[50, 50, 12], [50, 90, 12]] }, // 1: acometida que llega a otra cota
+        { coords: [[100, 50, 10], [100, 0, 10]] }, // 2: sigue por el extremo
+        { coords: [[20, 20, 30], [20, 50, 30], [20, 80, 30]] }, // 3: pasa por encima (paso a distinto nivel)
+        { coords: [[0, 0, 10], [0, 20, 10]] }, // 4: aislada
+      ],
+    },
+  ]);
+  await page.evaluate(() => window.editor.validate({ scope: 'all' }));
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').click();
+  const panel = page.locator('me-issues-panel');
+  const item = panel.locator('section[data-rule="z-mismatch"] li');
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText('2 m de diferencia de cota');
+  await expect(panel.locator('section[data-rule="missing-node"]')).toHaveCount(0);
+
+  // Sin arreglar, la acometida no está conectada en 3D
+  const caret = page.locator('me-toolbar button[aria-label="Opciones de selección"]');
+  const connected = async () => {
+    await page.evaluate((r) => window.editor.setSelection([r]), refs[0]!);
+    await caret.click();
+    await page.locator('me-selection-menu button[data-action="connected"]').click();
+    await expect(page.locator('me-selection-menu')).toHaveCount(0);
+  };
+  const selected = () => page.evaluate((all) => window.editor.getSelection().map((s) => all.findIndex((r) => r.featureId === s.featureId)).sort(), refs);
+  await connected();
+  await expect.poll(selected).toEqual([0, 2]);
+
+  await item.locator('button:has-text("Arreglar")').click();
+  await expect(panel.locator('section[data-rule="z-mismatch"]')).toHaveCount(0);
+  expect(((await local(page, 'Tuberías'))[1]!.coords as number[][]).map((p) => p[2])).toEqual([10, 12]);
+
+  await connected();
+  await expect.poll(selected).toEqual([0, 1, 2]);
+  await expect(page.locator('map-editor .toasts')).toContainText('Red conectada: 2 entidades añadidas a la selección.');
+
+  // Sin nada seleccionado, la opción está desactivada y dice por qué
+  await page.evaluate(() => window.editor.setSelection([]));
+  await caret.click();
+  const opt = page.locator('me-selection-menu button[data-action="connected"]');
+  await expect(opt).toBeDisabled();
+  await expect(opt).toContainText('Selecciona una entidad.');
+});

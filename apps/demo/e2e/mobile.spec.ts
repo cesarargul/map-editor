@@ -1912,3 +1912,33 @@ test('móvil: dibujar con toques un apoyo sobre el tendido crea el vértice en l
     });
   await expect.poll(count).toBe(3);
 });
+
+test('móvil: menú de selección junto a «Seleccionar» (dentro de la pantalla), red conectada y añadir a la selección', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[2]!.id }]);
+  });
+  const caret = page.locator('me-toolbar button[aria-label="Opciones de selección"]');
+  await expect(caret).toBeInViewport({ ratio: 1 });
+  await caret.tap();
+  const menu = page.locator('me-selection-menu');
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await menu.locator('button[data-action="connected"]').tap();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.editor.getSelection().length)).toBe(3);
+
+  // «Añadir a la selección» desde el menú: el botón de la herramienta cambia de icono
+  await caret.tap();
+  await menu.locator('button[data-action="additive"]').tap();
+  await expect.poll(() => page.evaluate(() => window.editor.isAdditiveSelection())).toBe(true);
+  await caret.tap();
+  await expect(menu.locator('button[data-action="additive"]')).toHaveAttribute('aria-checked', 'true');
+  // Tocar el mapa cierra el menú
+  const box = (await page.locator('map-editor #map').boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(menu).toHaveCount(0);
+});

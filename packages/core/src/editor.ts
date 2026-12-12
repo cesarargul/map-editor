@@ -10,6 +10,7 @@ import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeatur
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { layersConnect, type TopologyConfig } from './topology/config.js';
+import { traceNetwork } from './topology/network.js';
 import { applyNodeInserts, pointNode, segmentNodes, type NodeInsert, type NodeSegment } from './topology/noding.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
@@ -249,7 +250,7 @@ export interface EditorEvents extends Record<string, unknown> {
 }
 
 /** Reglas cuya posición es un punto concreto (vértice o cruce): al ir a ellas se acerca a ese punto. */
-const POINT_RULES = new Set(['missing-node', 'dangle', 'duplicate-vertex', 'stacked-vertex', 'spike', 'z-jump', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
+const POINT_RULES = new Set(['missing-node', 'dangle', 'z-mismatch', 'point-off-line', 'duplicate-vertex', 'stacked-vertex', 'spike', 'z-jump', 'ring-self-intersection', 'rings-cross', 'line-self-intersection']);
 
 const DRAW_KIND: Partial<Record<ToolId, Exclude<GeometryKind, 'Mixed'>>> = {
   'draw-point': 'Point',
@@ -339,12 +340,8 @@ export class MapEditor {
         return this.store.getLayers().filter((l) => layersConnect(cfg, layerId, l.id)).map((l) => l.id);
       },
       segmentsIn: (layerIds, box) => this.snapper.segmentsIn(layerIds, box),
-      verticesIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box),
-      pointsIn: (layerIds, box) =>
-        this.snapper.verticesIn(layerIds, box).filter((v) => {
-          const t = this.store.getFeature(v.layerId, v.featureId)?.geometry?.type;
-          return t === 'Point' || t === 'MultiPoint';
-        }),
+      verticesIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box).map((v) => ({ ...v, point: this.isPointFeature(v.layerId, v.featureId) })),
+      pointsIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box).filter((v) => this.isPointFeature(v.layerId, v.featureId)),
       nodeTolerance: () => this.snapper.config.topology.tolerance,
     };
 
@@ -3296,6 +3293,11 @@ export class MapEditor {
   // --- Vértices (tabla de vértices y API) --------------------------------------------------------
 
   /** Geometría editable de una entidad (copia que se puede modificar), o `null` con aviso si la capa está bloqueada. */
+  private isPointFeature(layerId: string, featureId: string): boolean {
+    const t = this.store.getFeature(layerId, featureId)?.geometry?.type;
+    return t === 'Point' || t === 'MultiPoint';
+  }
+
   private editableFeature(layerId: string, featureId: string): { layer: LayerInfo; geometry: Geometry } | null {
     const layer = this.store.getLayer(layerId);
     const feature = this.store.getFeature(layerId, featureId);
@@ -3731,6 +3733,77 @@ export class MapEditor {
     this.events.emit('selection-changed', { selection: [...next] });
     this.emitEditState();
     this.refreshCommands();
+  }
+
+  /** Por qué no se puede seleccionar la red conectada (o `null` si se puede). */
+  getSelectConnectedAvailability(): string | null {
+    if (!this.selection.length) return tr('core.select.what', { what: tr('core.select.feature') });
+    if (this.selection.every((r) => !this.validator.topology?.connectedLayers(r.layerId).length)) return tr('core.select.noTopology');
+    return null;
+  }
+
+  /**
+   * Añade a la selección la red conectada a lo seleccionado: las entidades que comparten un vértice
+   * con ella, y así sucesivamente, en las capas que forman nodo (reglas de topología). La búsqueda
+   * pasa también por capas ocultas, pero solo se seleccionan las entidades de capas visibles. En
+   * 3D, dos vértices con cotas distintas (más que la tolerancia Z del snapping) no están conectados.
+   */
+  async selectConnected(): Promise<FeatureRef[]> {
+    const reason = this.getSelectConnectedAvailability();
+    if (reason) throw new Error(reason);
+    const src = this.validator.topology!;
+    const start = this.selection.filter((r) => src.connectedLayers(r.layerId).length);
+    const found = await this.withBusy(tr('core.busy.network'), () =>
+      traceNetwork(
+        start,
+        src,
+        (r) => {
+          const f = this.store.getFeature(r.layerId, r.featureId);
+          return f && f.status !== 'deleted' ? f.geometry : null;
+        },
+        { tolerance: this.snapper.config.topology.tolerance, zTolerance: this.snapper.config.zTolerance },
+      ),
+    );
+    const add = found.filter((r) => this.store.getLayer(r.layerId)?.visible && !this.selection.some((x) => sameRef(x, r)));
+    this.setSelection([...this.selection, ...add]);
+    this.message('info', add.length ? tr('core.select.connected', { count: add.length }) : tr('core.select.connectedNone'));
+    return add;
+  }
+
+  /** Por qué no se puede seleccionar todo o invertir la selección de la capa activa (o `null`). */
+  getSelectLayerAvailability(): string | null {
+    const layer = this.activeLayer ? this.store.getLayer(this.activeLayer) : null;
+    if (!layer) return tr('core.select.noLayer');
+    if (!layer.visible) return tr('core.select.hiddenLayer');
+    return null;
+  }
+
+  private activeFeatures(): FeatureRef[] {
+    const layerId = this.activeLayer!;
+    return this.store
+      .getFeatures(layerId)
+      .filter((f) => f.status !== 'deleted')
+      .map((f) => ({ layerId, featureId: f.id }));
+  }
+
+  /** Selecciona todas las entidades de la capa activa. */
+  selectAll(): FeatureRef[] {
+    const reason = this.getSelectLayerAvailability();
+    if (reason) throw new Error(reason);
+    const refs = this.activeFeatures();
+    this.setSelection(refs);
+    return refs;
+  }
+
+  /** Selecciona las entidades de la capa activa que no lo están (y quita las demás de la selección). */
+  invertSelection(): FeatureRef[] {
+    const reason = this.getSelectLayerAvailability();
+    if (reason) throw new Error(reason);
+    const refs = this.activeFeatures().filter((r) => !this.selection.some((x) => sameRef(x, r)));
+    const layerId = this.activeLayer;
+    this.setSelection(refs);
+    if (layerId) this.setActiveLayer(layerId);
+    return refs;
   }
 
   deleteSelected(): void {
