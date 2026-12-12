@@ -440,6 +440,8 @@ export const es = {
   "validation.cfg.zTolerance.hint": "Dos cotas que difieren menos que esto se consideran la misma.",
   "validation.cfg.minLength": "Longitud mínima",
   "validation.cfg.minLength.hint": "Líneas más cortas se marcan como minúsculas.",
+  "validation.cfg.dangleDistance": "Distancia de extremo suelto",
+  "validation.cfg.dangleDistance.hint": "Extremos de línea que se quedan a menos de esto de otra línea o polígono de una capa que forma nodo, o que la cruzan y sobresalen menos.",
   "validation.cfg.minArea": "Área mínima",
   "validation.cfg.minArea.hint": "Anillos con menos área se marcan como minúsculos.",
   "validation.cfg.spikeAngle": "Ángulo de pico",

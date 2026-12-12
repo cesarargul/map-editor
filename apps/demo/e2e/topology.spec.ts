@@ -258,3 +258,51 @@ test('Nodos en cruces: llevar el extremo de una línea sobre otra (unión en T) 
   await drag(page, [30, 50], [40, 60]);
   await expect.poll(async () => (await local(page, 'Calles')).map((f) => (f.coords as number[][]).some((p) => p[0] === 40 && p[1] === 60))).toEqual([true, true]);
 });
+
+test('validación: extremos sueltos de muros contra edificios y cruces sin nodo, con arreglo, deshacer y distancia configurable', async ({ page }) => {
+  await setup(
+    page,
+    [
+      { name: 'Muros', kind: 'LineString', features: [{ coords: [[-10, 5], [-0.5, 5]] }, { coords: [[-10, 8], [0.3, 8]] }] },
+      { name: 'Edificios', kind: 'Polygon', features: [{ coords: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] }] },
+    ],
+    [-12, -2, 12, 12],
+  );
+  // Sin regla de topología entre las dos capas no se comparan
+  await page.evaluate(() => window.editor.validate({ scope: 'all' }));
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').click();
+  const panel = page.locator('me-issues-panel');
+  await expect(panel.locator('section[data-rule="dangle"]')).toHaveCount(0);
+
+  // Muros forma nodo con Edificios: se vuelve a calcular sola
+  await page.evaluate(() => {
+    const id = (name: string) => window.editor.getLayers().find((l) => l.name === name)!.id;
+    const [muros, edificios] = [id('Muros'), id('Edificios')];
+    window.editor.setTopologyConfig({ rules: { [muros!]: ['self', edificios!] } });
+  });
+  await expect(panel.locator('section[data-rule="dangle"] li')).toHaveCount(2);
+  await expect(panel.locator('section[data-rule="dangle"]')).toContainText('se queda a 0,5 m');
+  await expect(panel.locator('section[data-rule="dangle"]')).toContainText('se pasa 0,3 m');
+  // El cruce del muro que se pasa se marca en el edificio (en el muro ya va como extremo suelto)
+  await expect(panel.locator('section[data-rule="missing-node"] li')).toHaveCount(1);
+
+  // Arreglar todas: los muros acaban en la fachada y el edificio tiene los dos vértices nuevos
+  await panel.locator('section[data-rule="dangle"] button:has-text("Arreglar todas (2)")').click();
+  await expect(panel.locator('section[data-rule="dangle"]')).toHaveCount(0);
+  await expect(panel.locator('section[data-rule="missing-node"]')).toHaveCount(0);
+  const ring = () => page.evaluate(() => (window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Edificios')!.id)[0]!.geometry as GeoJSON.Polygon).coordinates[0]!.length);
+  expect(await ring()).toBe(7);
+  // Se deshace en un paso
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect(panel.locator('section[data-rule="dangle"] li')).toHaveCount(2);
+  expect(await ring()).toBe(5);
+
+  // Con una distancia de 0,4 m solo queda el muro que se pasa 0,3 m
+  await panel.locator('button[aria-label="Configurar la validación"]').click();
+  const dlg = page.locator('me-validation-settings');
+  await expect(dlg.locator('#dangleDistance')).toHaveValue('1');
+  await dlg.locator('#dangleDistance').fill('0.4');
+  await dlg.locator('button:has-text("Guardar")').click();
+  await expect(panel.locator('section[data-rule="dangle"] li')).toHaveCount(1);
+  await expect(panel.locator('section[data-rule="dangle"]')).toContainText('se pasa 0,3 m');
+});

@@ -441,6 +441,8 @@ export const en: Record<keyof typeof es, Message> = {
   "validation.cfg.zTolerance.hint": "Two elevations that differ by less than this are considered the same.",
   "validation.cfg.minLength": "Minimum length",
   "validation.cfg.minLength.hint": "Shorter lines are flagged as tiny.",
+  "validation.cfg.dangleDistance": "Dangle distance",
+  "validation.cfg.dangleDistance.hint": "Line ends that stop closer than this to another line or polygon of a layer that forms nodes, or that cross it and stick out less.",
   "validation.cfg.minArea": "Minimum area",
   "validation.cfg.minArea.hint": "Rings with less area are flagged as tiny.",
   "validation.cfg.spikeAngle": "Spike angle",

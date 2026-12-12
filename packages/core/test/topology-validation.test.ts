@@ -1,0 +1,235 @@
+import type { Geometry, LineString, Polygon, Position } from 'geojson';
+import { describe, expect, it } from 'vitest';
+import { FeatureStore } from '../src/store/store.js';
+import { memorySource } from '../src/io/index.js';
+import { Snapper } from '../src/snapping/snapper.js';
+import { normalizeSnapConfig } from '../src/snapping/config.js';
+import { layersConnect } from '../src/topology/config.js';
+import { normalizeValidationConfig, type ValidationConfig } from '../src/quality/types.js';
+import { Validator } from '../src/quality/validator.js';
+import { applyTopoFix } from '../src/quality/topology.js';
+
+// Coordenadas en metros alrededor de (−3, 40)
+const LAT = 40;
+const M = 1 / 111_320;
+const KX = M / Math.cos((LAT * Math.PI) / 180);
+const P = (x: number, y: number, z?: number): Position => (z === undefined ? [-3 + x * KX, LAT + y * M] : [-3 + x * KX, LAT + y * M, z]);
+const line = (...pts: Position[]): LineString => ({ type: 'LineString', coordinates: pts });
+const square = (x: number, y: number, s: number): Polygon => ({ type: 'Polygon', coordinates: [[P(x, y), P(x + s, y), P(x + s, y + s), P(x, y + s), P(x, y)]] });
+/** Posición en metros (para comparar). */
+const r3 = (v: number) => Math.round(v * 1000) / 1000 + 0;
+const xy = (p: Position) => [r3((p[0]! + 3) / KX), r3((p[1]! - LAT) / M)];
+
+interface LayerSpec {
+  id: string;
+  features: Geometry[];
+  hasZ?: boolean;
+}
+
+function setup(layers: LayerSpec[], rules: Record<string, string[]> = {}, config: Partial<ValidationConfig> = {}) {
+  const store = new FeatureStore();
+  for (const l of layers) store.addLayer({ id: l.id, name: l.id, source: memorySource(!!l.hasZ), features: l.features.map((geometry) => ({ geometry })) });
+  const snapper = new Snapper(normalizeSnapConfig({ topology: { enabled: true, tolerance: 0.001, rules } }));
+  for (const l of layers) snapper.indexLayer(l.id, store.getFeatures(l.id));
+  const v = new Validator(normalizeValidationConfig(config));
+  v.topology = {
+    connectedLayers: (id) => store.getLayers().filter((l) => layersConnect(snapper.config.topology, id, l.id)).map((l) => l.id),
+    segmentsIn: (ids, box) => snapper.segmentsIn(ids, box),
+    verticesIn: (ids, box) => snapper.verticesIn(ids, box),
+    nodeTolerance: () => snapper.config.topology.tolerance,
+  };
+  const ids = (layerId: string) => store.getFeatures(layerId).map((f) => f.id);
+  const geom = (layerId: string, i: number) => store.getFeature(layerId, ids(layerId)[i]!)!.geometry as LineString;
+  const ring = (layerId: string, i: number) => (store.getFeature(layerId, ids(layerId)[i]!)!.geometry as Polygon).coordinates[0]!;
+  /** Aplica a la vez los arreglos de las incidencias indicadas, como el editor. */
+  const fix = (issueIds: string[]) => {
+    const work = new Map<string, Geometry | null>();
+    const ws = {
+      get: (layerId: string, featureId: string) => {
+        const k = layerId + '|' + featureId;
+        if (!work.has(k)) work.set(k, structuredClone(store.getFeature(layerId, featureId)!.geometry));
+        return work.get(k)!;
+      },
+    };
+    const issues = issueIds.map((id) => v.get(id)!);
+    const ordered = [...issues.filter((i) => i.rule === 'missing-node'), ...issues.filter((i) => i.rule === 'dangle')];
+    const ok = ordered.map((i) => applyTopoFix(ws, i, v.topologyFix(i.id)!, { tolerance: 0.001, dangleDistance: v.config.dangleDistance }));
+    const changed = new Map<string, string[]>();
+    store.transact('arreglar', (tx) => {
+      for (const [k, g] of work) {
+        const [layerId, featureId] = k.split('|') as [string, string];
+        tx.setGeometry(layerId, featureId, g);
+        changed.set(layerId, [...(changed.get(layerId) ?? []), featureId]);
+      }
+    });
+    for (const [layerId, fids] of changed) {
+      snapper.updateFeatures(layerId, fids.map((id) => ({ id, feature: store.getFeature(layerId, id) })));
+      v.update(store, layerId, fids);
+    }
+    return ok;
+  };
+  const run = () => v.run(store, store.getLayers().map((l) => ({ layerId: l.id })));
+  return { store, snapper, v, ids, geom, ring, fix, run };
+}
+
+const rules = (v: Validator) => v.list().map((i) => i.rule);
+
+describe('validación: cruce sin nodo', () => {
+  it('un cruce en X marca las dos líneas y el arreglo deja el nodo en ambas', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(10, 0)), line(P(5, -5), P(5, 5))] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => i.rule)).toEqual(['missing-node', 'missing-node']);
+    expect(xy(issues[0]!.location!)).toEqual([5, 0]);
+    expect(issues.every((i) => i.fixable)).toBe(true);
+    t.fix(issues.map((i) => i.id));
+    expect(t.geom('a', 0).coordinates.map(xy)).toEqual([[0, 0], [5, 0], [10, 0]]);
+    expect(t.geom('a', 1).coordinates.map(xy)).toEqual([[5, -5], [5, 0], [5, 5]]);
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('en una unión en T solo se marca la línea del tramo, y no hay extremo suelto', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(10, 0)), line(P(5, 0), P(5, 5))] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => [i.rule, t.ids('a').indexOf(i.featureId)])).toEqual([['missing-node', 0]]);
+  });
+
+  it('con el vértice común no hay incidencias', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(5, 0), P(10, 0)), line(P(5, -5), P(5, 0), P(5, 5))] }]);
+    await t.run();
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('un cruce a distinta cota (paso a nivel) no es un nodo; a la misma cota sí, con la Z interpolada', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [line(P(0, 0, 100), P(10, 0, 100)), line(P(5, -5, 106), P(5, 5, 106))] }]);
+    await t.run();
+    expect(t.v.list()).toEqual([]);
+    const u = setup([{ id: 'a', hasZ: true, features: [line(P(0, 0, 100), P(10, 0, 110)), line(P(5, -5, 100), P(5, 5, 110))] }]);
+    await u.run();
+    u.fix(u.v.list().map((i) => i.id));
+    expect(u.geom('a', 0).coordinates[1]![2]).toBeCloseTo(105);
+    expect(u.geom('a', 1).coordinates[1]![2]).toBeCloseTo(105);
+  });
+
+  it('solo entre capas que forman nodo', async () => {
+    const layers = [
+      { id: 'a', features: [line(P(0, 0), P(10, 0))] },
+      { id: 'b', features: [line(P(5, -5), P(5, 5))] },
+    ];
+    const t = setup(layers);
+    await t.run();
+    expect(t.v.list()).toEqual([]);
+    const u = setup(layers, { a: ['self', 'b'] });
+    await u.run();
+    expect(rules(u.v)).toEqual(['missing-node', 'missing-node']);
+    const off = setup(layers, { a: ['self', 'b'] }, { rules: { 'missing-node': false } });
+    await off.run();
+    expect(off.v.list()).toEqual([]);
+  });
+});
+
+describe('validación: extremos sueltos', () => {
+  it('se queda corta: se marca y el arreglo lleva el extremo a la otra línea (con su Z) y crea ahí el nodo', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [line(P(0, 0, 50), P(10, 0, 60)), line(P(4, 5, 80), P(4, 0.5, 70))] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => [i.rule, t.ids('a').indexOf(i.featureId)])).toEqual([['dangle', 1]]);
+    expect(issues[0]!.path).toEqual([1]);
+    expect(issues[0]!.message).toContain('0,5 m');
+    t.fix([issues[0]!.id]);
+    const moved = t.geom('a', 1).coordinates[1]!;
+    expect(xy(moved)).toEqual([4, 0]);
+    expect(moved[2]).toBe(70); // conserva su cota
+    const target = t.geom('a', 0).coordinates;
+    expect(target.map(xy)).toEqual([[0, 0], [4, 0], [10, 0]]);
+    expect(target[1]![2]).toBeCloseTo(54); // interpolada en su tramo
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('se pasa: se marca solo como extremo suelto y el arreglo recorta en el cruce', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(10, 0)), line(P(4, 5), P(4, 2), P(4, -0.4))] }]);
+    await t.run();
+    expect(t.v.list().map((i) => [i.rule, t.ids('a').indexOf(i.featureId)])).toEqual([
+      ['missing-node', 0],
+      ['dangle', 1],
+    ]);
+    const dangle = t.v.list().find((i) => i.rule === 'dangle')!;
+    expect(dangle.message).toContain('0,4 m');
+    t.fix([dangle.id]);
+    expect(t.geom('a', 1).coordinates.map(xy)).toEqual([[4, 5], [4, 2], [4, 0]]);
+    expect(t.geom('a', 0).coordinates.map(xy)).toEqual([[0, 0], [4, 0], [10, 0]]);
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('no se marcan los extremos lejos de todo ni junto a una línea paralela', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(10, 0)), line(P(4, 10), P(4, 3)), line(P(0, 0.5), P(8, 0.5))] }]);
+    // La tercera va paralela a 0,5 m de la primera; la segunda acaba a 2,5 m de la tercera
+    await t.run();
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('la distancia de extremo suelto se puede cambiar', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(10, 0)), line(P(4, 5), P(4, 2))] }], {}, { dangleDistance: 3 });
+    await t.run();
+    expect(rules(t.v)).toEqual(['dangle']);
+  });
+
+  it('muros que acaban en el contorno de edificaciones de otra capa que forma nodo', async () => {
+    const layers = [
+      { id: 'muros', features: [line(P(-10, 5), P(-0.6, 5)), line(P(-10, 2), P(0, 2)), line(P(-10, 8), P(0.3, 8))] },
+      { id: 'edificios', features: [square(0, 0, 10)] },
+    ];
+    const sin = setup(layers);
+    await sin.run();
+    expect(sin.v.list()).toEqual([]);
+    const t = setup(layers, { muros: ['self', 'edificios'] });
+    await t.run();
+    const muros = t.ids('muros');
+    const issues = t.v.list().filter((i) => i.layerId === 'muros');
+    expect(issues.map((i) => [i.rule, muros.indexOf(i.featureId)])).toEqual([
+      ['dangle', 0],
+      ['dangle', 2],
+    ]);
+    t.fix(t.v.list().map((i) => i.id));
+    expect(t.geom('muros', 0).coordinates.map(xy)).toEqual([[-10, 5], [0, 5]]);
+    expect(t.geom('muros', 2).coordinates.map(xy)).toEqual([[-10, 8], [0, 8]]);
+    expect(t.ring('edificios', 0).map(xy)).toEqual([[0, 0], [10, 0], [10, 10], [0, 10], [0, 8], [0, 5], [0, 2], [0, 0]]);
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('dos extremos sueltos enfrentados se unen en el de la otra línea, sin cruzarse', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(5, 0)), line(P(10, 0), P(5.5, 0))] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(rules(t.v)).toEqual(['dangle', 'dangle']);
+    t.fix(issues.map((i) => i.id));
+    const a = t.geom('a', 0).coordinates.map(xy);
+    const b = t.geom('a', 1).coordinates.map(xy);
+    expect(a[1]).toEqual(b[1]);
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('las líneas cerradas no tienen extremos sueltos', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(5, 0), P(5, 5), P(0, 0)), line(P(10, 0), P(10, 0.5))] }]);
+    await t.run();
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('se mantiene al día al editar la otra entidad', async () => {
+    const t = setup([{ id: 'a', features: [line(P(0, 0), P(10, 0)), line(P(4, 5), P(4, 0))] }]);
+    await t.run();
+    expect(rules(t.v)).toEqual(['missing-node']);
+    // Se aparta un poco la línea de destino: el extremo queda suelto
+    const id = t.ids('a')[0]!;
+    t.store.transact('x', (tx) => tx.setGeometry('a', id, line(P(0, -0.5), P(10, -0.5))));
+    t.snapper.updateFeatures('a', [{ id, feature: t.store.getFeature('a', id) }]);
+    expect(t.v.update(t.store, 'a', [id])).toBe(true);
+    expect(rules(t.v)).toEqual(['dangle']);
+    // Y se borra: ya no hay nada cerca
+    t.store.transact('x', (tx) => tx.delete('a', id));
+    t.snapper.updateFeatures('a', [{ id, feature: null }]);
+    t.v.update(t.store, 'a', [id]);
+    expect(t.v.list()).toEqual([]);
+  });
+});
