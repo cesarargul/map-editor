@@ -22,7 +22,8 @@ export type RuleId =
   | 'z-jump'
   | 'duplicate-feature'
   | 'missing-node'
-  | 'dangle';
+  | 'dangle'
+  | 'point-off-line';
 
 export interface RuleInfo {
   id: RuleId;
@@ -72,6 +73,7 @@ export const RULES: readonly RuleInfo[] = [
   rule('duplicate-feature', 'warning', true),
   rule('missing-node', 'warning', true),
   rule('dangle', 'warning', true),
+  rule('point-off-line', 'warning', true),
 ];
 
 export const RULE_INFO = Object.fromEntries(RULES.map((r) => [r.id, r])) as Record<RuleId, RuleInfo>;
@@ -89,7 +91,7 @@ export interface ValidationConfig {
   spikeAngle: number;
   /** Salto de cota (metros): un vértice que queda por encima o por debajo de sus dos vecinos más que esto es un pico de cota. */
   zJump: number;
-  /** Distancia de extremo suelto (metros): el extremo de una línea que se queda a menos de esto de otra línea (o del contorno de un polígono) de una capa con la que forma nodo, o que la cruza y sobresale menos de esto. */
+  /** Distancia de extremo suelto (metros): el extremo de una línea que se queda a menos de esto de otra línea (o del contorno de un polígono) de una capa con la que forma nodo, o que la cruza y sobresale menos de esto. También para los puntos que se quedan cerca de una línea sin tocarla. */
   dangleDistance: number;
   /** Reglas desactivadas (`false`). Por defecto todas activas. */
   rules: Partial<Record<RuleId, boolean>>;

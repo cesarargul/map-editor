@@ -306,3 +306,38 @@ test('validación: extremos sueltos de muros contra edificios y cruces sin nodo,
   await expect(panel.locator('section[data-rule="dangle"] li')).toHaveCount(1);
   await expect(panel.locator('section[data-rule="dangle"]')).toContainText('se pasa 0,3 m');
 });
+
+test('Puntos sobre líneas: dibujar un apoyo sobre el tendido crea el vértice en la línea; la validación marca el que se queda cerca y lo lleva a la línea', async ({ page }) => {
+  await setup(page, [
+    { name: 'Tendido', kind: 'LineString', features: [{ coords: [[0, 50], [100, 50]] }] },
+    { name: 'Apoyos', kind: 'Point', features: [{ coords: [[70, 50.6]] }] },
+  ]);
+  await page.evaluate(() => {
+    const id = (name: string) => window.editor.getLayers().find((l) => l.name === name)!.id;
+    window.editor.setTopologyConfig({ rules: { [id('Apoyos')]: ['self', id('Tendido')] } });
+    window.editor.setActiveLayer(id('Apoyos'));
+  });
+  await page.locator('me-toolbar button[aria-label="Dibujar punto"]').click();
+  await expect(page.locator('me-edit-actions input[data-input="nodeCrossings"]')).toBeChecked();
+  await clickAt(page, 40, 50);
+  await expect.poll(async () => (await local(page, 'Apoyos')).length).toBe(2);
+  const tendido = async () => ((await local(page, 'Tendido'))[0]!.coords as number[][]).map((p) => p.join(','));
+  await expect.poll(tendido).toEqual(['0,50', '40,50', '100,50']);
+  // Un solo paso de deshacer: el punto y el vértice
+  await page.keyboard.press('Control+z');
+  await expect.poll(tendido).toEqual(['0,50', '100,50']);
+  expect((await local(page, 'Apoyos')).length).toBe(1);
+
+  // Validación: el apoyo que se queda a 0,6 m
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.editor.validate({ scope: 'all' }));
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').click();
+  const panel = page.locator('me-issues-panel');
+  const item = panel.locator('section[data-rule="point-off-line"] li');
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText('se queda a 0,6 m');
+  await item.locator('button:has-text("Arreglar")').click();
+  await expect(panel.locator('section[data-rule="point-off-line"]')).toHaveCount(0);
+  await expect.poll(tendido).toEqual(['0,50', '70,50', '100,50']);
+  expect((await local(page, 'Apoyos'))[0]!.coords).toEqual([70, 50]);
+});

@@ -10,7 +10,7 @@ import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeatur
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
 import { normalizeSnapConfig, type SnapConfig } from './snapping/config.js';
 import { layersConnect, type TopologyConfig } from './topology/config.js';
-import { applyNodeInserts, segmentNodes, type NodeInsert, type NodeSegment } from './topology/noding.js';
+import { applyNodeInserts, pointNode, segmentNodes, type NodeInsert, type NodeSegment } from './topology/noding.js';
 import { lerpCoord, Snapper, type SnapResult } from './snapping/snapper.js';
 import { COMMANDS, type CommandContext, type CommandId, type CommandState } from './edit/commands.js';
 import { isEmptyOps, type EditOps } from './edit/ops.js';
@@ -292,7 +292,7 @@ function nextPaint(): Promise<void> {
  * Angular o propia) usa esta API y sus eventos.
  */
 /** Herramientas que crean nodos en los cruces al editar (con la casilla «Nodos en cruces»). */
-const NODING_TOOLS = new Set<ToolId>(['draw-line', 'draw-polygon', 'select', 'vertices', 'move', 'rotate', 'scale', 'continue-line', 'extend-line', 'trim-line', 'fillet', 'mirror', 'draw-rectangle', 'draw-circle']);
+const NODING_TOOLS = new Set<ToolId>(['draw-point', 'draw-line', 'draw-polygon', 'select', 'vertices', 'move', 'rotate', 'scale', 'continue-line', 'extend-line', 'trim-line', 'fillet', 'mirror', 'draw-rectangle', 'draw-circle']);
 
 export class MapEditor {
   readonly events = new Emitter<EditorEvents>();
@@ -340,6 +340,11 @@ export class MapEditor {
       },
       segmentsIn: (layerIds, box) => this.snapper.segmentsIn(layerIds, box),
       verticesIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box),
+      pointsIn: (layerIds, box) =>
+        this.snapper.verticesIn(layerIds, box).filter((v) => {
+          const t = this.store.getFeature(v.layerId, v.featureId)?.geometry?.type;
+          return t === 'Point' || t === 'MultiPoint';
+        }),
       nodeTolerance: () => this.snapper.config.topology.tolerance,
     };
 
@@ -1005,20 +1010,39 @@ export class MapEditor {
     const tol = this.snapper.config.topology.tolerance;
     const key = (layerId: string, featureId: string) => `${layerId}\u0000${featureId}`;
     const changed: Array<{ ref: FeatureRef; key: string; layers: string[]; segments: NodeSegment[] }> = [];
+    // Puntos dibujados o movidos: crean el nodo en las líneas sobre las que caen
+    const movedPoints: Array<{ key: string; layers: string[]; coords: Position[] }> = [];
     for (const c of tx.featureChanges.values()) {
       const f = this.store.getFeature(c.layerId, c.featureId);
       if (!f?.geometry || f.status === 'deleted') continue;
       const layers = this.topologyLayers(c.layerId);
       if (!layers.length) continue;
       const k = key(c.layerId, c.featureId);
-      const segments = getSegments(f.geometry).map((sg) => ({ key: k, a: sg.a, b: sg.b, insertPath: sg.insertPath }));
+      const g = f.geometry;
+      if (g.type === 'Point' || g.type === 'MultiPoint') {
+        movedPoints.push({ key: k, layers, coords: g.type === 'Point' ? [g.coordinates] : g.coordinates });
+        continue;
+      }
+      const segments = getSegments(g).map((sg) => ({ key: k, a: sg.a, b: sg.b, insertPath: sg.insertPath }));
       if (segments.length) changed.push({ ref: { layerId: c.layerId, featureId: c.featureId }, key: k, layers, segments });
     }
-    if (!changed.length) return [];
+    if (!changed.length && !movedPoints.length) return [];
     const changedKeys = new Set(changed.map((c) => c.key));
     const refs = new Map<string, FeatureRef>(changed.map((c) => [c.key, c.ref]));
     const inserts: NodeInsert[] = [];
     const cfg = this.snapper.config.topology;
+    for (const pt of movedPoints) {
+      for (const p of pt.coords) {
+        for (const sg of this.snapper.segmentsIn(pt.layers, this.metreBox(p, tol))) {
+          const k = key(sg.layerId, sg.featureId);
+          if (changedKeys.has(k) || k === pt.key) continue;
+          const hit = pointNode(p, { key: k, a: sg.a, b: sg.b, insertPath: [...sg.pathA.slice(0, -1), sg.pathA[sg.pathA.length - 1]! + 1] }, tol);
+          if (!hit) continue;
+          refs.set(k, { layerId: sg.layerId, featureId: sg.featureId });
+          inserts.push(hit);
+        }
+      }
+    }
     changed.forEach((f, i) => {
       for (const s of f.segments) {
         const a = this.metreBox(s.a, tol);
@@ -3560,7 +3584,7 @@ export class MapEditor {
 
   /**
    * Arreglos de cruces sin nodo y extremos sueltos: se aplican uno tras otro sobre copias de las
-   * geometrías (primero los nodos y luego los extremos), y cada uno se recalcula sobre lo que han
+   * geometrías (primero los nodos y luego los extremos y los puntos), y cada uno se recalcula sobre lo que han
    * dejado los anteriores. Añade a `changes` las entidades que cambian (también las de destino).
    */
   private applyTopologyFixes(topo: Array<{ issue: ValidationIssue; fix: TopoFix }>, changes: Array<{ layerId: string; featureId: string; geometry: Geometry | null; count: number }>): number {
@@ -3581,7 +3605,7 @@ export class MapEditor {
       },
     };
     const opts = { tolerance: this.snapper.config.topology.tolerance, dangleDistance: this.validator.config.dangleDistance };
-    const ordered = [...topo.filter((t) => t.fix.rule === 'missing-node'), ...topo.filter((t) => t.fix.rule === 'dangle')];
+    const ordered = [...topo.filter((t) => t.fix.rule === 'missing-node'), ...topo.filter((t) => t.fix.rule !== 'missing-node')];
     const done = new Map<string, number>();
     let extra = 0;
     for (const t of ordered) {

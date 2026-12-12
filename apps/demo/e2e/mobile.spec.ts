@@ -1881,3 +1881,34 @@ test('móvil: extremo suelto de un muro contra un edificio, con el arreglo y la 
   const box = (await input.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
+
+test('móvil: dibujar con toques un apoyo sobre el tendido crea el vértice en la línea', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const target = await page.evaluate(() => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const tendido = window.editor.createLayer('Tendido', 'LineString');
+    const apoyos = window.editor.createLayer('Apoyos', 'Point');
+    window.editor.applyEdit({ label: 'prueba', add: [{ layerId: tendido.id, geometry: { type: 'LineString', coordinates: [ll(0, 50), ll(100, 50)] }, properties: {} }] });
+    window.editor.setSelection([]);
+    window.editor.setTopologyConfig({ rules: { [apoyos.id]: ['self', tendido.id] } });
+    window.editor.setActiveLayer(apoyos.id);
+    window.editor.map.fitBounds([...ll(-10, 0), ...ll(110, 100)] as [number, number, number, number], { padding: 20, animate: false });
+    const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+    const q = window.editor.map.project(ll(40, 50) as [number, number]);
+    return { x: rect.left + q.x, y: rect.top + q.y };
+  });
+  await page.locator('me-toolbar button[aria-label="Dibujar punto"]').tap();
+  const nodes = page.locator('me-edit-actions input[data-input="nodeCrossings"]');
+  await expect(nodes).toBeChecked();
+  await expect(nodes).toBeInViewport();
+  await page.touchscreen.tap(target.x, target.y + 3); // un poco al lado: el ajuste lo lleva a la línea
+  const count = () =>
+    page.evaluate(() => {
+      const l = window.editor.getLayers().find((x) => x.name === 'Tendido')!;
+      return (window.editor.store.getFeatures(l.id)[0]!.geometry as GeoJSON.LineString).coordinates.length;
+    });
+  await expect.poll(count).toBe(3);
+});

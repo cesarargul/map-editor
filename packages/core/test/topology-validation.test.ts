@@ -1,4 +1,4 @@
-import type { Geometry, LineString, Polygon, Position } from 'geojson';
+import type { Geometry, LineString, MultiPoint, Point, Polygon, Position } from 'geojson';
 import { describe, expect, it } from 'vitest';
 import { FeatureStore } from '../src/store/store.js';
 import { memorySource } from '../src/io/index.js';
@@ -36,6 +36,11 @@ function setup(layers: LayerSpec[], rules: Record<string, string[]> = {}, config
     connectedLayers: (id) => store.getLayers().filter((l) => layersConnect(snapper.config.topology, id, l.id)).map((l) => l.id),
     segmentsIn: (ids, box) => snapper.segmentsIn(ids, box),
     verticesIn: (ids, box) => snapper.verticesIn(ids, box),
+    pointsIn: (ids, box) =>
+      snapper.verticesIn(ids, box).filter((p) => {
+        const t = store.getFeature(p.layerId, p.featureId)?.geometry?.type;
+        return t === 'Point' || t === 'MultiPoint';
+      }),
     nodeTolerance: () => snapper.config.topology.tolerance,
   };
   const ids = (layerId: string) => store.getFeatures(layerId).map((f) => f.id);
@@ -52,7 +57,7 @@ function setup(layers: LayerSpec[], rules: Record<string, string[]> = {}, config
       },
     };
     const issues = issueIds.map((id) => v.get(id)!);
-    const ordered = [...issues.filter((i) => i.rule === 'missing-node'), ...issues.filter((i) => i.rule === 'dangle')];
+    const ordered = [...issues.filter((i) => i.rule === 'missing-node'), ...issues.filter((i) => i.rule !== 'missing-node')];
     const ok = ordered.map((i) => applyTopoFix(ws, i, v.topologyFix(i.id)!, { tolerance: 0.001, dangleDistance: v.config.dangleDistance }));
     const changed = new Map<string, string[]>();
     store.transact('arreglar', (tx) => {
@@ -231,5 +236,70 @@ describe('validación: extremos sueltos', () => {
     t.snapper.updateFeatures('a', [{ id, feature: null }]);
     t.v.update(t.store, 'a', [id]);
     expect(t.v.list()).toEqual([]);
+  });
+});
+
+const pt = (p: Position): Point => ({ type: 'Point', coordinates: p });
+
+describe('validación: puntos fuera de línea', () => {
+  const layers = (points: Geometry[], hasZ = false): LayerSpec[] => [
+    { id: 'tendido', hasZ, features: [line(P(0, 0, 20), P(10, 0, 30))].map((g) => (hasZ ? g : line(...g.coordinates.map((c) => c.slice(0, 2))))) },
+    { id: 'apoyos', hasZ, features: points },
+  ];
+  const connected = { apoyos: ['self', 'tendido'] };
+
+  it('un punto cerca de la línea se marca y el arreglo lo lleva a ella (con su Z) y crea el vértice', async () => {
+    const t = setup(layers([pt(P(4, 0.6, 5))], true), connected);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => [i.rule, i.layerId])).toEqual([['point-off-line', 'apoyos']]);
+    expect(issues[0]!.message).toContain('0,6 m');
+    t.fix([issues[0]!.id]);
+    const p = (t.store.getFeature('apoyos', t.ids('apoyos')[0]!)!.geometry as Point).coordinates;
+    expect(xy(p)).toEqual([4, 0]);
+    expect(p[2]).toBe(5);
+    const l = t.geom('tendido', 0).coordinates;
+    expect(l.map(xy)).toEqual([[0, 0], [4, 0], [10, 0]]);
+    expect(l[1]![2]).toBeCloseTo(24);
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('un punto sobre la línea sin vértice debajo es un cruce sin nodo de la línea; sobre un vértice, nada', async () => {
+    const t = setup(layers([pt(P(4, 0)), pt(P(0, 0))]), connected);
+    await t.run();
+    expect(t.v.list().map((i) => [i.rule, i.layerId])).toEqual([['missing-node', 'tendido']]);
+    t.fix(t.v.list().map((i) => i.id));
+    expect(t.geom('tendido', 0).coordinates.map(xy)).toEqual([[0, 0], [4, 0], [10, 0]]);
+    expect(t.v.list()).toEqual([]);
+  });
+
+  it('no se marcan los puntos lejos de todo ni los de capas que no forman nodo', async () => {
+    const t = setup(layers([pt(P(4, 3))]), connected);
+    await t.run();
+    expect(t.v.list()).toEqual([]);
+    const u = setup(layers([pt(P(4, 0.5))]));
+    await u.run();
+    expect(u.v.list()).toEqual([]);
+  });
+
+  it('en un multipunto se comprueba cada punto', async () => {
+    const mp: MultiPoint = { type: 'MultiPoint', coordinates: [P(2, 0.3), P(6, 5), P(8, -0.2)] };
+    const t = setup(layers([mp]), connected);
+    await t.run();
+    expect(t.v.list().map((i) => i.path)).toEqual([[0], [2]]);
+    t.fix(t.v.list().map((i) => i.id));
+    expect((t.store.getFeature('apoyos', t.ids('apoyos')[0]!)!.geometry as MultiPoint).coordinates.map(xy)).toEqual([[2, 0], [6, 5], [8, 0]]);
+    expect(t.geom('tendido', 0).coordinates.map(xy)).toEqual([[0, 0], [2, 0], [8, 0], [10, 0]]);
+  });
+
+  it('se mantiene al día al mover la línea', async () => {
+    const t = setup(layers([pt(P(4, 0))]), connected);
+    await t.run();
+    expect(rules(t.v)).toEqual(['missing-node']);
+    const id = t.ids('tendido')[0]!;
+    t.store.transact('x', (tx) => tx.setGeometry('tendido', id, line(P(0, 0.5), P(10, 0.5))));
+    t.snapper.updateFeatures('tendido', [{ id, feature: t.store.getFeature('tendido', id) }]);
+    t.v.update(t.store, 'tendido', [id]);
+    expect(rules(t.v)).toEqual(['point-off-line']);
   });
 });

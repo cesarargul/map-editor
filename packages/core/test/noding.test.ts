@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Geometry, Position } from 'geojson';
-import { applyNodeInserts, segmentNodes, type NodeSegment } from '../src/topology/noding.js';
+import { applyNodeInserts, pointNode, segmentNodes, type NodeSegment } from '../src/topology/noding.js';
 
 // Grados pequeños cerca del ecuador: 0.001° ≈ 111 m
 const seg = (key: string, a: Position, b: Position, insertPath = [1]): NodeSegment => ({ key, a, b, insertPath });
@@ -52,5 +52,20 @@ describe('nodos en cruces', () => {
     const r = segmentNodes(seg('p', [0, 0.002], [0, 0], [0, 4]), seg('l', [-0.001, 0.001], [0.001, 0.001]), 0.001);
     applyNodeInserts(g, r.filter((x) => x.key === 'p'), 0.001);
     expect((g as { coordinates: Position[][] }).coordinates[0]!.map(round)).toEqual([[0, 0], [0.002, 0], [0.002, 0.002], [0, 0.002], [0, 0.001], [0, 0]]);
+  });
+});
+
+describe('pointNode', () => {
+  it('un punto en el interior del tramo da el vértice en su posición, con la cota interpolada del tramo', () => {
+    const r = pointNode([0.001, 0, 99], seg('a', [0, 0, 10], [0.002, 0, 20]), 0.001)!;
+    expect(r.key).toBe('a');
+    expect(r.t).toBeCloseTo(0.5);
+    expect(r.coord[0]).toBe(0.001);
+    expect(r.coord[2]).toBeCloseTo(15);
+  });
+
+  it('nada si cae en un extremo o fuera del tramo', () => {
+    expect(pointNode([0, 0], seg('a', [0, 0], [0.002, 0]), 0.001)).toBeNull();
+    expect(pointNode([0.001, 0.0001], seg('a', [0, 0], [0.002, 0]), 0.001)).toBeNull();
   });
 });
