@@ -442,7 +442,7 @@ export const en: Record<keyof typeof es, Message> = {
   "validation.cfg.minLength": "Minimum length",
   "validation.cfg.minLength.hint": "Shorter lines are flagged as tiny.",
   "validation.cfg.dangleDistance": "Dangle distance",
-  "validation.cfg.dangleDistance.hint": "Line ends that stop closer than this to another line or polygon of a layer that forms nodes, or that cross it and stick out less.",
+  "validation.cfg.dangleDistance.hint": "Line ends and points that stop closer than this to a line or polygon of a layer that forms nodes (and ends that cross it and stick out less).",
   "validation.cfg.minArea": "Minimum area",
   "validation.cfg.minArea.hint": "Rings with less area are flagged as tiny.",
   "validation.cfg.spikeAngle": "Spike angle",

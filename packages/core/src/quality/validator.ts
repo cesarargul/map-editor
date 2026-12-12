@@ -294,8 +294,9 @@ export class Validator {
     const f = src.getFeature(layerId, featureId);
     const missingNode = isRuleEnabled(this.config, 'missing-node');
     const dangle = isRuleEnabled(this.config, 'dangle');
-    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle)) return;
-    const r = checkTopology(layerId, featureId, f.geometry, this.topology, { dangleDistance: this.config.dangleDistance, zTolerance: this.config.zTolerance, missingNode, dangle });
+    const pointOffLine = isRuleEnabled(this.config, 'point-off-line');
+    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle && !pointOffLine)) return;
+    const r = checkTopology(layerId, featureId, f.geometry, this.topology, { dangleDistance: this.config.dangleDistance, zTolerance: this.config.zTolerance, missingNode, dangle, pointOffLine });
     this.depsOf.set(k, r.neighbors);
     for (const n of r.neighbors) {
       const s = this.deps.get(n) ?? new Set<string>();
@@ -340,7 +341,8 @@ export class Validator {
       if (!b) continue;
       const dLat = margin / 111_320;
       const dLon = dLat / Math.max(0.01, Math.cos((((b[1] + b[3]) / 2) * Math.PI) / 180));
-      for (const s of topology.segmentsIn(validated, { minX: b[0] - dLon, minY: b[1] - dLat, maxX: b[2] + dLon, maxY: b[3] + dLat })) {
+      const box = { minX: b[0] - dLon, minY: b[1] - dLat, maxX: b[2] + dLon, maxY: b[3] + dLat };
+      for (const s of [...topology.segmentsIn(validated, box), ...topology.pointsIn(validated, box)]) {
         if (this.isTarget(s.layerId, s.featureId)) affected.set(featureKey(s.layerId, s.featureId), [s.layerId, s.featureId]);
       }
     }

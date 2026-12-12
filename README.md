@@ -285,11 +285,12 @@ With **topological editing** on (the default; toggle it with `T` or in the *Topo
 - Shared vertices are drawn with a purple outline when the feature is selected.
 - **Editing one feature on its own:** when the selected feature has shared vertices, the action bar shows *Move shared vertices together*. Untick it to move, insert or delete a vertex in that feature only (detaching it from its neighbours); tick it again to go back to joint editing. It only affects editing: the layer rules stay as they are. From code: `editor.setLinkSharedVertices(false)`.
 
-**Nodes at crossings.** While a drawing or editing tool is active (draw line or polygon, vertex editing, move, rotate/scale, continue/extend/trim line, fillet, mirror, rectangle, circle) the action bar shows *Nodes at crossings*, ticked by default. When you finish an edit, a vertex is inserted wherever the geometry crosses or touches another one of the layers it forms nodes with, in both of them and in the same undo step:
+**Nodes at crossings.** While a drawing or editing tool is active (draw point, line or polygon, vertex editing, move, rotate/scale, continue/extend/trim line, fillet, mirror, rectangle, circle) the action bar shows *Nodes at crossings*, ticked by default. When you finish an edit, a vertex is inserted wherever the geometry crosses or touches another one of the layers it forms nodes with, in both of them and in the same undo step:
 
 - **X crossing:** a new vertex in each line at the crossing point.
 - **T junction:** a line end resting on another line's segment (for example after snapping to an edge) adds a vertex to that line.
 - **Overlapping segments:** nodes where the common stretch starts and ends.
+- **Point on a line:** drawing or moving a point onto a line or polygon outline (for example a pole snapped to its power line) adds a vertex to the line under the point, which then moves along with the point as a shared node. Drawing a line over an existing point does not.
 - **Elevation:** the node is shared in plan; each feature gets the Z interpolated along its own segment, so a crossing at different levels becomes a node with two elevations.
 - New nodes flash in purple for half a second. Untick the box to draw or edit without creating nodes (`editor.setNodeCrossings(false)` from code).
 
@@ -330,11 +331,13 @@ The shield button opens the **Validation** panel. Choose what to validate (activ
 | Duplicate feature in the same layer | Warning | Delete the copy |
 | Crossing without node: two features of layers that form nodes cross, touch or overlap without a shared vertex | Warning | Add the vertex |
 | Dangle: a line end stops short of, or overshoots, another line or polygon outline of a layer it forms nodes with | Warning | Join the end |
+| Point off line: a point stops short of a line or polygon outline of a layer it forms nodes with | Warning | Move it onto the line |
 
 **Topology rules.** *Crossing without node* and *Dangle* compare each feature with the features of the layers it forms nodes with (the *Topology* tab of the ⚙ dialog; by default each layer only with itself, hidden layers included). A layer without topology is not checked.
 
 - **Crossing without node:** X crossings, T junctions (only the feature whose segment is touched is flagged) and overlapping stretches. Lines crossing at different elevations (more than the Z tolerance apart) are a crossing at different levels, not a missing node. The fix inserts the vertex in that feature, with the Z interpolated along its own segment; fixing all inserts it in both.
 - **Dangle:** a line end that stops closer than the *dangle distance* (1 m by default) to another line or polygon outline without touching it, or that crosses it and sticks out less than that distance. Ends far from everything (dead ends) and lines running alongside another one are not flagged, nor are closed lines. The fix moves the end onto the other line (keeping its own Z) or trims it at the crossing, and inserts the node in the other feature with its interpolated Z. When two dangling ends face each other, one is joined to the other's end without moving it.
+- **Point off line:** a point closer than the dangle distance to a line or polygon outline, without touching it (for example a pole next to its power line, or a valve next to its pipe). The fix moves the point onto the nearest place of the line (keeping its own Z) and inserts the vertex in the line. A point lying on a line with no vertex under it is a *crossing without node* of the line. Points far from everything are not flagged.
 - Example: walls that end at buildings. Make the walls layer form nodes with the buildings layer: walls that stop short of a façade or slightly enter it are flagged and fixed onto the outline, which gets the new vertex. Remember that the same rule also links shared vertices when editing.
 
 The elevation jump rule finds isolated vertices with a wrong Z (typical of 3D captures, they show up as spikes in the 3D view). Steady slopes and steps are not flagged, nor are the ends of a line, which only have one neighbour.

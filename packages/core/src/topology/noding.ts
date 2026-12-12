@@ -140,3 +140,20 @@ export function applyNodeInserts(geometry: Geometry, inserts: NodeInsert[], tol:
   }
   return done;
 }
+
+/**
+ * Nodo bajo un punto: si `p` cae (dentro de `tol` metros) en el interior del tramo, el vértice que hay
+ * que insertar en él, en la misma posición en planta que el punto y con la cota interpolada del tramo.
+ * `null` si no lo toca o si cae en uno de sus extremos (ya hay vértice).
+ */
+export function pointNode(p: Position, seg: NodeSegment, tol: number): NodeInsert | null {
+  const x = merc(p);
+  const a = merc(seg.a);
+  const b = merc(seg.b);
+  const tolM = tol / Math.max(0.01, Math.cos((p[1]! * Math.PI) / 180));
+  if (Math.hypot(x[0] - a[0], x[1] - a[1]) <= tolM || Math.hypot(x[0] - b[0], x[1] - b[1]) <= tolM) return null;
+  const pr = project(x, a, b);
+  if (pr.dist > tolM || pr.t <= 0 || pr.t >= 1) return null;
+  const z = zAt(seg.a, seg.b, pr.t);
+  return { key: seg.key, insertPath: seg.insertPath, t: pr.t, coord: z === undefined ? [p[0]!, p[1]!] : [p[0]!, p[1]!, z] };
+}

@@ -1,6 +1,6 @@
 import type { Geometry, Position } from 'geojson';
 import { fromMercator, getSegments, insertVertex, linearParts, toMercator, type VertexPath } from '../geom/coords.js';
-import { segmentNodes } from '../topology/noding.js';
+import { pointNode, segmentNodes } from '../topology/noding.js';
 import { tr } from '../messages/index.js';
 import { formatNumber } from '../i18n.js';
 
@@ -30,6 +30,8 @@ export interface TopologySource {
   connectedLayers(layerId: string): string[];
   segmentsIn(layerIds: string[], box: Box): TopoSegment[];
   verticesIn(layerIds: string[], box: Box): Array<{ layerId: string; featureId: string; coord: Position }>;
+  /** Entidades de punto (Point y MultiPoint) de esas capas dentro de la caja: una por posición. */
+  pointsIn(layerIds: string[], box: Box): Array<{ layerId: string; featureId: string; coord: Position }>;
   /** Distancia (m) por debajo de la cual dos vértices son el mismo nodo. */
   nodeTolerance(): number;
 }
@@ -41,10 +43,11 @@ export interface FeatureKey {
 
 export type TopoFix =
   | { rule: 'missing-node'; coord: Position }
-  | { rule: 'dangle'; kind: 'under' | 'over'; prefix: number[]; end: 'start' | 'end'; from: Position; target: FeatureKey };
+  | { rule: 'dangle'; kind: 'under' | 'over'; prefix: number[]; end: 'start' | 'end'; from: Position; target: FeatureKey }
+  | { rule: 'point-off-line'; path: number[]; from: Position; target: FeatureKey };
 
 export interface TopoFinding {
-  rule: 'missing-node' | 'dangle';
+  rule: 'missing-node' | 'dangle' | 'point-off-line';
   key: string;
   location: Position;
   path?: VertexPath;
@@ -60,6 +63,7 @@ export interface TopoCheckOptions {
   zTolerance: number;
   missingNode: boolean;
   dangle: boolean;
+  pointOffLine: boolean;
 }
 
 /** Máximo de nodos que faltan que se notifican por entidad. */
@@ -165,7 +169,7 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
   const findings: TopoFinding[] = [];
   const neighbors = new Set<string>();
   const result = { findings, neighbors };
-  if (!geometry || (!opts.missingNode && !opts.dangle)) return result;
+  if (!geometry || (!opts.missingNode && !opts.dangle && !opts.pointOffLine)) return result;
   const layers = src.connectedLayers(layerId);
   if (!layers.length) return result;
   const tol = src.nodeTolerance();
@@ -176,6 +180,29 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
       return true;
     });
   const ownSegments = getSegments(geometry);
+
+  // Punto cerca de una línea (o del contorno de un polígono) sin tocarla
+  if (opts.pointOffLine && (geometry.type === 'Point' || geometry.type === 'MultiPoint')) {
+    const pts = geometry.type === 'Point' ? [{ path: [] as number[], c: geometry.coordinates }] : geometry.coordinates.map((c, i) => ({ path: [i], c }));
+    for (const { path, c } of pts) {
+      if (c.length < 2) continue;
+      const near = others(src.segmentsIn(layers, metreBox(c, Math.max(tol, opts.dangleDistance))));
+      let best: { d: number; target: FeatureKey } | null = null;
+      for (const o of near) {
+        const d = distToSegment(c, o.a, o.b);
+        if (!best || d < best.d) best = { d, target: { layerId: o.layerId, featureId: o.featureId } };
+      }
+      if (!best || best.d <= tol || best.d > opts.dangleDistance) continue;
+      findings.push({
+        rule: 'point-off-line',
+        key: `p:${path.join(',')}`,
+        location: [...c],
+        path,
+        message: tr('core.issue.pointOffLine', { d: fmtM(best.d) }),
+        fix: { rule: 'point-off-line', path, from: [...c], target: best.target },
+      });
+    }
+  }
   // Puntos en los que la línea se pasa: el cruce ya se notifica como extremo suelto
   const overshoots: Position[] = [];
 
@@ -266,6 +293,19 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
           });
         }
       }
+      // Puntos de otras capas (o de esta) sobre el interior del tramo, sin vértice debajo (sin mirar la cota: un apoyo y su cable forman nodo en planta)
+      for (const pt of others(src.pointsIn(layers, segBox(s.a, s.b, tol)))) {
+        const h = pointNode(pt.coord, { key: 's', a: s.a, b: s.b, insertPath: s.insertPath }, tol);
+        if (!h || nodes.some((p) => metres(p, h.coord) <= tol)) continue;
+        nodes.push(h.coord);
+        findings.push({
+          rule: 'missing-node',
+          key: `n:${h.coord[0]!.toFixed(7)},${h.coord[1]!.toFixed(7)}`,
+          location: [...h.coord],
+          message: tr('core.issue.missingNodePoint'),
+          fix: { rule: 'missing-node', coord: [...h.coord] },
+        });
+      }
     }
   }
   return result;
@@ -291,6 +331,20 @@ export function insertNodeAt(geometry: Geometry, p: Position, tol: number): 'exi
   return 'inserted';
 }
 
+/** Punto más cercano a `p` de los tramos de una geometría (en un vértice, sus coordenadas exactas) y su distancia en metros. */
+function nearestOn(g: Geometry, p: Position): { at: Position; d: number } | null {
+  const e = merc(p);
+  let best: { at: Position; d: number } | null = null;
+  for (const s of getSegments(g)) {
+    const pr = project(e, merc(s.a), merc(s.b));
+    const d = pr.dist / scale(p);
+    if (best && d >= best.d) continue;
+    const at = pr.t <= 0 ? s.a : pr.t >= 1 ? s.b : fromMercator(pr.q);
+    best = { at: [at[0]!, at[1]!], d };
+  }
+  return best;
+}
+
 /** Geometrías de trabajo de un arreglo (copias que se pueden modificar). */
 export interface TopoWorkingSet {
   get(layerId: string, featureId: string): Geometry | null;
@@ -306,6 +360,19 @@ export function applyTopoFix(ws: TopoWorkingSet, owner: FeatureKey, fix: TopoFix
   if (!g) return false;
   const tol = Math.max(opts.tolerance, 1e-4);
   if (fix.rule === 'missing-node') return insertNodeAt(g, fix.coord, tol) !== 'none';
+  if (fix.rule === 'point-off-line') {
+    const c = g.type === 'Point' && !fix.path.length ? g.coordinates : g.type === 'MultiPoint' && fix.path.length === 1 ? g.coordinates[fix.path[0]!] : undefined;
+    if (!c || metres(c, fix.from) > tol) return false;
+    const tg = ws.get(fix.target.layerId, fix.target.featureId);
+    if (!tg) return false;
+    const P = nearestOn(tg, c);
+    if (!P || P.d > opts.dangleDistance * 1.001 + tol) return false;
+    if (P.d <= tol) return true;
+    c[0] = P.at[0]!;
+    c[1] = P.at[1]!;
+    insertNodeAt(tg, P.at, tol);
+    return true;
+  }
 
   const part = linearParts(g).find((p) => p.prefix.length === fix.prefix.length && p.prefix.every((v, i) => fix.prefix[i] === v));
   if (!part || part.closed || part.coords.length < 2) return false;
