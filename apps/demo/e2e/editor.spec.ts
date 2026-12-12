@@ -2309,8 +2309,11 @@ test('Información: si el servicio rechaza el formato (ArcGIS), prueba otro y lo
 
 test('Escala del mapa: se muestra, se escribe y se bloquea (rueda, botones e ir a la capa)', async ({ page }) => {
   await ready(page);
+  // Esperar a que acabe la carga y su encuadre animado: si no, el encuadre pisa la escala escrita
+  const loaded = page.evaluate(() => new Promise((r) => window.editor.on('files-loaded', r)));
   await page.click('[data-sample="red_abastecimiento.geojson"]');
-  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await loaded;
+  await page.waitForFunction(() => window.editor.getLayers().length === 1 && !window.editor.map.isMoving());
   const scaleBox = page.locator('me-scale');
   const input = scaleBox.locator('input');
   const lock = scaleBox.locator('button.lock');
