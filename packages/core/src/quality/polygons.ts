@@ -42,8 +42,8 @@ export interface PolygonSource {
   nodeTolerance(): number;
 }
 
-/** Fracción mínima del contorno de un hueco que debe tocar polígonos (el resto es la boca abierta). */
-const MIN_ENCLOSED = 0.75;
+/** Margen (m) para separar los huecos abiertos del ruido del ida y vuelta del búfer. */
+const NOISE = 0.002;
 /** Lados de los círculos del cierre morfológico. */
 const SEGMENTS = 16;
 
@@ -168,20 +168,22 @@ const clip = {
 };
 
 /**
- * Cierre morfológico (ampliar y encoger `r` metros reales) de un multipolígono plano cuya escala
- * Mercator es `s`. Como las operaciones entre polígonos, se hace junto al origen (cerca del ecuador,
- * escala 1: el radio pasa a `r·s` unidades planas) para que no falle con coordenadas grandes.
+ * Búferes sucesivos (`dists` en metros reales, positivos amplían) de un multipolígono plano cuya
+ * escala Mercator es `s`. Como las operaciones entre polígonos, se hace junto al origen (cerca del
+ * ecuador, escala 1: cada distancia pasa a `d·s` unidades planas) para que no falle con
+ * coordenadas grandes. `[r, -r]` es el cierre morfológico.
  */
-function closing(mp: PcMultiPolygon, r: number, s: number): PcMultiPolygon {
+function buffered(mp: PcMultiPolygon, dists: number[], s: number): PcMultiPolygon {
   const p0 = mp[0]?.[0]?.[0];
   if (!p0) return mp;
   const ox = Math.round(p0[0]);
   const oy = Math.round(p0[1]);
-  const g = toLonLat(mp.map((poly) => poly.map((ring) => ring.map(([x, y]) => [x - ox, y - oy] as Pair))));
-  const grown = bufferGeometry(g, r * s, SEGMENTS);
-  const back = grown ? bufferGeometry(grown, -r * s, SEGMENTS) : null;
-  if (!back) return mp;
-  return planar(new PlanarRestorer(), back).map((poly) => poly.map((ring) => ring.map(([x, y]) => [x + ox, y + oy] as Pair)));
+  let g: Geometry | null = toLonLat(mp.map((poly) => poly.map((ring) => ring.map(([x, y]) => [x - ox, y - oy] as Pair))));
+  for (const d of dists) {
+    g = g ? bufferGeometry(g, d * s, SEGMENTS) : null;
+  }
+  if (!g) return [];
+  return planar(new PlanarRestorer(), g).map((poly) => poly.map((ring) => ring.map(([x, y]) => [x + ox, y + oy] as Pair)));
 }
 
 /**
@@ -257,27 +259,36 @@ export function checkPolygons(
 
   if (opts.gap && w > 0) {
     const all = [{ key: own, mp: A }, ...near.values()];
-    let U: PcMultiPolygon;
-    let gaps: PcMultiPolygon;
+    const eps = tol * s;
+    const edges = all.map((f) => ({ key: f.key, edges: edgesOf(f.mp) }));
+    // Candidatos: huecos cerrados (agujeros de la unión, exactos) y huecos abiertos (cierre
+    // morfológico menos la unión). El ida y vuelta del búfer no reproduce los bordes rectos al
+    // milímetro: para encontrar los abiertos se resta la unión ampliada `NOISE` y luego se
+    // reconstruye la pieza exacta contra la unión.
+    const pieces: Array<{ p: PcPolygon; enclosed: boolean }> = [];
     try {
-      U = clip.union(A, ...[...near.values()].map((n) => n.mp));
-      gaps = clip.difference(closing(U, w / 2, s), U);
+      const U = clip.union(A, ...[...near.values()].map((n) => n.mp));
+      const holes: PcMultiPolygon = U.flatMap((poly) => poly.slice(1).map((r) => [r.slice().reverse()]));
+      for (const h of holes) pieces.push({ p: h, enclosed: true });
+      const closed = buffered(U, [w / 2, -w / 2], s);
+      const noise = Math.max(tol, NOISE);
+      for (const c of clip.difference(closed, buffered(U, [noise], s))) {
+        if (holes.length && mpArea(clip.intersection([c], holes)) > 0) continue;
+        for (const p of clip.difference(clip.intersection(closed, buffered([c], [2 * noise], s)), U)) pieces.push({ p, enclosed: false });
+      }
     } catch {
       return out;
     }
-    const eps = tol * s;
-    const edges = all.map((f) => ({ key: f.key, edges: edgesOf(f.mp) }));
-    for (const p of gaps) {
+    for (const { p, enclosed } of pieces) {
       const area = polyArea(p) / (s * s);
       if (area < Math.max(1e-4, tol * w)) continue;
+      const width = stripWidth(polyArea(p), polyPerimeter(p)) / s;
+      if (enclosed && width > w) continue; // patios, plazas: más anchos que un hueco
       // Qué parte de su contorno toca cada polígono
       const border = new Map<string, number>();
-      let total = 0;
-      let on = 0;
       const onPoints: Pair[] = [];
       for (const [a, b] of edgesOf([p])) {
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        total += len;
         const mid: Pair = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
         let hit = false;
         for (const f of edges) {
@@ -287,17 +298,18 @@ export function checkPolygons(
             hit = true;
           }
         }
-        if (hit) {
-          on += len;
-          onPoints.push(a, b);
-        }
+        if (hit) onPoints.push(a, b);
       }
-      if (!border.has(ownKey) || border.size < 2 || on < MIN_ENCLOSED * total) continue;
+      if (!border.has(ownKey) || border.size < 2) continue;
+      // Un hueco abierto lo bordean al menos dos polígonos a lo largo de un ancho de hueco cada uno.
+      // Las esquinas entrantes (dos bordes que se cruzan o un escalón) también las rellena el
+      // cierre, pero cada lado solo mide medio ancho: no son huecos.
+      if (!enclosed && [...border.values()].filter((len) => len / s >= w).length < 2) continue;
       // Se notifica una vez: en la entidad de clave menor de las que lo bordean
       if ([...border.keys()].some((k) => k < ownKey)) continue;
       // La boca abierta (arco del cierre) se recorta con la envolvente de lo que toca polígonos
       let piece: PcMultiPolygon = [p];
-      const h = hull(onPoints);
+      const h = enclosed ? [] : hull(onPoints);
       if (h.length) {
         try {
           const cut = clip.intersection([p], [[h]]);
@@ -306,7 +318,6 @@ export function checkPolygons(
           // se queda la pieza entera
         }
       }
-      const width = stripWidth(polyArea(p), polyPerimeter(p)) / s;
       const c = centroid(piece[0]!);
       const candidates = [...border.entries()]
         .map(([k, len]) => ({ ...all.find((f) => keyOf(f.key) === k)!.key, border: len / s }))

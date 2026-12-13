@@ -428,6 +428,26 @@ describe('validación: solapes y huecos entre polígonos', () => {
     expect(prules(calle.v)).toEqual([]);
   });
 
+  it('al solapar dos polígonos, las esquinas donde se cruzan sus bordes no son huecos', async () => {
+    // Cuadrados algo girados que se pisan: bordes que se cruzan casi en ángulo recto y casi paralelos a 0,2 m
+    const sq = (x: number, y: number, a: number): Polygon => {
+      const c = Math.cos(a), sn = Math.sin(a);
+      const pts = [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]].map(([u, v]) => P(x + u! * c - v! * sn, y + u! * sn + v! * c));
+      return { type: 'Polygon', coordinates: [pts] };
+    };
+    for (const [dx, dy] of [[90, 0.2], [80, 10], [85, -20], [70, 30]]) {
+      const t = setup([{ id: 'a', features: [sq(0, 0, 0.008), sq(dx!, dy!, 0.008)] }]);
+      await t.run();
+      expect(prules(t.v)).toEqual(['polygon-overlap']);
+    }
+  });
+
+  it('un escalón más bajo que el ancho de hueco no es un hueco', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(9, 0, 20, 10.4)] }]);
+    await t.run();
+    expect(prules(t.v)).toEqual(['polygon-overlap']);
+  });
+
   it('dos polígonos iguales son una entidad duplicada, no un solape', async () => {
     const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(0, 0, 10, 10)] }]);
     await t.run();
