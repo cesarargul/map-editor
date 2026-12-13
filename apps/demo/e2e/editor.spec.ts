@@ -2201,7 +2201,8 @@ test('«Añadir a la selección» (menú de selección): toques que añaden y qu
     window.editor.applyEdit({ label: 'prueba', add: [0, 100].map((x0) => ({ layerId: layer.id, geometry: { type: 'Polygon' as const, coordinates: [sq(x0)] }, properties: {} })) });
     window.editor.setSelection([]);
     window.editor.map.fitBounds([ll(-20, -20), ll(170, 70)].flat() as [number, number, number, number], { padding: 40, animate: false });
-    return [ll(25, 25), ll(125, 25), ll(-15, -15), ll(165, 65)];
+    // Rectángulo de arriba a la izquierda a abajo a la derecha y clics en la parte baja de los cuadrados: arriba a la derecha están los paneles de capas y atributos
+    return [ll(25, 10), ll(125, 10), ll(-15, 65), ll(165, -15)];
   });
   await page.evaluate(() => new Promise((r) => window.editor.map.once('idle', r)));
   const [a, b, c1, c2] = await Promise.all(centers.map((c) => toScreen(page, c as LngLat)));

@@ -140,6 +140,7 @@ export const en: Record<keyof typeof es, Message> = {
   "layers.ogc": "OGC API Features service",
   "layers.postgis": "PostGIS database",
   "layers.catalog": "Service catalogue",
+  "layers.close": "Close layers",
   "layers.noMatch": "No layer matches “{filter}”.",
   "layers.empty": "Drop GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage or FlatGeobuf files here, or use the buttons above: new layer, open files, WMS or WMTS service, OGC API Features, PostGIS database or service catalogue.",
   "layers.rasters": "WMS / WMTS services",
