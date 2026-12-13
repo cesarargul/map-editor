@@ -296,8 +296,20 @@ export class Validator {
     const dangle = isRuleEnabled(this.config, 'dangle');
     const pointOffLine = isRuleEnabled(this.config, 'point-off-line');
     const zMismatch = isRuleEnabled(this.config, 'z-mismatch');
-    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle && !pointOffLine && !zMismatch)) return;
-    const r = checkTopology(layerId, featureId, f.geometry, this.topology, { dangleDistance: this.config.dangleDistance, zTolerance: this.config.zTolerance, missingNode, dangle, pointOffLine, zMismatch });
+    const polygonOverlap = isRuleEnabled(this.config, 'polygon-overlap');
+    const polygonGap = isRuleEnabled(this.config, 'polygon-gap');
+    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle && !pointOffLine && !zMismatch && !polygonOverlap && !polygonGap)) return;
+    const r = checkTopology(layerId, featureId, f.geometry, this.topology, {
+      dangleDistance: this.config.dangleDistance,
+      zTolerance: this.config.zTolerance,
+      maxGapWidth: this.config.maxGapWidth,
+      missingNode,
+      dangle,
+      pointOffLine,
+      zMismatch,
+      polygonOverlap,
+      polygonGap,
+    });
     this.depsOf.set(k, r.neighbors);
     for (const n of r.neighbors) {
       const s = this.deps.get(n) ?? new Set<string>();
@@ -317,6 +329,7 @@ export class Validator {
         ...(g.path ? { path: g.path } : {}),
         ...(g.part ? { part: g.part } : {}),
         location: g.location,
+        ...(g.area ? { area: g.area } : {}),
         message: g.message,
         fixable: true,
       };

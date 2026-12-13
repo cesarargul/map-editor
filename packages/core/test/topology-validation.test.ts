@@ -8,6 +8,7 @@ import { layersConnect } from '../src/topology/config.js';
 import { normalizeValidationConfig, type ValidationConfig } from '../src/quality/types.js';
 import { Validator } from '../src/quality/validator.js';
 import { applyTopoFix } from '../src/quality/topology.js';
+import { applyPolygonChoice, type PolygonFix } from '../src/quality/polygons.js';
 import { traceNetwork } from '../src/topology/network.js';
 
 // Coordenadas en metros alrededor de (−3, 40)
@@ -47,6 +48,7 @@ function setup(layers: LayerSpec[], rules: Record<string, string[]> = {}, config
         return t === 'Point' || t === 'MultiPoint';
       }),
     nodeTolerance: () => snapper.config.topology.tolerance,
+    geometryOf: (layerId, featureId) => store.getFeature(layerId, featureId)?.geometry ?? null,
   };
   const ids = (layerId: string) => store.getFeatures(layerId).map((f) => f.id);
   const geom = (layerId: string, i: number) => store.getFeature(layerId, ids(layerId)[i]!)!.geometry as LineString;
@@ -398,5 +400,152 @@ describe('red conectada', () => {
     t.snapper.updateFeatures('a', [ids[1]!].map((id) => ({ id, feature: t.store.getFeature('a', id) })));
     const again = await traceNetwork([{ layerId: 'a', featureId: ids[0]! }], src, geo, { tolerance: 0.001, zTolerance: 0.01 });
     expect(again.some((r) => r.featureId === ids[3])).toBe(false);
+  });
+});
+
+describe('validación: solapes y huecos entre polígonos', () => {
+  const prules = (v: Validator) => v.list().filter((i) => i.rule.startsWith('polygon-')).map((i) => i.rule);
+  const rect = (x0: number, y0: number, x1: number, y1: number, z?: number): Polygon => ({ type: 'Polygon', coordinates: [[P(x0, y0, z), P(x1, y0, z), P(x1, y1, z), P(x0, y1, z), P(x0, y0, z)]] });
+
+  it('un solape se marca una vez, en el polígono más pequeño, con su zona', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(9.5, 0, 20, 10)] }]);
+    await t.run();
+    const issues = t.v.list().filter((i) => i.rule === 'polygon-overlap');
+    expect(issues.map((i) => t.ids('a').indexOf(i.featureId))).toEqual([0]);
+    expect(issues[0]!.message).toContain('5 m²');
+    expect(issues[0]!.area?.type).toBe('Polygon');
+    expect(xy(issues[0]!.location!)).toEqual([9.75, 5]);
+  });
+
+  it('una rendija abierta más estrecha que el ancho máximo es un hueco; una calle más ancha, no', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(10.3, 0, 20, 10)] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => i.rule)).toEqual(['polygon-gap']);
+    expect(issues[0]!.message).toContain('0,3 m');
+    const calle = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(12, 0, 20, 10)] }]);
+    await calle.run();
+    expect(prules(calle.v)).toEqual([]);
+  });
+
+  it('al solapar dos polígonos, las esquinas donde se cruzan sus bordes no son huecos', async () => {
+    // Cuadrados algo girados que se pisan: bordes que se cruzan casi en ángulo recto y casi paralelos a 0,2 m
+    const sq = (x: number, y: number, a: number): Polygon => {
+      const c = Math.cos(a), sn = Math.sin(a);
+      const pts = [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]].map(([u, v]) => P(x + u! * c - v! * sn, y + u! * sn + v! * c));
+      return { type: 'Polygon', coordinates: [pts] };
+    };
+    for (const [dx, dy] of [[90, 0.2], [80, 10], [85, -20], [70, 30]]) {
+      const t = setup([{ id: 'a', features: [sq(0, 0, 0.008), sq(dx!, dy!, 0.008)] }]);
+      await t.run();
+      expect(prules(t.v)).toEqual(['polygon-overlap']);
+    }
+  });
+
+  it('un escalón más bajo que el ancho de hueco no es un hueco', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(9, 0, 20, 10.4)] }]);
+    await t.run();
+    expect(prules(t.v)).toEqual(['polygon-overlap']);
+  });
+
+  it('dos polígonos iguales son una entidad duplicada, no un solape', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(0, 0, 10, 10)] }]);
+    await t.run();
+    expect(prules(t.v)).toEqual([]);
+  });
+
+  it('con vértices en T (una esquina sobre el borde de otro) el solape y el hueco se siguen detectando', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(9, 0, 20, 5), rect(10.3, 5, 20, 10)] }]);
+    await t.run();
+    expect(prules(t.v).sort()).toEqual(['polygon-gap', 'polygon-overlap']);
+  });
+
+  it('polígonos que comparten borde (también en escalón) no tienen solape ni hueco', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(10, 0, 20, 5), rect(0, 10, 10, 20)] }]);
+    await t.run();
+    expect(prules(t.v)).toEqual([]);
+  });
+
+  it('un hueco cerrado entre varios polígonos; el patio de un solo polígono, no', async () => {
+    // Cuatro rectángulos alrededor de un vacío de 0,5 × 0,5 m
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 4.75), rect(0, 5.25, 10, 10), rect(0, 4.75, 4.75, 5.25), rect(5.25, 4.75, 10, 5.25)] }]);
+    await t.run();
+    expect(prules(t.v)).toEqual(['polygon-gap']);
+    const patio: Polygon = { type: 'Polygon', coordinates: [rect(0, 0, 10, 10).coordinates[0]!, rect(4.8, 4.8, 5.2, 5.2).coordinates[0]!.slice().reverse()] };
+    const p = setup([{ id: 'a', features: [patio, rect(10, 0, 20, 10)] }]);
+    await p.run();
+    expect(prules(p.v)).toEqual([]);
+  });
+
+  it('capas que no forman nodo no se comparan; con la regla, sí', async () => {
+    const layers = [
+      { id: 'parcelas', features: [rect(0, 0, 10, 10)] },
+      { id: 'edificios', features: [rect(2, 2, 6, 6)] },
+    ];
+    const t = setup(layers);
+    await t.run();
+    expect(prules(t.v)).toEqual([]);
+    const u = setup(layers, { parcelas: ['self', 'edificios'] });
+    await u.run();
+    expect(prules(u.v)).toEqual(['polygon-overlap']);
+  });
+
+  /** Aplica la opción `choice` de una incidencia de solape o hueco, como el editor. */
+  const choose = (t: ReturnType<typeof setup>, id: string, choice: number) => {
+    const work = new Map<string, Geometry>();
+    const k = (l: string, f: string) => l + '|' + f;
+    const ws = {
+      get: (l: string, f: string) => {
+        if (!work.has(k(l, f))) work.set(k(l, f), structuredClone(t.store.getFeature(l, f)!.geometry!));
+        return work.get(k(l, f))!;
+      },
+      set: (l: string, f: string, g: Geometry) => void work.set(k(l, f), g),
+    };
+    const ok = applyPolygonChoice(ws, t.v.topologyFix(id) as PolygonFix, choice, 0.001);
+    t.store.transact('elegir', (tx) => {
+      for (const [key, g] of work) {
+        const [l, f] = key.split('|') as [string, string];
+        tx.setGeometry(l, f, g);
+      }
+    });
+    for (const l of new Set([...work.keys()].map((key) => key.split('|')[0]!))) {
+      const fids = [...work.keys()].filter((key) => key.startsWith(l + '|')).map((key) => key.split('|')[1]!);
+      t.snapper.updateFeatures(l, fids.map((id) => ({ id, feature: t.store.getFeature(l, id) })));
+      t.v.update(t.store, l, fids);
+    }
+    return ok;
+  };
+  const corners = (g: Polygon) => g.coordinates[0]!.map(xy).map((p) => p.join(','));
+
+  it('solape: el polígono elegido se queda la zona y el otro la pierde', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(9.5, 0, 20, 10)] }]);
+    await t.run();
+    const issue = t.v.list().find((i) => i.rule === 'polygon-overlap')!;
+    const fix = t.v.topologyFix(issue.id) as PolygonFix;
+    expect(fix.candidates.map((c) => t.ids('a').indexOf(c.featureId))).toEqual([0, 1]);
+    expect(choose(t, issue.id, 1)).toBe(true); // se lo queda el grande: el pequeño acaba en x = 9,5
+    expect(Math.max(...t.ring('a', 0).map((p) => xy(p)[0]!))).toBe(9.5);
+    expect(prules(t.v)).toEqual([]);
+  });
+
+  it('hueco: se añade al vecino elegido, que toma los vértices (y la cota) del otro', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [rect(0, 0, 10, 10, 3), rect(10.3, 0, 20, 10, 5)] }]);
+    await t.run();
+    const issue = t.v.list().find((i) => i.rule === 'polygon-gap')!;
+    const fix = t.v.topologyFix(issue.id) as PolygonFix;
+    const a = fix.candidates.findIndex((c) => c.featureId === t.ids('a')[0]);
+    expect(choose(t, issue.id, a)).toBe(true);
+    const ring = t.ring('a', 0);
+    expect(Math.max(...ring.map((p) => xy(p)[0]!))).toBe(10.3);
+    expect(ring.filter((p) => xy(p)[0] === 10.3).map((p) => p[2])).toEqual(expect.arrayContaining([5]));
+    expect(ring.filter((p) => xy(p)[0] === 0).every((p) => p[2] === 3)).toBe(true);
+    expect(prules(t.v)).toEqual([]);
+    expect(corners({ type: 'Polygon', coordinates: [ring] }).length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('no se arreglan solos', async () => {
+    const t = setup([{ id: 'a', features: [rect(0, 0, 10, 10), rect(9.5, 0, 20, 10)] }]);
+    await t.run();
+    expect(t.fix(t.v.list().filter((i) => i.rule === 'polygon-overlap').map((i) => i.id))).toEqual([false]);
   });
 });
