@@ -410,3 +410,67 @@ test('Conectividad con Z: el extremo que llega a otra cota se marca y se iguala;
   await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => window.editor.getTool())).toBe('select');
 });
+
+test('Solapes y huecos entre polígonos: se marcan en amarillo con «!», no entran en «Arreglar todas» y se arreglan eligiendo el polígono', async ({ page }) => {
+  await setup(
+    page,
+    [
+      {
+        name: 'Parcelas',
+        kind: 'Polygon',
+        features: [
+          { coords: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] },
+          // Pisa 1 m de la primera
+          { coords: [[[9, 0], [20, 0], [20, 5], [9, 5], [9, 0]]] },
+          // Deja una rendija de 0,3 m con la primera
+          { coords: [[[10.3, 5], [20, 5], [20, 10], [10.3, 10], [10.3, 5]]] },
+        ],
+      },
+    ],
+    [-2, -2, 22, 12],
+  );
+  await page.evaluate(() => window.editor.validate({ scope: 'all' }));
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').click();
+  const panel = page.locator('me-issues-panel');
+  const overlap = panel.locator('section[data-rule="polygon-overlap"]');
+  const gap = panel.locator('section[data-rule="polygon-gap"]');
+  await expect(overlap.locator('li')).toHaveCount(1);
+  await expect(gap.locator('li')).toHaveCount(1);
+  await expect(overlap.locator('.group-head strong')).toContainText('Solape entre polígonos ! (1)');
+  await expect(gap.locator('.group-head strong')).toContainText('Hueco entre polígonos ! (1)');
+  await expect(overlap).toHaveClass(/manual/);
+  await expect(overlap).toContainText('Solape de 5 m²');
+  await expect(gap).toContainText('Hueco de 0,3 m de ancho');
+  await expect(overlap.locator('button:has-text("Arreglar todas")')).toHaveCount(0);
+  await expect(gap.locator('button:has-text("Arreglar todas")')).toHaveCount(0);
+  // La zona se dibuja en el mapa como polígono
+  await page.waitForFunction(() => window.editor.map.queryRenderedFeatures({ layers: ['me-issues-area'] }).length >= 2);
+
+  // Solape: se ofrecen las dos parcelas; se la queda la grande y la pequeña la pierde
+  await overlap.locator('button:has-text("Arreglar…")').click();
+  const options = overlap.locator('.choices button');
+  await expect(options).toHaveCount(2);
+  await expect(options.nth(0)).toContainText(/Que se lo quede «Parcelas · 55(,0)? m²»/);
+  await expect(options.nth(1)).toContainText(/Que se lo quede «Parcelas · 100(,0)? m²»/);
+  await options.nth(1).click();
+  await expect(overlap).toHaveCount(0);
+  const areas = () => page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id).map((f) => Math.round(window.mapEditorCore.areaM2(f.geometry!) * 10) / 10));
+  expect(await areas()).toEqual([100, 50, 48.5]);
+  await expect(gap.locator('li')).toHaveCount(1);
+
+  // Hueco: se añade a la parcela elegida
+  await gap.locator('button:has-text("Arreglar…")').click();
+  await expect(gap.locator('.choices button')).toHaveCount(3);
+  await gap.locator('.choices button').nth(0).click();
+  await expect(gap).toHaveCount(0);
+  // Las tres parcelas cubren ahora todo el rectángulo de 20 × 10 m
+  const total = await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id).reduce((a, f) => a + window.mapEditorCore.areaM2(f.geometry!), 0));
+  expect(total).toBeCloseTo(200, 0);
+
+  // Cada arreglo se deshace por separado
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect(gap.locator('li')).toHaveCount(1);
+  await page.locator('me-toolbar button[aria-label="Deshacer"]').click();
+  await expect(overlap.locator('li')).toHaveCount(1);
+  expect(await areas()).toEqual([100, 55, 48.5]);
+});

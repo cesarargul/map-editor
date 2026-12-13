@@ -1949,3 +1949,45 @@ test('móvil: menú de selección junto a «Seleccionar» (dentro de la pantalla
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await expect(menu).toHaveCount(0);
 });
+
+test('móvil: un solape entre parcelas se arregla eligiendo con toques la parcela, con las opciones dentro de la pantalla', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(async () => {
+    const k = 1 / Math.cos((40.4 * Math.PI) / 180);
+    const [ox, oy] = window.mapEditorCore.toMercator([-3.7, 40.4]);
+    const ll = (x: number, y: number) => window.mapEditorCore.fromMercator([ox! + x * k, oy! + y * k]);
+    const rect = (x0: number, y0: number, x1: number, y1: number) => ({ type: 'Polygon' as const, coordinates: [[ll(x0, y0), ll(x1, y0), ll(x1, y1), ll(x0, y1), ll(x0, y0)]] });
+    const parcelas = window.editor.createLayer('Parcelas con un nombre largo de catastro', 'Polygon');
+    window.editor.applyEdit({
+      label: 'prueba',
+      add: [
+        { layerId: parcelas.id, geometry: rect(0, 0, 10, 10), properties: {} },
+        { layerId: parcelas.id, geometry: rect(9, 0, 20, 10), properties: {} },
+      ],
+    });
+    window.editor.setSelection([]);
+    window.editor.map.fitBounds([...ll(-2, -2), ...ll(22, 12)] as [number, number, number, number], { padding: 20, animate: false });
+    await window.editor.validate({ scope: 'all' });
+  });
+  await page.locator('me-toolbar button[aria-label="Validar geometrías"]').tap();
+  const panel = page.locator('me-issues-panel');
+  const group = panel.locator('section[data-rule="polygon-overlap"]');
+  await expect(group.locator('li')).toHaveCount(1);
+  await expect(group.locator('.group-head strong')).toContainText('Solape entre polígonos !');
+  await group.locator('button:has-text("Arreglar…")').tap();
+  const options = group.locator('.choices button');
+  await expect(options).toHaveCount(2);
+  const width = page.viewportSize()!.width;
+  for (const o of await options.all()) {
+    await o.scrollIntoViewIfNeeded();
+    await expect(o).toBeInViewport();
+    const box = (await o.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+  }
+  // Se la queda la primera parcela: la segunda pierde el metro que pisaba
+  await options.nth(0).tap();
+  await expect(group).toHaveCount(0);
+  const areas = await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name.startsWith('Parcelas'))!.id).map((f) => Math.round(window.mapEditorCore.areaM2(f.geometry!))));
+  expect(areas).toEqual([100, 100]);
+});

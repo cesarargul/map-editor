@@ -1,4 +1,4 @@
-import type { Position } from 'geojson';
+import type { Geometry, Position } from 'geojson';
 import { tr, type CoreKey } from '../messages/index.js';
 
 export type IssueSeverity = 'error' | 'warning';
@@ -24,7 +24,9 @@ export type RuleId =
   | 'missing-node'
   | 'dangle'
   | 'point-off-line'
-  | 'z-mismatch';
+  | 'z-mismatch'
+  | 'polygon-overlap'
+  | 'polygon-gap';
 
 export interface RuleInfo {
   id: RuleId;
@@ -35,11 +37,13 @@ export interface RuleInfo {
   description: string;
   /** Texto del arreglo automático, si lo tiene. */
   fixLabel?: string;
+  /** El arreglo no es automático: el usuario elige una opción (no entra en «Arreglar todas»). */
+  manual?: boolean;
 }
 
 /** Reglas en el orden en que se muestran (primero los errores). */
 /** Regla con sus textos en el idioma activo. */
-function rule(id: RuleId, severity: IssueSeverity, fix = false): RuleInfo {
+function rule(id: RuleId, severity: IssueSeverity, fix: boolean | 'manual' = false): RuleInfo {
   const info: RuleInfo = {
     id,
     severity,
@@ -50,6 +54,7 @@ function rule(id: RuleId, severity: IssueSeverity, fix = false): RuleInfo {
       return tr(`core.rule.${id}.help`);
     },
   };
+  if (fix === 'manual') info.manual = true;
   if (fix) Object.defineProperty(info, 'fixLabel', { enumerable: true, get: () => tr(`core.rule.${id}.fix` as CoreKey) });
   return info;
 }
@@ -76,6 +81,8 @@ export const RULES: readonly RuleInfo[] = [
   rule('dangle', 'warning', true),
   rule('point-off-line', 'warning', true),
   rule('z-mismatch', 'warning', true),
+  rule('polygon-overlap', 'warning', 'manual'),
+  rule('polygon-gap', 'warning', 'manual'),
 ];
 
 export const RULE_INFO = Object.fromEntries(RULES.map((r) => [r.id, r])) as Record<RuleId, RuleInfo>;
@@ -95,6 +102,8 @@ export interface ValidationConfig {
   zJump: number;
   /** Distancia de extremo suelto (metros): el extremo de una línea que se queda a menos de esto de otra línea (o del contorno de un polígono) de una capa con la que forma nodo, o que la cruza y sobresale menos de esto. También para los puntos que se quedan cerca de una línea sin tocarla. */
   dangleDistance: number;
+  /** Ancho máximo de hueco (metros): una franja sin cubrir entre polígonos vecinos más estrecha que esto es un hueco. */
+  maxGapWidth: number;
   /** Reglas desactivadas (`false`). Por defecto todas activas. */
   rules: Partial<Record<RuleId, boolean>>;
 }
@@ -107,6 +116,7 @@ export const DEFAULT_VALIDATION_CONFIG: ValidationConfig = {
   spikeAngle: 1,
   zJump: 10,
   dangleDistance: 1,
+  maxGapWidth: 1,
   rules: {},
 };
 
@@ -122,6 +132,7 @@ export function normalizeValidationConfig(c: Partial<ValidationConfig> | undefin
     spikeAngle: Math.min(90, nonNegative(c?.spikeAngle, d.spikeAngle)),
     zJump: nonNegative(c?.zJump, d.zJump),
     dangleDistance: nonNegative(c?.dangleDistance, d.dangleDistance),
+    maxGapWidth: nonNegative(c?.maxGapWidth, d.maxGapWidth),
     rules: { ...(c?.rules ?? {}) },
   };
 }
@@ -143,8 +154,10 @@ export interface ValidationIssue {
   /** Dónde está (lon, lat), o `null` si la geometría no tiene coordenadas. */
   location: Position | null;
   message: string;
-  /** Tiene arreglo automático. */
+  /** Tiene arreglo (automático o, en las reglas `manual`, eligiendo una opción). */
   fixable: boolean;
+  /** Zona afectada (lon/lat), para resaltarla en el mapa (solapes y huecos). */
+  area?: Geometry;
   /** El usuario la ha dado por buena. */
   ignored?: boolean;
 }

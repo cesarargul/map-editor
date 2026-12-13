@@ -30,6 +30,7 @@ export class MeIssuesPanel extends EditorConsumer {
     severity: { state: true },
     showIgnored: { state: true },
     expanded: { state: true },
+    choosing: { state: true },
   };
   /** En pantallas estrechas el panel se puede plegar (solo cabecera). */
   declare collapsible: boolean;
@@ -39,6 +40,8 @@ export class MeIssuesPanel extends EditorConsumer {
   declare showIgnored: boolean;
   /** Grupos en los que se ha pedido ver todas las incidencias. */
   declare expanded: Set<RuleId>;
+  /** Incidencia (de una regla manual) cuyas opciones de arreglo se están mostrando. */
+  declare choosing: string | null;
 
   static override styles = [
     theme,
@@ -140,6 +143,31 @@ export class MeIssuesPanel extends EditorConsumer {
       li.active {
         background: color-mix(in srgb, #ffb400 28%, transparent);
       }
+      /* Reglas que se arreglan eligiendo a mano: en amarillo y con «!» */
+      .group.manual .group-head {
+        background: color-mix(in srgb, #fdd835 38%, var(--me-bg-alt));
+      }
+      .group.manual li {
+        border-left: 4px solid #fdd835;
+        flex-wrap: wrap;
+      }
+      .choices {
+        flex-basis: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 4px 0 6px 18px;
+      }
+      .choices p {
+        margin: 0;
+        font-size: 12px;
+        color: var(--me-fg-muted);
+      }
+      .choices button {
+        justify-content: flex-start;
+        text-align: left;
+        white-space: normal;
+      }
       li.ignored .text {
         opacity: 0.55;
         text-decoration: line-through;
@@ -197,6 +225,7 @@ export class MeIssuesPanel extends EditorConsumer {
     this.severity = 'all';
     this.showIgnored = false;
     this.expanded = new Set();
+    this.choosing = null;
     this.watch = ['validation-changed', 'issue-focused', 'layers-changed', 'active-layer-changed', 'selection-changed'];
   }
 
@@ -285,12 +314,13 @@ export class MeIssuesPanel extends EditorConsumer {
   private renderGroup(rule: RuleId, issues: ValidationIssue[], focused: string | null) {
     const ed = this.editor!;
     const info = RULE_INFO[rule];
-    const fixable = issues.filter((i) => i.fixable && !i.ignored && ed.getLayer(i.layerId)?.editable);
+    // Las reglas manuales no entran en «Arreglar todas»: cada una se arregla eligiendo una opción
+    const fixable = info.manual ? [] : issues.filter((i) => i.fixable && !i.ignored && ed.getLayer(i.layerId)?.editable);
     const shown = this.expanded.has(rule) ? issues : issues.slice(0, GROUP_LIMIT);
-    return html`<section class="group" data-rule=${rule}>
+    return html`<section class="group ${info.manual ? 'manual' : ''}" data-rule=${rule}>
       <div class="group-head">
         <span class="dot ${info.severity}" aria-hidden="true"></span>
-        <strong title=${info.description}>${info.label} (${issues.length})<small>${info.description}</small></strong>
+        <strong title=${info.description}>${info.label}${info.manual ? ' !' : ''} (${issues.length})<small>${info.description}</small></strong>
         ${fixable.length > 1
           ? html`<button class="outline" title=${t('validation.fixAll.title', { fix: info.fixLabel ?? '' })} @click=${() => ed.fixIssues(fixable.map((i) => i.id))}>${t('validation.fixAll', { count: fixable.length })}</button>`
           : nothing}
@@ -309,17 +339,41 @@ export class MeIssuesPanel extends EditorConsumer {
     const layer = ed.getLayer(i.layerId);
     const f = ed.store.getFeature(i.layerId, i.featureId);
     const who = f?.sourceId !== undefined ? `id ${f.sourceId}` : t(f?.status === 'new' ? 'validation.newFeature' : 'validation.feature');
-    const canFix = i.fixable && !i.ignored && !!layer?.editable;
+    const manual = !!RULE_INFO[i.rule].manual;
+    const canFix = i.fixable && !i.ignored && (manual || !!layer?.editable);
+    const choosing = manual && this.choosing === i.id;
     return html`<li class="${active ? 'active' : ''} ${i.ignored ? 'ignored' : ''}" data-issue=${i.id} @click=${() => ed.focusIssue(i.id)}>
       <span class="dot ${i.severity}" aria-hidden="true"></span>
       <span class="text">${i.message}<small>${layer?.name ?? ''} · ${who}${i.path ? ` · ${t('validation.vertexN', { n: (i.path.at(-1) ?? 0) + 1 })}` : ''}</small></span>
       <span class="item-actions" @click=${(e: Event) => e.stopPropagation()}>
-        ${canFix ? html`<button class="outline" title=${RULE_INFO[i.rule].fixLabel ?? t('validation.fix')} @click=${() => ed.fixIssue(i.id)}>${t('validation.fix')}</button>` : nothing}
+        ${canFix
+          ? manual
+            ? html`<button class="outline" title=${RULE_INFO[i.rule].fixLabel ?? t('validation.fix')} aria-expanded=${choosing} @click=${() => {
+                this.choosing = choosing ? null : i.id;
+                ed.focusIssue(i.id);
+              }}>${t('validation.fixChoose')}</button>`
+            : html`<button class="outline" title=${RULE_INFO[i.rule].fixLabel ?? t('validation.fix')} @click=${() => ed.fixIssue(i.id)}>${t('validation.fix')}</button>`
+          : nothing}
         <button class="icon" title=${t(i.ignored ? 'validation.unignore.title' : 'validation.ignore.title')} aria-label=${t(i.ignored ? 'validation.unignore' : 'validation.ignore')} @click=${() => ed.setIssueIgnored(i.id, !i.ignored)}>
           ${i.ignored ? icons.eye : icons.eyeOff}
         </button>
       </span>
+      ${choosing ? this.renderChoices(i) : nothing}
     </li>`;
+  }
+
+  /** Opciones para arreglar a mano un solape o un hueco: qué polígono se queda la zona. */
+  private renderChoices(i: ValidationIssue) {
+    const ed = this.editor!;
+    const options = ed.getIssueFixOptions(i.id);
+    return html`<div class="choices" role="group" aria-label=${RULE_INFO[i.rule].fixLabel ?? ''} @click=${(e: Event) => e.stopPropagation()}>
+      <p>${RULE_INFO[i.rule].fixLabel}:</p>
+      ${options.map(
+        (o, n) => html`<button class="outline" data-option=${n} ?disabled=${!!o.disabled} title=${o.disabled ?? o.label} @click=${() => {
+          if (ed.applyIssueFixOption(i.id, n)) this.choosing = null;
+        }}>${o.label}</button>`,
+      )}
+    </div>`;
   }
 
   protected override updated(): void {
@@ -335,7 +389,7 @@ export class MeIssuesPanel extends EditorConsumer {
   private lastFocused: string | null = null;
 }
 
-const NUMBERS: Array<{ key: 'xyTolerance' | 'zTolerance' | 'minLength' | 'minArea' | 'spikeAngle' | 'zJump' | 'dangleDistance'; unit: string }> = [
+const NUMBERS: Array<{ key: 'xyTolerance' | 'zTolerance' | 'minLength' | 'minArea' | 'spikeAngle' | 'zJump' | 'dangleDistance' | 'maxGapWidth'; unit: string }> = [
   { key: 'xyTolerance', unit: 'm' },
   { key: 'zTolerance', unit: 'm' },
   { key: 'minLength', unit: 'm' },
@@ -343,6 +397,7 @@ const NUMBERS: Array<{ key: 'xyTolerance' | 'zTolerance' | 'minLength' | 'minAre
   { key: 'spikeAngle', unit: '°' },
   { key: 'zJump', unit: 'm' },
   { key: 'dangleDistance', unit: 'm' },
+  { key: 'maxGapWidth', unit: 'm' },
 ];
 
 /** Configuración de la validación: tolerancias XY y Z, mínimos y reglas activas. */

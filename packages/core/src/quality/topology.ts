@@ -3,6 +3,7 @@ import { fromMercator, getSegments, getVertex, getVertices, insertVertex, linear
 import { pointNode, segmentNodes } from '../topology/noding.js';
 import { tr } from '../messages/index.js';
 import { formatNumber } from '../i18n.js';
+import { checkPolygons, type PolygonFix } from './polygons.js';
 
 /**
  * Reglas de topología de la validación, que comparan cada entidad con las de las capas con las que
@@ -39,6 +40,8 @@ export interface TopologySource {
   pointsIn(layerIds: string[], box: Box): Array<{ layerId: string; featureId: string; coord: Position }>;
   /** Distancia (m) por debajo de la cual dos vértices son el mismo nodo. */
   nodeTolerance(): number;
+  /** Geometría actual de una entidad (`null` si no existe o está borrada). */
+  geometryOf(layerId: string, featureId: string): Geometry | null;
 }
 
 export interface FeatureKey {
@@ -51,16 +54,19 @@ export type TopoFix =
   | { rule: 'dangle'; kind: 'under' | 'over'; prefix: number[]; end: 'start' | 'end'; from: Position; target: FeatureKey }
   | { rule: 'point-off-line'; path: number[]; from: Position; target: FeatureKey }
   /** `others`: los demás vértices del nodo, con su cota y si son extremo al detectarlo (para una capa bloqueada, se usa esa cota). */
-  | { rule: 'z-mismatch'; path: number[]; from: Position; others: Array<{ target: FeatureKey; path: number[]; z: number; endpoint: boolean }> };
+  | { rule: 'z-mismatch'; path: number[]; from: Position; others: Array<{ target: FeatureKey; path: number[]; z: number; endpoint: boolean }> }
+  | PolygonFix;
 
 export interface TopoFinding {
-  rule: 'missing-node' | 'dangle' | 'point-off-line' | 'z-mismatch';
+  rule: 'missing-node' | 'dangle' | 'point-off-line' | 'z-mismatch' | 'polygon-overlap' | 'polygon-gap';
   key: string;
   location: Position;
   path?: VertexPath;
   part?: number[];
   message: string;
   fix: TopoFix;
+  /** Zona afectada (solapes y huecos). */
+  area?: Geometry;
 }
 
 export interface TopoCheckOptions {
@@ -72,6 +78,10 @@ export interface TopoCheckOptions {
   dangle: boolean;
   pointOffLine: boolean;
   zMismatch: boolean;
+  polygonOverlap: boolean;
+  polygonGap: boolean;
+  /** Ancho máximo de hueco entre polígonos (m). */
+  maxGapWidth: number;
 }
 
 /** Máximo de nodos que faltan que se notifican por entidad. */
@@ -177,7 +187,7 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
   const findings: TopoFinding[] = [];
   const neighbors = new Set<string>();
   const result = { findings, neighbors };
-  if (!geometry || (!opts.missingNode && !opts.dangle && !opts.pointOffLine && !opts.zMismatch)) return result;
+  if (!geometry || (!opts.missingNode && !opts.dangle && !opts.pointOffLine && !opts.zMismatch && !opts.polygonOverlap && !opts.polygonGap)) return result;
   const layers = src.connectedLayers(layerId);
   if (!layers.length) return result;
   const tol = src.nodeTolerance();
@@ -211,6 +221,11 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
       });
     }
   }
+  // Solapes y huecos entre polígonos
+  if (opts.polygonOverlap || opts.polygonGap) {
+    for (const p of checkPolygons(layerId, featureId, geometry, src, { overlap: opts.polygonOverlap, gap: opts.polygonGap, maxGapWidth: opts.maxGapWidth }, neighbors)) findings.push(p);
+  }
+
   // Extremos de línea que llegan a un nodo con otra cota
   if (opts.zMismatch && geometry.type !== 'Point' && geometry.type !== 'MultiPoint') {
     for (const v of getVertices(geometry)) {
@@ -389,6 +404,7 @@ export function applyTopoFix(ws: TopoWorkingSet, owner: FeatureKey, fix: TopoFix
   const tol = Math.max(opts.tolerance, 1e-4);
   if (fix.rule === 'missing-node') return insertNodeAt(g, fix.coord, tol) !== 'none';
   if (fix.rule === 'z-mismatch') return fixZMismatch(ws, g, fix, tol);
+  if (fix.rule === 'polygon-overlap' || fix.rule === 'polygon-gap') return false; // se arreglan eligiendo una opción (`applyPolygonChoice`)
   if (fix.rule === 'point-off-line') {
     const c = g.type === 'Point' && !fix.path.length ? g.coordinates : g.type === 'MultiPoint' && fix.path.length === 1 ? g.coordinates[fix.path[0]!] : undefined;
     if (!c || metres(c, fix.from) > tol) return false;

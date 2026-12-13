@@ -39,6 +39,8 @@ import { issuesToCsv, issuesToGeoJson } from './quality/report.js';
 import { normalizeValidationConfig, RULE_INFO, type ValidationConfig, type ValidationIssue, type ValidationSummary } from './quality/types.js';
 import { checkFeature, Validator, type ValidationTarget } from './quality/validator.js';
 import { applyTopoFix, type TopoFix } from './quality/topology.js';
+import { applyPolygonChoice } from './quality/polygons.js';
+import { areaM2, formatArea, formatLength } from './geom/measure.js';
 import { FeatureStore, type StoreEvents, type Transaction } from './store/store.js';
 import { ContinueLineTool } from './tools/continue-line.js';
 import { CutPolygonTool } from './tools/cut-polygon.js';
@@ -344,6 +346,10 @@ export class MapEditor {
       verticesIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box).map((v) => ({ ...v, point: this.isPointFeature(v.layerId, v.featureId) })),
       pointsIn: (layerIds, box) => this.snapper.verticesIn(layerIds, box).filter((v) => this.isPointFeature(v.layerId, v.featureId)),
       nodeTolerance: () => this.snapper.config.topology.tolerance,
+      geometryOf: (layerId, featureId) => {
+        const f = this.store.getFeature(layerId, featureId);
+        return f && f.status !== 'deleted' ? f.geometry : null;
+      },
     };
 
     if (options.workerUrl) setMapLibreWorkerUrl(options.workerUrl);
@@ -3546,6 +3552,71 @@ export class MapEditor {
     return this.fixIssues([id]) > 0;
   }
 
+  /** Nombre de una entidad para las opciones de arreglo: capa e id (o área, si es nueva). */
+  private featureLabel(ref: FeatureRef): string {
+    const layer = this.store.getLayer(ref.layerId);
+    const f = this.store.getFeature(ref.layerId, ref.featureId);
+    const what = f?.sourceId !== undefined ? `id ${f.sourceId}` : formatArea(areaM2(f?.geometry ?? null));
+    return `«${layer?.name ?? ref.layerId} · ${what}»`;
+  }
+
+  /**
+   * Opciones para arreglar a mano una incidencia de una regla `manual` (solapes y huecos entre
+   * polígonos): qué polígono se queda la zona. `disabled` explica por qué no se puede elegir una.
+   */
+  getIssueFixOptions(id: string): Array<{ label: string; layerId: string; featureId: string; disabled: string | null }> {
+    const fix = this.validator.topologyFix(id);
+    if (!fix || (fix.rule !== 'polygon-overlap' && fix.rule !== 'polygon-gap')) return [];
+    const editable = (r: FeatureRef) => !!this.store.getLayer(r.layerId)?.editable;
+    return fix.candidates.map((c, i) => {
+      const changed = fix.rule === 'polygon-overlap' ? fix.candidates.filter((_, j) => j !== i) : [c];
+      const locked = changed.find((r) => !editable(r));
+      return {
+        label: fix.rule === 'polygon-overlap' ? tr('core.fix.keepOverlap', { name: this.featureLabel(c) }) : tr('core.fix.giveGap', { name: this.featureLabel(c), border: formatLength((c as { border: number }).border) }),
+        layerId: c.layerId,
+        featureId: c.featureId,
+        disabled: locked ? tr('core.tool.layerLocked', { tool: RULE_INFO[fix.rule].label, layer: this.store.getLayer(locked.layerId)?.name ?? '' }) : null,
+      };
+    });
+  }
+
+  /** Arregla una incidencia `manual` con la opción elegida (de `getIssueFixOptions`), en un solo paso de deshacer. */
+  applyIssueFixOption(id: string, index: number): boolean {
+    const issue = this.validator.get(id);
+    const fix = this.validator.topologyFix(id);
+    const option = this.getIssueFixOptions(id)[index];
+    if (!issue || !fix || (fix.rule !== 'polygon-overlap' && fix.rule !== 'polygon-gap') || !option || option.disabled) return false;
+    const work = new Map<string, { layerId: string; featureId: string; geometry: Geometry; before: string }>();
+    const k = (l: string, f: string) => l + '\u0000' + f;
+    const ws = {
+      get: (layerId: string, featureId: string): Geometry | null => {
+        const w = work.get(k(layerId, featureId));
+        if (w) return w.geometry;
+        const f = this.store.getFeature(layerId, featureId);
+        if (!f || f.status === 'deleted' || !f.geometry) return null;
+        const geometry = clone(f.geometry);
+        work.set(k(layerId, featureId), { layerId, featureId, geometry, before: JSON.stringify(f.geometry) });
+        return geometry;
+      },
+      set: (layerId: string, featureId: string, g: Geometry) => {
+        ws.get(layerId, featureId);
+        work.get(k(layerId, featureId))!.geometry = g;
+      },
+    };
+    if (!applyPolygonChoice(ws, fix, index, this.snapper.config.topology.tolerance)) {
+      this.message('warning', tr('core.validation.fixFailed'));
+      return false;
+    }
+    // Solo cambian las entidades editables (en una capa bloqueada no se insertan los nodos)
+    const changes = [...work.values()].filter((w) => JSON.stringify(w.geometry) !== w.before && this.store.getLayer(w.layerId)?.editable);
+    if (!changes.length) return false;
+    this.store.transact(`Corregir: ${RULE_INFO[issue.rule].label.toLowerCase()}`, (tx) => {
+      for (const c of changes) tx.setGeometry(c.layerId, c.featureId, this.finalizeGeometry(c.layerId, c.geometry));
+    });
+    this.message('info', tr('core.validation.fixed', { count: 1 }));
+    return true;
+  }
+
   /**
    * Aplica los arreglos automáticos de varias incidencias en una sola operación (se deshace de una
    * vez). Se saltan las ignoradas, las que no tienen arreglo y las de capas bloqueadas. Devuelve
@@ -3557,7 +3628,7 @@ export class MapEditor {
     let locked = 0;
     for (const id of ids) {
       const issue = this.validator.get(id);
-      if (!issue || !issue.fixable || issue.ignored) continue;
+      if (!issue || !issue.fixable || issue.ignored || RULE_INFO[issue.rule].manual) continue; // las manuales se arreglan eligiendo una opción
       if (!this.store.getLayer(issue.layerId)?.editable) {
         locked++;
         continue;
@@ -3719,7 +3790,9 @@ export class MapEditor {
     const features: Feature[] = [];
     for (const i of this.validator.list()) {
       if (!i.location || !visible.has(i.layerId)) continue;
-      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: i.location }, properties: { id: i.id, severity: i.severity, active: i.id === this.focusedIssue } });
+      const props = { id: i.id, severity: i.severity, active: i.id === this.focusedIssue };
+      if (i.area && !i.ignored) features.push({ type: 'Feature', geometry: i.area, properties: props });
+      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: i.location }, properties: props });
       if (features.length >= 5000) break;
     }
     this.renderer.setIssues(features);

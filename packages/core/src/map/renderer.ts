@@ -15,7 +15,7 @@ export const GPS_SOURCE = 'me-gps';
 export const FID = '__fid';
 export const STATUS = '__status';
 
-const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-removed', 'me-overlay-guide', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-flash', 'me-overlay-snap'] as const;
+const OVERLAY_LAYERS = ['me-search-fill', 'me-search-line', 'me-search-point', 'me-gps-accuracy', 'me-gps-accuracy-line', 'me-gps-track', 'me-gps-point', 'me-issues-area', 'me-issues-area-line', 'me-issues', 'me-overlay-fill', 'me-overlay-part', 'me-overlay-removed', 'me-overlay-guide', 'me-overlay-line', 'me-overlay-midpoint', 'me-overlay-vertex', 'me-flash', 'me-overlay-snap'] as const;
 
 export const SELECTED_COLOR = '#ffb400';
 /** Color de la parte resaltada desde la tabla de vértices. */
@@ -24,6 +24,8 @@ export const PART_COLOR = '#00b8d4';
 export const SEARCH_COLOR = '#d81b60';
 /** Color de la posición del GPS. */
 export const GPS_COLOR = '#1a73e8';
+/** Zona de un solape o un hueco entre polígonos (incidencias que se arreglan eligiendo a mano). */
+const ISSUE_AREA_COLOR = '#fdd835';
 const STATUS_COLOR: ExpressionSpecification = ['match', ['get', STATUS], 'new', '#2ecc71', 'modified', '#ff7f0e', 'transparent'];
 
 export const sourceId = (layerId: string) => `me-src-${layerId}`;
@@ -189,10 +191,27 @@ export class Renderer {
     if (!map.getSource(ISSUES_SOURCE)) {
       map.addSource(ISSUES_SOURCE, { type: 'geojson', data: this.issues });
     }
+    // Zona de un solape o un hueco entre polígonos, en amarillo (más intensa la de la incidencia elegida)
+    const isArea: ExpressionSpecification = ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]];
+    add({
+      id: 'me-issues-area',
+      type: 'fill',
+      source: ISSUES_SOURCE,
+      filter: isArea,
+      paint: { 'fill-color': ISSUE_AREA_COLOR, 'fill-opacity': ['case', ['boolean', ['get', 'active'], false], 0.65, 0.35] },
+    });
+    add({
+      id: 'me-issues-area-line',
+      type: 'line',
+      source: ISSUES_SOURCE,
+      filter: isArea,
+      paint: { 'line-color': '#f9a825', 'line-width': ['case', ['boolean', ['get', 'active'], false], 2.5, 1.5] },
+    });
     add({
       id: 'me-issues',
       type: 'circle',
       source: ISSUES_SOURCE,
+      filter: ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]],
       paint: {
         'circle-radius': ['case', ['boolean', ['get', 'active'], false], this.coarse ? 13 : 10, this.coarse ? 8 : 6],
         'circle-color': ['match', ['get', 'severity'], 'error', '#e53935', '#fb8c00'],
