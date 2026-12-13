@@ -105,7 +105,7 @@ export class MeLayerPanel extends EditorConsumer {
   declare renaming: string | null;
   /** Grupo cuyo nombre se está editando. */
   declare renamingGroup: string | null;
-  /** Menú abierto: `global` (⋮ de la cabecera), `g:<grupo>` o `l:<capa>` (mover a grupo). */
+  /** Menú abierto: `global` (⋮ de la cabecera) o `l:<capa>` (mover a grupo). */
   declare menu: string | null;
   /** Muestra la X de cierre arriba a la derecha (evento `me-close-layers`), como el resto de paneles. */
   declare closable: boolean;
@@ -542,16 +542,11 @@ export class MeLayerPanel extends EditorConsumer {
       }
       /* Grupos: cabecera con su ojo de tres estados y las capas del grupo sangradas debajo */
       li.group-row {
-        grid-template-columns: auto auto minmax(0, 1fr) auto;
         background: var(--me-bg-alt);
         margin-top: 2px;
       }
-      li.group-row .actions {
-        grid-column: auto;
-        flex-wrap: nowrap;
-      }
-      li.group-row .menu-list {
-        background: var(--me-bg);
+      .actions button.danger {
+        color: var(--me-deleted);
       }
       li.group-row .name {
         font-weight: 600;
@@ -1299,7 +1294,7 @@ export class MeLayerPanel extends EditorConsumer {
     return out;
   }
 
-  /** Cabecera de un grupo: ojo de tres estados, plegar, nombre, orden, zoom y menú. */
+  /** Cabecera de un grupo: ojo de tres estados, plegar, nombre (doble clic: renombrar) y acciones. */
   private renderGroup(g: LayerGroup, count: number, top: boolean, bottom: boolean, filtering: boolean) {
     const ed = this.editor!;
     const vis = ed.getLayerGroupVisibility(g.id);
@@ -1324,7 +1319,7 @@ export class MeLayerPanel extends EditorConsumer {
       >
         ${open ? icons.caret : icons.caretRight}
       </button>
-      <div class="name" @click=${() => !filtering && this.renamingGroup !== g.id && ed.setLayerGroupCollapsed(g.id, !g.collapsed)} @dblclick=${() => (this.renamingGroup = g.id)}>
+      <div class="name" title=${g.name} @dblclick=${() => (this.renamingGroup = g.id)}>
         ${this.renamingGroup === g.id
           ? html`<input
               class="group-name"
@@ -1347,18 +1342,10 @@ export class MeLayerPanel extends EditorConsumer {
         <button title=${t('group.up')} aria-label=${t('group.up')} ?disabled=${top} @click=${() => ed.moveLayerGroup(g.id, 1)}>${icons.up}</button>
         <button title=${t('group.down')} aria-label=${t('group.down')} ?disabled=${bottom} @click=${() => ed.moveLayerGroup(g.id, -1)}>${icons.down}</button>
         <button title=${t('group.zoom')} aria-label=${t('group.zoom')} @click=${() => ed.zoomToLayerGroup(g.id)}>${icons.zoom}</button>
-        <button title=${t('group.menu', { name: g.name })} aria-label=${t('group.menu', { name: g.name })} aria-haspopup="menu" aria-expanded=${this.menu === 'g:' + g.id ? 'true' : 'false'} @click=${() => this.toggleMenu('g:' + g.id)}>
-          ${icons.more}
-        </button>
+        <button title=${t('group.download')} aria-label=${t('group.download')} @click=${() => this.fire('me-open-export', { groupId: g.id })}>${icons.download}</button>
+        <button title=${t('group.ungroup')} aria-label=${t('group.ungroup')} @click=${() => ed.ungroupLayers(g.id)}>${icons.ungroup}</button>
+        <button class="danger" title=${t('group.remove')} aria-label=${t('group.remove')} @click=${() => this.removeGroup(g)}>${icons.trash}</button>
       </div>
-      ${this.menu === 'g:' + g.id
-        ? html`<div class="menu-list" role="menu" aria-label=${t('group.menu', { name: g.name })} @keydown=${this.menuKey}>
-            <button role="menuitem" @click=${() => ((this.menu = null), (this.renamingGroup = g.id))}>${t('group.rename')}</button>
-            <button role="menuitem" @click=${() => ((this.menu = null), this.fire('me-open-export', { groupId: g.id }))}>${icons.download} ${t('group.download')}</button>
-            <button role="menuitem" @click=${() => ((this.menu = null), ed.ungroupLayers(g.id))}>${t('group.ungroup')}</button>
-            <button role="menuitem" class="danger" @click=${() => ((this.menu = null), this.removeGroup(g))}>${icons.close} ${t('group.remove')}</button>
-          </div>`
-        : nothing}
     </li>`;
   }
 

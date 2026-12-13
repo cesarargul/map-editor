@@ -155,8 +155,6 @@ export const en: Record<keyof typeof es, Message> = {
   "group.up": "Move group up",
   "group.down": "Move group down",
   "group.zoom": "Zoom to group",
-  "group.menu": "Options of group “{name}”",
-  "group.rename": "Rename",
   "group.ungroup": "Ungroup",
   "group.remove": "Remove group and layers",
   "group.remove.confirm": "Remove group “{name}” and its {count} layers?",

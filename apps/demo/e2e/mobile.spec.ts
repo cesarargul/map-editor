@@ -153,7 +153,7 @@ test('móvil: los atributos aparecen al seleccionar una entidad, se pueden cerra
   expect(boxes.attrs.bottom).toBeLessThanOrEqual(boxes.vh);
 });
 
-test('móvil: grupos de capas con el dedo (plegar, menú del grupo y menú ⋮ global)', async ({ page }) => {
+test('móvil: grupos de capas con el dedo (plegar, acciones del grupo y menú ⋮ global)', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');
   await page.evaluate(() => {
@@ -166,9 +166,9 @@ test('móvil: grupos de capas con el dedo (plegar, menú del grupo y menú ⋮ g
   const panel = page.locator('me-layer-panel');
   const group = panel.locator('li.group-row');
   await expect(group).toBeInViewport();
-  // Toda la cabecera del grupo cabe en una fila dentro del panel
-  const [p, more] = await Promise.all([panel.boundingBox(), group.getByRole('button', { name: 'Opciones del grupo «Red»' }).boundingBox()]);
-  expect(more!.x + more!.width).toBeLessThanOrEqual(p!.x + p!.width);
+  // Las acciones del grupo caben dentro del panel
+  const [p, last] = await Promise.all([panel.boundingBox(), group.getByRole('button', { name: 'Quitar grupo y capas' }).boundingBox()]);
+  expect(last!.x + last!.width).toBeLessThanOrEqual(p!.x + p!.width);
   await group.getByRole('button', { name: 'Plegar el grupo «Red»' }).tap();
   await expect(panel.locator('li.in-group')).toHaveCount(0);
   await group.getByRole('button', { name: 'Desplegar el grupo «Red»' }).tap();
@@ -177,8 +177,7 @@ test('móvil: grupos de capas con el dedo (plegar, menú del grupo y menú ⋮ g
   await panel.getByRole('button', { name: 'Más acciones de capas' }).tap();
   await panel.getByRole('menuitem', { name: 'Invertir visibilidad' }).tap();
   expect(await page.evaluate(() => window.editor.getLayers().map((l) => `${l.name}:${l.visible}`))).toEqual(['Tuberías:true', 'Válvulas:true', 'Suelta:false']);
-  await group.getByRole('button', { name: 'Opciones del grupo «Red»' }).tap();
-  await group.getByRole('menuitem', { name: 'Descargar grupo' }).tap();
+  await group.getByRole('button', { name: 'Descargar grupo' }).tap();
   const dialog = page.locator('me-export-dialog .dialog');
   await expect(dialog).toContainText('Descargar el grupo «Red»');
   const box = (await dialog.boundingBox())!;
@@ -187,8 +186,7 @@ test('móvil: grupos de capas con el dedo (plegar, menú del grupo y menú ⋮ g
   await dialog.getByRole('button', { name: 'Cancelar' }).tap();
   await expect(dialog).toHaveCount(0);
   page.once('dialog', (d) => d.accept());
-  await group.getByRole('button', { name: 'Opciones del grupo «Red»' }).tap();
-  await group.getByRole('menuitem', { name: 'Quitar grupo y capas' }).tap();
+  await group.getByRole('button', { name: 'Quitar grupo y capas' }).tap();
   await expect(panel.locator('li.group-row')).toHaveCount(0);
   expect(await page.evaluate(() => window.editor.getLayers().map((l) => l.name))).toEqual(['Suelta']);
 });

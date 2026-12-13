@@ -2467,15 +2467,14 @@ test('Grupos de capas: un fichero con varias capas se agrupa; ojo del grupo, ple
   expect(await page.evaluate(() => window.editor.getLayers().filter((l) => l.visible).length)).toBe(2);
 
   // Renombrar y desagrupar
-  await group.getByRole('button', { name: 'Opciones del grupo «redes»' }).click();
-  await group.getByRole('menuitem', { name: 'Renombrar' }).click();
+  // Renombrar con doble clic sobre el nombre, como las capas
+  await group.locator('.name').dblclick();
   await group.getByRole('textbox', { name: 'Nombre del grupo' }).fill('Redes urbanas');
   await page.keyboard.press('Enter');
   await expect(group).toContainText('Redes urbanas');
 
   // Descargar el grupo: un ZIP con todas sus capas (aquí, todas en Shapefile) que al abrirlo vuelve a ser un grupo
-  await group.getByRole('button', { name: 'Opciones del grupo «Redes urbanas»' }).click();
-  await group.getByRole('menuitem', { name: 'Descargar grupo' }).click();
+  await group.getByRole('button', { name: 'Descargar grupo' }).click();
   const dialog = page.locator('me-export-dialog');
   await expect(dialog).toContainText('Descargar el grupo «Redes urbanas»');
   await dialog.locator('#fmt').selectOption('shapefile');
@@ -2494,8 +2493,7 @@ test('Grupos de capas: un fichero con varias capas se agrupa; ojo del grupo, ple
     window.editor.removeLayerGroup(g.id);
   });
 
-  await group.getByRole('button', { name: 'Opciones del grupo «Redes urbanas»' }).click();
-  await group.getByRole('menuitem', { name: 'Desagrupar' }).click();
+  await group.getByRole('button', { name: 'Desagrupar' }).click();
   await expect(panel.locator('li.group-row')).toHaveCount(0);
   await expect(panel.locator('li[data-layer]')).toHaveCount(3);
 });

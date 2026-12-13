@@ -154,8 +154,6 @@ export const es = {
   "group.up": "Subir grupo",
   "group.down": "Bajar grupo",
   "group.zoom": "Zoom al grupo",
-  "group.menu": "Opciones del grupo «{name}»",
-  "group.rename": "Renombrar",
   "group.ungroup": "Desagrupar",
   "group.remove": "Quitar grupo y capas",
   "group.remove.confirm": "¿Quitar el grupo «{name}» y sus {count} capas?",
