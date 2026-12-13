@@ -57,19 +57,23 @@ const snapLabel = (type: SnapType) => t(`snapType.${type}` as UiKey);
 
 /** Diálogo de exportación: formato, CRS y alcance (todo o solo cambios). */
 export class MeExportDialog extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, layerId: { type: String }, busy: { state: true } };
+  static override properties = { ...EditorConsumer.properties, layerId: { type: String }, groupId: { type: String }, busy: { state: true } };
   declare layerId: string;
+  /** Con un grupo: un ZIP con todas sus capas. */
+  declare groupId: string;
   declare busy: boolean;
   static override styles = [theme, controls, dialogStyles];
 
   constructor() {
     super();
     this.layerId = '';
+    this.groupId = '';
     this.busy = false;
   }
 
   override render() {
     const ed = this.editor;
+    if (ed && this.groupId) return this.renderGroup();
     const layer = ed?.getLayer(this.layerId);
     if (!ed || !layer) return nothing;
     const ch = ed.store.changeSummary(layer.id);
@@ -112,6 +116,76 @@ export class MeExportDialog extends EditorConsumer {
       </footer>
     </div>`;
   }
+
+  /** Descarga de un grupo: formato y CRS de cada capa salvo que se elija uno para todas. */
+  private renderGroup() {
+    const ed = this.editor!;
+    const group = ed.getLayerGroups().find((g) => g.id === this.groupId);
+    if (!group) return nothing;
+    const ids = ed.getLayerGroupLayers(group.id);
+    const ch = ids.map((id) => ed.store.changeSummary(id)).reduce((a, c) => ({ new: a.new + c.new, modified: a.modified + c.modified, deleted: a.deleted + c.deleted }), { new: 0, modified: 0, deleted: 0 });
+    const photos = ids.reduce((n, id) => n + ed.getLayerPhotos(id).length, 0);
+    const hasZ = ids.some((id) => ed.getLayer(id)?.source.hasZ);
+    return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${t('group.download')} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
+      <header>
+        <h2>${t('export.groupTitle', { name: group.name })}</h2>
+        <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
+      </header>
+      <div class="grid">
+        <label for="fmt">${t('export.format')}</label>
+        <select id="fmt">
+          <option value="" selected>${t('export.eachFormat')}</option>
+          ${EXPORT_FORMATS.map((f) => html`<option value=${f.id}>${f.name}</option>`)}
+        </select>
+        <label for="crs">${t('export.crs')}</label>
+        <select id="crs">
+          <option value="" selected>${t('export.eachCrs')}</option>
+          ${KNOWN_CRS.map((c) => html`<option value=${c.code}>${c.code} · ${c.name}</option>`)}
+        </select>
+        <label for="scope">${t('export.scope')}</label>
+        <select id="scope">
+          <option value="all">${t('export.scope.all')}</option>
+          <option value="changes">${t('export.scope.changes')} (+${ch.new} ~${ch.modified} −${ch.deleted})</option>
+        </select>
+        <label for="name">${t('export.fileName')}</label>
+        <input id="name" .value=${group.name} />
+        ${photos
+          ? html`<span></span>
+              <label class="check" style="display:flex;align-items:center;gap:8px"><input id="photos" type="checkbox" checked style="width:18px;height:18px" />${t('export.photos', { count: photos })}</label>`
+          : nothing}
+      </div>
+      <p class="hint muted">${t('export.groupHint', { count: ids.length })} ${hasZ ? t('export.hint.z') + ' ' : ''}${t('export.hint')} <code>_cambio</code>.</p>
+      <footer>
+        <button class="outline" @click=${this.close}>${t('common.cancel')}</button>
+        <button class="primary" ?disabled=${this.busy} @click=${this.downloadGroup}>${icons.download} ${t(this.busy ? 'export.generating' : 'layers.download')}</button>
+      </footer>
+    </div>`;
+  }
+
+  private downloadGroup = async () => {
+    const q = <T extends HTMLElement>(s: string) => this.renderRoot.querySelector<T>(s)!;
+    const ed = this.editor!;
+    this.busy = true;
+    try {
+      let errors = 0;
+      for (const id of ed.getLayerGroupLayers(this.groupId)) errors += await ed.layerErrorCount(id);
+      if (errors && !confirm(t('export.confirmErrors', { count: errors }))) return;
+      const format = q<HTMLSelectElement>('#fmt').value as ExportFormat | '';
+      const crs = q<HTMLSelectElement>('#crs').value;
+      await ed.downloadLayerGroup(this.groupId, {
+        ...(format ? { format } : {}),
+        ...(crs ? { crs } : {}),
+        scope: q<HTMLSelectElement>('#scope').value as ExportScope,
+        fileName: q<HTMLInputElement>('#name').value.trim() || 'grupo',
+        photos: !!this.renderRoot.querySelector<HTMLInputElement>('#photos')?.checked,
+      });
+      this.close();
+    } catch (err) {
+      ed.message('error', t('export.failed', { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      this.busy = false;
+    }
+  };
 
   private close = () => this.fire('me-close-dialog');
 

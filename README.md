@@ -489,6 +489,8 @@ While recording, the screen is kept on (where the browser supports it): with the
 - **Automatic drawing order:** loaded layers (files, OGC API Features collections, PostGIS tables) are placed by geometry type, so nothing gets hidden under a polygon: polygons at the bottom, then mixed layers and lines, and points on top. Each new layer goes above the highest existing layer of its type (or a lower one); layers already on the map are never moved, so a manual order is kept. To keep the plain loading order (last loaded on top), use `layer-order="load"` (Angular: `layerOrder`; core: `layerOrder` option or `editor.setLayerOrderMode('load')`). The helper `orderByGeometry(layers, addedIds)` computes the order without a map.
 - The panel opens with the layers button at the top right of the map and closes with the **×** at the top right of the panel itself, like the other panels.
 - A filter box above the list filters layers by name as you type, ignoring case and accents.
+- Under the filter, the **Show**, **Hide** and **Invert** buttons change the visibility of all layers at once, WMS/WMTS layers included.
+
 - Each layer shows its **symbol** like a legend: a point, a line or a rectangle with its colours, width and dash. Tapping it opens the style editor; changes are shown immediately and saved with the session.
 
 | Type | Options |
@@ -499,6 +501,17 @@ While recording, the screen is kept on (where the browser supports it): with the
 | Mixed | all of the above |
 
 Selected features are drawn in yellow, and new or modified features keep a green or orange halo. From code: `editor.updateLayer(id, { style: { lineWidth: 4, lineDash: 'dashed' } })` changes only the given properties.
+
+### Layer groups
+
+- Opening a file that contains several layers (a ZIP with several shapefiles or GeoJSON files, a GeoPackage with several tables…) puts them in a **group** named after the file. Loading several collections at once from an OGC API Features service, or several tables from a PostGIS database, groups them under the service name. New layers you draw or create from processes stay ungrouped.
+- To group layers by hand, use the folder button of a layer (**Move to group**): *New group*, one of the existing groups or *No group*. A new group starts with its name ready to type.
+- The group header has an **eye** that hides all its layers when all are visible and shows them all otherwise (a dimmed eye means some are visible), a caret to **collapse** the group, and its name (double-click it to rename the group) with the number of layers. Its buttons move the whole group up or down, zoom to all its layers, **download** the group, **ungroup** it (folder with a cross; asks first, and the layers stay where they are) and **remove the group and its layers** (red bin; asks first and warns about unsaved changes).
+- The layers of a group are always together in the drawing order: their arrows move them inside the group, and a loose layer jumps over a whole group. With the automatic drawing order, the order by geometry type applies inside the group.
+- **Download group** (the download button of the group) gives a ZIP with one file per layer. By default each layer keeps its own format and CRS; you can also choose one format and CRS for all of them, *Only changes* (layers without changes are left out) and the photos. Shapefiles and photos go loose inside the ZIP, and opening that ZIP again brings the layers back as a group.
+- The name filter also matches group names and shows matching groups expanded.
+- Groups are saved and restored with the session. Downloading a single layer is not affected by its group. Groups are not part of undo/redo, and nested groups are not supported.
+- From code: `editor.createLayerGroup(name, layerIds)`, `getLayerGroups()`, `getLayerGroupLayers(id)`, `renameLayerGroup`, `setLayerGroupCollapsed`, `setLayerGroupVisible`, `getLayerGroupVisibility` (`'all' | 'none' | 'some'`), `moveLayer(id, ±1)`, `moveLayerGroup(id, ±1)`, `setLayerGroup(layerId, groupId | null)`, `ungroupLayers`, `removeLayerGroup`, `zoomToLayerGroup`, `exportLayerGroup(id, options)` / `downloadLayerGroup`, `setAllLayersVisible(visible)` and `invertLayersVisibility()`; event `layer-groups-changed`.
 
 ### Colour by attribute
 

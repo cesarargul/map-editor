@@ -153,6 +153,49 @@ test('móvil: los atributos aparecen al seleccionar una entidad, se pueden cerra
   expect(boxes.attrs.bottom).toBeLessThanOrEqual(boxes.vh);
 });
 
+test('móvil: grupos de capas con el dedo (plegar, acciones del grupo y botones de visibilidad de todas)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const a = window.editor.createLayer('Tuberías', 'LineString');
+    const b = window.editor.createLayer('Válvulas', 'Point');
+    window.editor.createLayer('Suelta', 'Point');
+    window.editor.createLayerGroup('Red', [a.id, b.id]);
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  const group = panel.locator('li.group-row');
+  await expect(group).toBeInViewport();
+  // Las acciones del grupo caben dentro del panel
+  const [p, last] = await Promise.all([panel.boundingBox(), group.getByRole('button', { name: 'Quitar grupo y capas' }).boundingBox()]);
+  expect(last!.x + last!.width).toBeLessThanOrEqual(p!.x + p!.width);
+  await group.getByRole('button', { name: 'Plegar el grupo «Red»' }).tap();
+  await expect(panel.locator('li.in-group')).toHaveCount(0);
+  await group.getByRole('button', { name: 'Desplegar el grupo «Red»' }).tap();
+  await expect(panel.locator('li.in-group')).toHaveCount(2);
+  await group.getByRole('button', { name: 'Ocultar el grupo «Red»' }).tap();
+  // Los tres botones de visibilidad caben en una fila bajo el filtro
+  const vis = panel.locator('.visibility button');
+  await expect(vis).toHaveCount(3);
+  const boxes = await Promise.all([0, 1, 2].map((i) => vis.nth(i).boundingBox()));
+  expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
+  expect(boxes[2]!.x + boxes[2]!.width).toBeLessThanOrEqual(p!.x + p!.width);
+  await panel.getByRole('button', { name: 'Invertir la visibilidad de las capas' }).tap();
+  expect(await page.evaluate(() => window.editor.getLayers().map((l) => `${l.name}:${l.visible}`))).toEqual(['Tuberías:true', 'Válvulas:true', 'Suelta:false']);
+  await group.getByRole('button', { name: 'Descargar grupo' }).tap();
+  const dialog = page.locator('me-export-dialog .dialog');
+  await expect(dialog).toContainText('Descargar el grupo «Red»');
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await dialog.getByRole('button', { name: 'Cancelar' }).tap();
+  await expect(dialog).toHaveCount(0);
+  page.once('dialog', (d) => d.accept());
+  await group.getByRole('button', { name: 'Quitar grupo y capas' }).tap();
+  await expect(panel.locator('li.group-row')).toHaveCount(0);
+  expect(await page.evaluate(() => window.editor.getLayers().map((l) => l.name))).toEqual(['Suelta']);
+});
+
 test('móvil: el panel de capas se cierra con su X, arriba a la derecha del propio panel', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');

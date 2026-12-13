@@ -128,7 +128,7 @@ export class MapEditorElement extends LitElement {
   declare basemaps: BasemapDef[] | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
-  declare dialog: { kind: 'export'; layerId: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: CadDialogKind } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | { kind: 'processing' } | null;
+  declare dialog: { kind: 'export'; layerId: string; groupId?: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: CadDialogKind } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | { kind: 'processing' } | null;
   /** Panel de validación abierto (ocupa la zona inferior). */
   declare issuesOpen: boolean;
   /** Panel de validación plegado (móvil): solo la cabecera. */
@@ -938,7 +938,7 @@ export class MapEditorElement extends LitElement {
           : nothing}
         ${this.dragging ? html`<div class="drop"><span>${t('drop.hint')}</span></div>` : nothing}
         ${ed && this.dialog?.kind === 'export'
-          ? html`<me-export-dialog .editor=${ed} .layerId=${this.dialog.layerId} @me-close-dialog=${() => (this.dialog = null)}></me-export-dialog>`
+          ? html`<me-export-dialog .editor=${ed} .layerId=${this.dialog.layerId} .groupId=${this.dialog.groupId ?? ''} @me-close-dialog=${() => (this.dialog = null)}></me-export-dialog>`
           : nothing}
         ${ed && this.dialog?.kind === 'snap' ? html`<me-snap-settings .editor=${ed} @me-close-dialog=${() => (this.dialog = null)}></me-snap-settings>` : nothing}
         ${ed && (this.dialog?.kind === 'offset' || this.dialog?.kind === 'buffer')
@@ -1045,7 +1045,7 @@ export class MapEditorElement extends LitElement {
                     this.panelOpen = false;
                     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('.side-toggle')?.focus());
                   }}
-                  @me-open-export=${(e: CustomEvent<{ layerId: string }>) => (this.dialog = { kind: 'export', layerId: e.detail.layerId })}
+                  @me-open-export=${(e: CustomEvent<{ layerId?: string; groupId?: string }>) => (this.dialog = { kind: 'export', layerId: e.detail.layerId ?? '', ...(e.detail.groupId ? { groupId: e.detail.groupId } : {}) })}
                   @me-open-wms=${() => (this.dialog = { kind: 'wms' })}
                   @me-open-wmts=${() => (this.dialog = { kind: 'wmts' })}
                   @me-open-ogc=${() => (this.dialog = { kind: 'ogc' })}

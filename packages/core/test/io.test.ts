@@ -244,5 +244,17 @@ describe('ZIP', () => {
     expect(res.errors).toEqual([]);
     expect(res.layers).toHaveLength(1);
     expect(res.layers[0]!.source.crs).toBe('EPSG:25830');
+    expect(res.layers[0]!.origin).toBe('paquete.zip');
+  });
+
+  it('marca cada capa con el fichero del que viene (para agruparlas)', async () => {
+    const outer = new JSZip();
+    outer.file('a.geojson', JSON.stringify(UTM_FC));
+    outer.file('b.geojson', JSON.stringify(UTM_FC));
+    const res = await readFiles([
+      { name: 'paquete.zip', data: await outer.generateAsync({ type: 'uint8array' }) },
+      { name: 'suelta.geojson', data: enc(JSON.stringify(UTM_FC)) },
+    ]);
+    expect(res.layers.map((l) => l.origin)).toEqual(['paquete.zip', 'paquete.zip', 'suelta.geojson']);
   });
 });

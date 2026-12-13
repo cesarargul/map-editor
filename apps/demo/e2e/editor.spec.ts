@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { crc32 } from 'node:zlib';
 
 type LngLat = [number, number];
 
@@ -2381,4 +2382,143 @@ test('Escala del mapa: se muestra, se escribe y se bloquea (rueda, botones e ir 
   await settled();
   expect(await scale()).toBeLessThan(4000);
   await expect(input).not.toHaveValue(/^5[.  ]?000$/);
+});
+
+/** ZIP sin comprimir con esos ficheros (para cargar varias capas de un solo fichero). */
+function storedZip(files: Array<{ name: string; data: Buffer }>): Buffer {
+  const parts: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name);
+    const crc = crc32(f.data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(f.data.length, 18);
+    local.writeUInt32LE(f.data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    parts.push(local, name, f.data);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(20, 4);
+    c.writeUInt16LE(20, 6);
+    c.writeUInt32LE(crc, 16);
+    c.writeUInt32LE(f.data.length, 20);
+    c.writeUInt32LE(f.data.length, 24);
+    c.writeUInt16LE(name.length, 28);
+    c.writeUInt32LE(offset, 42);
+    central.push(c, name);
+    offset += 30 + name.length + f.data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+
+test('Grupos de capas: un fichero con varias capas se agrupa; ojo del grupo, plegar, mover y acciones globales', async ({ page }) => {
+  await ready(page);
+  const zip = storedZip(['calles.geojson', 'red_abastecimiento.geojson'].map((n) => ({ name: n, data: readFileSync(sample(n).path) })));
+  await page.evaluate(async (b64) => {
+    await window.editor.loadFiles([{ name: 'redes.zip', data: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) }]);
+    window.editor.createLayer('Suelta', 'Point');
+  }, zip.toString('base64'));
+  const panel = page.locator('me-layer-panel');
+  const group = panel.locator('li.group-row');
+  await expect(group).toHaveCount(1);
+  await expect(group).toContainText('redes');
+  await expect(group).toContainText('2 capas');
+  await expect(panel.locator('li.in-group')).toHaveCount(2);
+
+  // Ojo del grupo: oculta todas; con una visible queda a medias y vuelve a mostrar todas
+  await group.getByRole('button', { name: 'Ocultar el grupo «redes»' }).click();
+  expect(await page.evaluate(() => window.editor.getLayers().filter((l) => l.visible).map((l) => l.name))).toEqual(['Suelta']);
+  await panel.locator('li.in-group').first().getByRole('button', { name: 'Mostrar capa' }).click();
+  await expect(group.locator('button.partial')).toHaveCount(1);
+  await group.getByRole('button', { name: 'Mostrar el grupo «redes»' }).click();
+  expect(await page.evaluate(() => window.editor.getLayers().every((l) => l.visible))).toBe(true);
+
+  // Plegar oculta sus capas en la lista
+  await group.getByRole('button', { name: 'Plegar el grupo «redes»' }).click();
+  await expect(panel.locator('li.in-group')).toHaveCount(0);
+  await group.getByRole('button', { name: 'Desplegar el grupo «redes»' }).click();
+  await expect(panel.locator('li.in-group')).toHaveCount(2);
+
+  // Mover la capa suelta al grupo con «Mover a grupo»
+  const loose = panel.locator('li[data-layer]:not(.in-group)');
+  await loose.getByRole('button', { name: 'Mover a grupo' }).click();
+  await loose.getByRole('menuitem', { name: 'redes' }).click();
+  await expect(panel.locator('li.in-group')).toHaveCount(3);
+  await expect(group).toContainText('3 capas');
+
+  // Botones de visibilidad de todas las capas, bajo el filtro (también las capas WMS)
+  await panel.getByRole('button', { name: 'Ocultar todas las capas' }).click();
+  expect(await page.evaluate(() => window.editor.getLayers().some((l) => l.visible))).toBe(false);
+  await panel.locator('li.in-group').first().getByRole('button', { name: 'Mostrar capa' }).click();
+  await panel.getByRole('button', { name: 'Invertir la visibilidad de las capas' }).click();
+  expect(await page.evaluate(() => window.editor.getLayers().filter((l) => l.visible).length)).toBe(2);
+
+  // Renombrar y desagrupar
+  // Renombrar con doble clic sobre el nombre, como las capas
+  await group.locator('.name').dblclick();
+  await group.getByRole('textbox', { name: 'Nombre del grupo' }).fill('Redes urbanas');
+  await page.keyboard.press('Enter');
+  await expect(group).toContainText('Redes urbanas');
+
+  // Descargar el grupo: un ZIP con todas sus capas (aquí, todas en Shapefile) que al abrirlo vuelve a ser un grupo
+  await group.getByRole('button', { name: 'Descargar grupo' }).click();
+  const dialog = page.locator('me-export-dialog');
+  await expect(dialog).toContainText('Descargar el grupo «Redes urbanas»');
+  await dialog.locator('#fmt').selectOption('shapefile');
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Descargar' }).click()]);
+  expect(download.suggestedFilename()).toBe('Redes urbanas.zip');
+  const back = readFileSync((await download.path())!).toString('base64');
+  const reloaded = await page.evaluate(async (b64) => {
+    const added = await window.editor.loadFiles([{ name: 'copia.zip', data: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) }], { zoom: false });
+    const g = window.editor.getLayerGroups().find((x) => x.name === 'copia')!;
+    return { formats: added.map((l) => l.source.format), names: added.map((l) => l.name).sort(), inGroup: window.editor.getLayerGroupLayers(g.id).length };
+  }, back);
+  // «Suelta» no tiene entidades: su Shapefile vacío no se vuelve a leer como capa
+  expect(reloaded).toEqual({ formats: ['shapefile', 'shapefile'], names: ['calles', 'red_abastecimiento'], inGroup: 2 });
+  await page.evaluate(() => {
+    const g = window.editor.getLayerGroups().find((x) => x.name === 'copia')!;
+    window.editor.removeLayerGroup(g.id);
+  });
+
+  // Desagrupar pide confirmación: cancelar no cambia nada
+  let asked = '';
+  page.once('dialog', (d) => ((asked = d.message()), d.dismiss()));
+  await group.getByRole('button', { name: 'Desagrupar' }).click();
+  expect(asked).toContain('«Redes urbanas»');
+  await expect(panel.locator('li.group-row')).toHaveCount(1);
+  page.once('dialog', (d) => d.accept());
+  await group.getByRole('button', { name: 'Desagrupar' }).click();
+  await expect(panel.locator('li.group-row')).toHaveCount(0);
+  await expect(panel.locator('li[data-layer]')).toHaveCount(3);
+});
+
+test('Grupos de capas: se recuperan con la sesión', async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => {
+    const a = window.editor.createLayer('A', 'Point');
+    const b = window.editor.createLayer('B', 'Point');
+    window.editor.createLayer('C', 'Point');
+    const g = window.editor.createLayerGroup('Mi grupo', [a.id, b.id])!;
+    window.editor.setLayerGroupCollapsed(g.id, true);
+  });
+  await page.evaluate(() => new Promise((r) => window.editor.on('autosaved', r)));
+  await page.reload();
+  await page.waitForSelector('body[data-ready=true]');
+  await page.locator('map-editor .banner button.primary').click();
+  await page.waitForFunction(() => window.editor.getLayers().length === 3);
+  const groups = await page.evaluate(() => window.editor.getLayerGroups().map((g) => ({ name: g.name, collapsed: g.collapsed, layers: window.editor.getLayerGroupLayers(g.id).map((id) => window.editor.store.getLayer(id)!.name) })));
+  expect(groups).toEqual([{ name: 'Mi grupo', collapsed: true, layers: ['A', 'B'] }]);
+  await expect(page.locator('me-layer-panel li.group-row')).toContainText('Mi grupo');
+  await expect(page.locator('me-layer-panel li.in-group')).toHaveCount(0);
 });
