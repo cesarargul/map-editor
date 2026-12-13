@@ -130,6 +130,13 @@ test('móvil: los atributos aparecen al seleccionar una entidad, se pueden cerra
   await page.evaluate(() => window.editor.setTool('select'));
   await expect(attrs).toBeVisible();
 
+  // El botón de paneles no tapa la brújula
+  const toggleBox = await page.evaluate(() => {
+    const root = document.querySelector('map-editor')!.shadowRoot!;
+    return { toggle: root.querySelector('.side-toggle')!.getBoundingClientRect().top, compass: root.querySelector('.maplibregl-ctrl-compass')!.getBoundingClientRect().bottom };
+  });
+  expect(toggleBox.toggle).toBeGreaterThanOrEqual(toggleBox.compass - 1);
+
   // Con las capas abiertas, cada panel conserva su sitio (el de capas encima)
   await page.locator('map-editor button[aria-label="Paneles"]').tap();
   await expect(page.locator('me-layer-panel')).toBeVisible();
@@ -139,14 +146,33 @@ test('móvil: los atributos aparecen al seleccionar una entidad, se pueden cerra
     return {
       layers: r(root.querySelector('me-layer-panel')),
       attrs: r(root.querySelector('me-attribute-panel')),
-      toggle: r(root.querySelector('.side-toggle')),
-      compass: r(root.querySelector('.maplibregl-ctrl-compass')),
       vh: innerHeight,
     };
   });
   expect(boxes.layers.bottom).toBeLessThanOrEqual(boxes.attrs.top + 1);
   expect(boxes.attrs.bottom).toBeLessThanOrEqual(boxes.vh);
-  expect(boxes.toggle.top).toBeGreaterThanOrEqual(boxes.compass.bottom - 1); // no tapa la brújula
+});
+
+test('móvil: el panel de capas se cierra con su X, arriba a la derecha del propio panel', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  const toggle = page.locator('map-editor button[aria-label="Paneles"]');
+  await toggle.tap();
+  const panel = page.locator('me-layer-panel');
+  await expect(panel).toBeVisible();
+  // Mientras está abierto, el botón flotante no se muestra: la X va en la cabecera del panel
+  await expect(toggle).toHaveCount(0);
+  const close = panel.locator('button[aria-label="Cerrar capas"]');
+  await expect(close).toBeInViewport();
+  const [p, c, add] = await Promise.all([panel.boundingBox(), close.boundingBox(), panel.locator('button[aria-label="Nueva capa"]').boundingBox()]);
+  expect(c!.x + c!.width).toBeGreaterThan(p!.x + p!.width - 60); // a la derecha
+  expect(c!.y).toBeLessThan(add!.y); // en la fila del título, por encima de los botones de añadir
+  expect(c!.x + c!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await close.tap();
+  await expect(panel).toHaveCount(0);
+  await expect(toggle).toBeVisible();
+  await toggle.tap();
+  await expect(panel).toBeVisible();
 });
 
 test('móvil: tabla de vértices (editar coordenadas y ver la X de cierre)', async ({ page }) => {
@@ -1580,7 +1606,7 @@ test('móvil: fotos de una entidad (galería, visor, quitar y deshacer, exportar
     const l = window.editor.getLayers().find((x) => x.name === 'externas')!;
     window.editor.setSelection([{ layerId: l.id, featureId: window.editor.store.getFeatures(l.id)[0]!.id }]);
   });
-  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  await page.locator('me-layer-panel button[aria-label="Cerrar capas"]').tap();
   await expect(photos).toContainText('Fotos (1)');
   await expect(photos.locator('.thumb img')).toHaveCount(1);
 

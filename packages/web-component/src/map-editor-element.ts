@@ -510,6 +510,8 @@ export class MapEditorElement extends LitElement {
           bottom: 56px;
           width: auto;
           max-height: 52%;
+          /* Por encima de los botones del mapa: si no, tapan la X de los paneles */
+          z-index: 5;
         }
         me-layer-panel {
           max-height: 50%;
@@ -1026,15 +1028,23 @@ export class MapEditorElement extends LitElement {
     const showLayers = hasLayers && this.panelOpen;
     const showAttrs = hasAttrs && (this.narrow ? selected && !this.attrDismissed && (tool === 'select' || tool === 'move' || this.quickAttrs) : this.panelOpen);
     return html`
-      <button class="panel side-toggle icon" title=${t(this.panelOpen ? 'panels.hide' : 'panels.show')} aria-label=${t('panels.label')} aria-expanded=${this.panelOpen} @click=${() => (this.panelOpen = !this.panelOpen)}>
-        ${this.panelOpen ? icons.close : icons.layers}
-      </button>
+      <!-- Con el panel de capas abierto se cierra con su X (arriba a la derecha, como el resto de paneles) -->
+      ${showLayers
+        ? nothing
+        : html`<button class="panel side-toggle icon" title=${t(this.panelOpen ? 'panels.hide' : 'panels.show')} aria-label=${t('panels.label')} aria-expanded=${this.panelOpen} @click=${() => (this.panelOpen = !this.panelOpen)}>
+            ${this.panelOpen ? icons.close : icons.layers}
+          </button>`}
       ${showLayers || showAttrs
         ? html`<div class="side">
             ${showLayers
               ? html`<me-layer-panel
                   class="panel"
                   .editor=${ed}
+                  closable
+                  @me-close-layers=${() => {
+                    this.panelOpen = false;
+                    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('.side-toggle')?.focus());
+                  }}
                   @me-open-export=${(e: CustomEvent<{ layerId: string }>) => (this.dialog = { kind: 'export', layerId: e.detail.layerId })}
                   @me-open-wms=${() => (this.dialog = { kind: 'wms' })}
                   @me-open-wmts=${() => (this.dialog = { kind: 'wmts' })}

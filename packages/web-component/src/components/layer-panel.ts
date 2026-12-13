@@ -101,8 +101,10 @@ function layerSymbol(l: LayerInfo) {
 
 /** Panel de capas: visibilidad, capa activa, estilo, orden, exportar y abrir ficheros. */
 export class MeLayerPanel extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, renaming: { state: true }, creating: { state: true }, filter: { state: true }, styling: { state: true }, styleTab: { state: true } };
+  static override properties = { ...EditorConsumer.properties, closable: { type: Boolean }, renaming: { state: true }, creating: { state: true }, filter: { state: true }, styling: { state: true }, styleTab: { state: true } };
   declare renaming: string | null;
+  /** Muestra la X de cierre arriba a la derecha (evento `me-close-layers`), como el resto de paneles. */
+  declare closable: boolean;
   /** Pestaña del editor de estilo: el estilo de la capa o sus etiquetas. */
   declare styleTab: 'style' | 'labels';
   /** Capa cuyo editor de estilo está abierto. */
@@ -125,11 +127,13 @@ export class MeLayerPanel extends EditorConsumer {
       }
       header {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 4px;
         padding: 8px 8px 4px 12px;
       }
+
       /* Un único scroll para capas, Z por defecto y servicios WMS (en el móvil, con el dedo) */
       .scroll {
         flex: 1 1 auto;
@@ -453,6 +457,7 @@ export class MeLayerPanel extends EditorConsumer {
       }
       /* Los botones, siempre en una fila: si no caben, se recorta el título */
       header h3 {
+        flex: 1 1 auto;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -462,6 +467,16 @@ export class MeLayerPanel extends EditorConsumer {
         display: flex;
         flex: none;
         justify-content: flex-end;
+      }
+      /* Con la X (arriba a la derecha, como el resto de paneles) los botones de añadir no caben al
+         lado del título: van en una segunda fila */
+      header.closable .close {
+        order: 2;
+      }
+      header.closable .tools {
+        order: 3;
+        flex-basis: 100%;
+        justify-content: space-between;
       }
       .create {
         display: flex;
@@ -537,6 +552,7 @@ export class MeLayerPanel extends EditorConsumer {
   constructor() {
     super();
     this.renaming = null;
+    this.closable = false;
     this.styling = null;
     this.styleTab = 'style';
     this.creating = false;
@@ -552,7 +568,7 @@ export class MeLayerPanel extends EditorConsumer {
     const q = fold(this.filter.trim());
     const shown = q ? layers.filter((l) => fold(l.name).includes(q)) : layers;
     return html`
-      <header>
+      <header class=${this.closable ? 'closable' : ''}>
         <h3>${q ? t('layers.titleFiltered', { shown: shown.length, total: layers.length }) : t('layers.title')}</h3>
         <!-- Un botón por cada forma de añadir capas -->
         <div class="tools">
@@ -564,6 +580,7 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title=${t('layers.postgis')} aria-label=${t('layers.postgis')} @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
           <button class="icon" title=${t('layers.catalog')} aria-label=${t('layers.catalog')} @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
         </div>
+        ${this.closable ? html`<button class="icon close" title=${t('layers.close')} aria-label=${t('layers.close')} @click=${() => this.fire('me-close-layers')}>${icons.close}</button>` : nothing}
         <input type="file" multiple accept=${[...SUPPORTED_EXTENSIONS, ...IMAGE_EXTENSIONS].map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
       ${this.creating

@@ -139,6 +139,7 @@ export const es = {
   "layers.ogc": "Servicio OGC API Features",
   "layers.postgis": "Base de datos PostGIS",
   "layers.catalog": "Catálogo de servicios",
+  "layers.close": "Cerrar capas",
   "layers.noMatch": "Ninguna capa coincide con «{filter}».",
   "layers.empty": "Arrastra aquí ficheros GeoJSON, Shapefile (.zip), KML, GPX, GeoPackage o FlatGeobuf, o usa los botones de arriba: nueva capa, abrir archivos, servicio WMS o WMTS, OGC API Features, base de datos PostGIS o catálogo de servicios.",
   "layers.rasters": "Servicios WMS / WMTS",
