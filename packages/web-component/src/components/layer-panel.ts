@@ -1354,6 +1354,7 @@ export class MeLayerPanel extends EditorConsumer {
       ${this.menu === 'g:' + g.id
         ? html`<div class="menu-list" role="menu" aria-label=${t('group.menu', { name: g.name })} @keydown=${this.menuKey}>
             <button role="menuitem" @click=${() => ((this.menu = null), (this.renamingGroup = g.id))}>${t('group.rename')}</button>
+            <button role="menuitem" @click=${() => ((this.menu = null), this.fire('me-open-export', { groupId: g.id }))}>${icons.download} ${t('group.download')}</button>
             <button role="menuitem" @click=${() => ((this.menu = null), ed.ungroupLayers(g.id))}>${t('group.ungroup')}</button>
             <button role="menuitem" class="danger" @click=${() => ((this.menu = null), this.removeGroup(g))}>${icons.close} ${t('group.remove')}</button>
           </div>`

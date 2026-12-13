@@ -404,6 +404,8 @@ export const es = {
   "core.enum.unit.km": "Kilómetros",
   "core.enum.unit.m": "Metros",
   "core.files.loaded": "{count} capas cargadas.",
+  "core.group.notFound": "No existe el grupo {id}.",
+  "core.group.exportEmpty": "El grupo «{name}» no tiene capas con cambios que descargar.",
   "core.group.default": "Grupo",
   "core.files.loadedOne": { one: "Capa \"{name}\" cargada (1 entidad).", other: "Capa \"{name}\" cargada ({count} entidades)." },
   "core.fix.giveGap": "Añadirlo a {name} ({border} de borde)",

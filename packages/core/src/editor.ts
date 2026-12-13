@@ -4,7 +4,7 @@ import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEv
 import { transformPosition } from './crs/crs.js';
 import { bbox, getSegments, linearParts, getVertex, getVertices, inferGeometryKind, insertVertex, removeVertex, resolveGeometryZ, setVertex, translateMercator } from './geom/coords.js';
 import JSZip from 'jszip';
-import { memorySource, readFiles, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
+import { memorySource, readFiles, sanitizeFileName, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
 import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeature } from './map/renderer.js';
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
@@ -940,6 +940,49 @@ export class MapEditor {
   }
 
   /** Exporta y descarga en el navegador. */
+  /**
+   * ZIP con todas las capas del grupo: cada una en el formato y CRS pedidos o, sin ellos, en los
+   * suyos (como `exportLayer`). Los Shapefile y las fotos van sueltos dentro del ZIP, no en otro ZIP.
+   * Con `scope: 'changes'` se saltan las capas sin cambios. `fileName`: el del ZIP (por defecto, el grupo).
+   */
+  exportLayerGroup(groupId: string, options: ExportOptions = {}): Promise<ExportResult> {
+    return this.withBusy(tr('core.busy.exporting'), async () => {
+      const group = this.store.getGroup(groupId);
+      if (!group) throw new Error(tr('core.group.notFound', { id: groupId }));
+      const { fileName, ...layerOptions } = options;
+      const zip = new JSZip();
+      let written = 0;
+      for (const id of [...this.store.groupLayers(groupId)].reverse()) {
+        const ch = this.store.changeSummary(id);
+        if (options.scope === 'changes' && !(ch.new + ch.modified + ch.deleted)) continue;
+        const res = await this.exportLayer(id, layerOptions);
+        const files: Array<[string, Uint8Array]> = [];
+        if (res.mimeType === 'application/zip') {
+          const inner = await JSZip.loadAsync(res.data);
+          for (const f of Object.values(inner.files)) if (!f.dir) files.push([f.name, await f.async('uint8array')]);
+        } else files.push([res.fileName, res.data]);
+        // Dos capas con el mismo nombre: la segunda va en su propia carpeta (las fotos se comparten)
+        const clash = files.some(([n]) => !n.startsWith('fotos/') && zip.file(n));
+        const prefix = clash ? `${sanitizeFileName(this.store.getLayer(id)!.name)}_${written + 1}/` : '';
+        for (const [n, d] of files) {
+          if (n.startsWith('fotos/')) {
+            if (!zip.file(n)) zip.file(n, d);
+          } else zip.file(prefix + n, d);
+        }
+        written++;
+      }
+      if (!written) throw new Error(tr('core.group.exportEmpty', { name: group.name }));
+      const data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+      return { fileName: `${sanitizeFileName(fileName ?? group.name)}.zip`, data, mimeType: 'application/zip', warnings: [] };
+    });
+  }
+
+  async downloadLayerGroup(groupId: string, options: ExportOptions = {}): Promise<ExportResult> {
+    const res = await this.exportLayerGroup(groupId, options);
+    downloadBlob(res.data, res.fileName, res.mimeType);
+    return res;
+  }
+
   async downloadLayer(layerId: string, options: ExportOptions = {}): Promise<ExportResult> {
     const res = await this.exportLayer(layerId, options);
     downloadBlob(res.data, res.fileName, res.mimeType);

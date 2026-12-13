@@ -177,6 +177,15 @@ test('móvil: grupos de capas con el dedo (plegar, menú del grupo y menú ⋮ g
   await panel.getByRole('button', { name: 'Más acciones de capas' }).tap();
   await panel.getByRole('menuitem', { name: 'Invertir visibilidad' }).tap();
   expect(await page.evaluate(() => window.editor.getLayers().map((l) => `${l.name}:${l.visible}`))).toEqual(['Tuberías:true', 'Válvulas:true', 'Suelta:false']);
+  await group.getByRole('button', { name: 'Opciones del grupo «Red»' }).tap();
+  await group.getByRole('menuitem', { name: 'Descargar grupo' }).tap();
+  const dialog = page.locator('me-export-dialog .dialog');
+  await expect(dialog).toContainText('Descargar el grupo «Red»');
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await dialog.getByRole('button', { name: 'Cancelar' }).tap();
+  await expect(dialog).toHaveCount(0);
   page.once('dialog', (d) => d.accept());
   await group.getByRole('button', { name: 'Opciones del grupo «Red»' }).tap();
   await group.getByRole('menuitem', { name: 'Quitar grupo y capas' }).tap();

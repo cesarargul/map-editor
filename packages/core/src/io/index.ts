@@ -358,7 +358,7 @@ function toGeoJsonText(input: WriterInput, extra?: { name: string; values: strin
   return JSON.stringify(fc);
 }
 
-function sanitizeFileName(s: string): string {
+export function sanitizeFileName(s: string): string {
   return s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'capa';
 }
 

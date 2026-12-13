@@ -2472,6 +2472,28 @@ test('Grupos de capas: un fichero con varias capas se agrupa; ojo del grupo, ple
   await group.getByRole('textbox', { name: 'Nombre del grupo' }).fill('Redes urbanas');
   await page.keyboard.press('Enter');
   await expect(group).toContainText('Redes urbanas');
+
+  // Descargar el grupo: un ZIP con todas sus capas (aquí, todas en Shapefile) que al abrirlo vuelve a ser un grupo
+  await group.getByRole('button', { name: 'Opciones del grupo «Redes urbanas»' }).click();
+  await group.getByRole('menuitem', { name: 'Descargar grupo' }).click();
+  const dialog = page.locator('me-export-dialog');
+  await expect(dialog).toContainText('Descargar el grupo «Redes urbanas»');
+  await dialog.locator('#fmt').selectOption('shapefile');
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Descargar' }).click()]);
+  expect(download.suggestedFilename()).toBe('Redes urbanas.zip');
+  const back = readFileSync((await download.path())!).toString('base64');
+  const reloaded = await page.evaluate(async (b64) => {
+    const added = await window.editor.loadFiles([{ name: 'copia.zip', data: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) }], { zoom: false });
+    const g = window.editor.getLayerGroups().find((x) => x.name === 'copia')!;
+    return { formats: added.map((l) => l.source.format), names: added.map((l) => l.name).sort(), inGroup: window.editor.getLayerGroupLayers(g.id).length };
+  }, back);
+  // «Suelta» no tiene entidades: su Shapefile vacío no se vuelve a leer como capa
+  expect(reloaded).toEqual({ formats: ['shapefile', 'shapefile'], names: ['calles', 'red_abastecimiento'], inGroup: 2 });
+  await page.evaluate(() => {
+    const g = window.editor.getLayerGroups().find((x) => x.name === 'copia')!;
+    window.editor.removeLayerGroup(g.id);
+  });
+
   await group.getByRole('button', { name: 'Opciones del grupo «Redes urbanas»' }).click();
   await group.getByRole('menuitem', { name: 'Desagrupar' }).click();
   await expect(panel.locator('li.group-row')).toHaveCount(0);
