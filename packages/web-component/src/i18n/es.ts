@@ -155,6 +155,7 @@ export const es = {
   "group.down": "Bajar grupo",
   "group.zoom": "Zoom al grupo",
   "group.ungroup": "Desagrupar",
+  "group.ungroup.confirm": { one: "¿Deshacer el grupo «{name}»? Su capa queda suelta en el mismo sitio.", other: "¿Deshacer el grupo «{name}»? Sus {count} capas quedan sueltas en el mismo sitio." },
   "group.remove": "Quitar grupo y capas",
   "group.remove.confirm": "¿Quitar el grupo «{name}» y sus {count} capas?",
   "group.remove.unsaved": "El grupo «{name}» tiene {count} cambios sin guardar o sin descargar. ¿Quitarlo con sus capas igualmente?",

@@ -8,7 +8,7 @@ export const icons = {
   selectAdd: icon(svg`<path d="M4 3l11 6-5 2-2 5z"/><path d="M18 14v8M14 18h8"/>`),
   more: icon(svg`<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>`),
   folder: icon(svg`<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>`),
-  ungroup: icon(svg`<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 16v-6M9.5 12.5L12 10l2.5 2.5"/>`),
+  ungroup: icon(svg`<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9.5 10l5 5M14.5 10l-5 5"/>`),
   caretRight: icon(svg`<path d="M10 7l5 5-5 5"/>`),
   caret: icon(svg`<path d="M7 10l5 5 5-5"/>`),
   network: icon(svg`<circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="12" cy="11" r="1.5"/><path d="M6.6 7.2l4.2 2.8M17.4 7.2l-4.2 2.8M12 12.5v3.5"/>`),

@@ -1343,7 +1343,7 @@ export class MeLayerPanel extends EditorConsumer {
         <button title=${t('group.down')} aria-label=${t('group.down')} ?disabled=${bottom} @click=${() => ed.moveLayerGroup(g.id, -1)}>${icons.down}</button>
         <button title=${t('group.zoom')} aria-label=${t('group.zoom')} @click=${() => ed.zoomToLayerGroup(g.id)}>${icons.zoom}</button>
         <button title=${t('group.download')} aria-label=${t('group.download')} @click=${() => this.fire('me-open-export', { groupId: g.id })}>${icons.download}</button>
-        <button title=${t('group.ungroup')} aria-label=${t('group.ungroup')} @click=${() => ed.ungroupLayers(g.id)}>${icons.ungroup}</button>
+        <button title=${t('group.ungroup')} aria-label=${t('group.ungroup')} @click=${() => confirm(t('group.ungroup.confirm', { name: g.name, count })) && ed.ungroupLayers(g.id)}>${icons.ungroup}</button>
         <button class="danger" title=${t('group.remove')} aria-label=${t('group.remove')} @click=${() => this.removeGroup(g)}>${icons.trash}</button>
       </div>
     </li>`;

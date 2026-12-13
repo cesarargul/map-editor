@@ -2493,6 +2493,13 @@ test('Grupos de capas: un fichero con varias capas se agrupa; ojo del grupo, ple
     window.editor.removeLayerGroup(g.id);
   });
 
+  // Desagrupar pide confirmación: cancelar no cambia nada
+  let asked = '';
+  page.once('dialog', (d) => ((asked = d.message()), d.dismiss()));
+  await group.getByRole('button', { name: 'Desagrupar' }).click();
+  expect(asked).toContain('«Redes urbanas»');
+  await expect(panel.locator('li.group-row')).toHaveCount(1);
+  page.once('dialog', (d) => d.accept());
   await group.getByRole('button', { name: 'Desagrupar' }).click();
   await expect(panel.locator('li.group-row')).toHaveCount(0);
   await expect(panel.locator('li[data-layer]')).toHaveCount(3);

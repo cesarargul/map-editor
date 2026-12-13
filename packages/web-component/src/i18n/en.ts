@@ -156,6 +156,7 @@ export const en: Record<keyof typeof es, Message> = {
   "group.down": "Move group down",
   "group.zoom": "Zoom to group",
   "group.ungroup": "Ungroup",
+  "group.ungroup.confirm": { one: "Ungroup “{name}”? Its layer stays where it is.", other: "Ungroup “{name}”? Its {count} layers stay where they are, ungrouped." },
   "group.remove": "Remove group and layers",
   "group.remove.confirm": "Remove group “{name}” and its {count} layers?",
   "group.remove.unsaved": "Group “{name}” has {count} unsaved or undownloaded changes. Remove it with its layers anyway?",
