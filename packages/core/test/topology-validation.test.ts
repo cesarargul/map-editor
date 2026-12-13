@@ -8,6 +8,7 @@ import { layersConnect } from '../src/topology/config.js';
 import { normalizeValidationConfig, type ValidationConfig } from '../src/quality/types.js';
 import { Validator } from '../src/quality/validator.js';
 import { applyTopoFix } from '../src/quality/topology.js';
+import { traceNetwork } from '../src/topology/network.js';
 
 // Coordenadas en metros alrededor de (−3, 40)
 const LAT = 40;
@@ -35,7 +36,11 @@ function setup(layers: LayerSpec[], rules: Record<string, string[]> = {}, config
   v.topology = {
     connectedLayers: (id) => store.getLayers().filter((l) => layersConnect(snapper.config.topology, id, l.id)).map((l) => l.id),
     segmentsIn: (ids, box) => snapper.segmentsIn(ids, box),
-    verticesIn: (ids, box) => snapper.verticesIn(ids, box),
+    verticesIn: (ids, box) =>
+      snapper.verticesIn(ids, box).map((p) => {
+        const t = store.getFeature(p.layerId, p.featureId)?.geometry?.type;
+        return { ...p, point: t === 'Point' || t === 'MultiPoint' };
+      }),
     pointsIn: (ids, box) =>
       snapper.verticesIn(ids, box).filter((p) => {
         const t = store.getFeature(p.layerId, p.featureId)?.geometry?.type;
@@ -149,7 +154,8 @@ describe('validación: extremos sueltos', () => {
     const target = t.geom('a', 0).coordinates;
     expect(target.map(xy)).toEqual([[0, 0], [4, 0], [10, 0]]);
     expect(target[1]![2]).toBeCloseTo(54); // interpolada en su tramo
-    expect(t.v.list()).toEqual([]);
+    // Unidas en planta, pero a distinta cota: ahora es un nodo con cotas distintas
+    expect(rules(t.v)).toEqual(['z-mismatch']);
   });
 
   it('se pasa: se marca solo como extremo suelto y el arreglo recorta en el cruce', async () => {
@@ -301,5 +307,96 @@ describe('validación: puntos fuera de línea', () => {
     t.snapper.updateFeatures('tendido', [{ id, feature: t.store.getFeature('tendido', id) }]);
     t.v.update(t.store, 'tendido', [id]);
     expect(rules(t.v)).toEqual(['point-off-line']);
+  });
+});
+
+describe('validación: nodo con cotas distintas', () => {
+  const zs = (g: LineString) => g.coordinates.map((c) => c[2]);
+
+  it('en una T, el extremo que llega toma la cota de la línea que pasa', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [line(P(0, 0, 10), P(5, 0, 10), P(10, 0, 10)), line(P(5, 0, 12), P(5, 8, 12))] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => i.rule)).toEqual(['z-mismatch']);
+    expect(issues[0]!.featureId).toBe(t.ids('a')[1]);
+    expect(issues[0]!.path).toEqual([0]);
+    t.fix([issues[0]!.id]);
+    expect(zs(t.geom('a', 1))).toEqual([10, 12]);
+    expect(zs(t.geom('a', 0))).toEqual([10, 10, 10]);
+    expect(rules(t.v)).toEqual([]);
+  });
+
+  it('dos extremos que se juntan toman la media', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [line(P(0, 0, 10), P(5, 0, 10)), line(P(5, 0, 11), P(10, 0, 11))] }]);
+    await t.run();
+    const issues = t.v.list();
+    expect(issues.map((i) => i.rule)).toEqual(['z-mismatch', 'z-mismatch']);
+    t.fix(issues.map((i) => i.id));
+    expect(zs(t.geom('a', 0))).toEqual([10, 10.5]);
+    expect(zs(t.geom('a', 1))).toEqual([10.5, 11]);
+    expect(rules(t.v)).toEqual([]);
+  });
+
+  it('un paso a distinto nivel (dos vértices intermedios) no se marca', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [line(P(0, 0, 10), P(5, 0, 10), P(10, 0, 10)), line(P(5, -5, 15), P(5, 0, 15), P(5, 5, 15))] }]);
+    await t.run();
+    expect(rules(t.v)).toEqual([]);
+  });
+
+  it('no compara puntos con líneas, ni vértices sin cota, ni capas que no forman nodo', async () => {
+    const t = setup(
+      [
+        { id: 'a', hasZ: true, features: [line(P(0, 0, 10), P(5, 0, 10)), { type: 'Point', coordinates: P(0, 0, 3) } as Point] },
+        { id: 'b', hasZ: true, features: [line(P(5, 0, 20), P(5, 5, 20))] },
+        { id: 'c', features: [line(P(0, 0), P(0, 5))] },
+      ],
+      { a: ['self', 'c'] },
+    );
+    await t.run();
+    expect(rules(t.v)).toEqual([]);
+  });
+
+  it('un extremo que llega al vértice de un polígono toma su cota', async () => {
+    const t = setup([{ id: 'a', hasZ: true, features: [{ type: 'Polygon', coordinates: [[P(0, 0, 5), P(4, 0, 5), P(4, 4, 5), P(0, 4, 5), P(0, 0, 5)]] } as Polygon, line(P(4, 4, 7), P(9, 9, 7))] }]);
+    await t.run();
+    expect(rules(t.v)).toEqual(['z-mismatch']);
+    t.fix(t.v.list().map((i) => i.id));
+    expect(zs(t.geom('a', 1))).toEqual([5, 7]);
+  });
+});
+
+describe('red conectada', () => {
+  it('sigue los vértices compartidos entre capas que forman nodo y corta en los pasos a distinto nivel', async () => {
+    const t = setup(
+      [
+        {
+          id: 'a',
+          hasZ: true,
+          features: [
+            line(P(0, 0, 10), P(5, 0, 10)), // 0
+            line(P(5, 0, 10), P(10, 0, 10)), // 1: comparte extremo con 0
+            line(P(10, 0, 10), P(10, 5, 10)), // 2
+            line(P(7, -5, 20), P(7, 0, 20), P(7, 5, 20)), // 3: pasa por encima de 1 (sin vértice común)
+            line(P(30, 0, 10), P(40, 0, 10)), // 4: aislada
+          ],
+        },
+        { id: 'p', hasZ: true, features: [{ type: 'Point', coordinates: P(10, 5, 0) } as Point] },
+        { id: 'q', hasZ: true, features: [line(P(0, 0, 10), P(0, 9, 10))] },
+      ],
+      { a: ['self', 'p'] },
+    );
+    const ids = t.ids('a');
+    const src = t.v.topology!;
+    const geo = (r: { layerId: string; featureId: string }) => t.store.getFeature(r.layerId, r.featureId)?.geometry ?? null;
+    const net = await traceNetwork([{ layerId: 'a', featureId: ids[0]! }], src, geo, { tolerance: 0.001, zTolerance: 0.01 });
+    expect(net.map((r) => (r.layerId === 'a' ? ids.indexOf(r.featureId) : r.layerId)).sort()).toEqual([0, 1, 2, 'p']);
+
+    // Un vértice común a distinta cota no conecta
+    t.store.transact('z', (tx) => tx.setGeometry('a', ids[3]!, line(P(7, -5, 20), P(7, 0, 20), P(7, 5, 20))));
+    const g1 = t.geom('a', 1);
+    t.store.transact('n', (tx) => tx.setGeometry('a', ids[1]!, line(g1.coordinates[0]!, P(7, 0, 10), g1.coordinates[1]!)));
+    t.snapper.updateFeatures('a', [ids[1]!].map((id) => ({ id, feature: t.store.getFeature('a', id) })));
+    const again = await traceNetwork([{ layerId: 'a', featureId: ids[0]! }], src, geo, { tolerance: 0.001, zTolerance: 0.01 });
+    expect(again.some((r) => r.featureId === ids[3])).toBe(false);
   });
 });

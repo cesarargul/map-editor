@@ -1,5 +1,5 @@
 import type { Geometry, Position } from 'geojson';
-import { fromMercator, getSegments, insertVertex, linearParts, toMercator, type VertexPath } from '../geom/coords.js';
+import { fromMercator, getSegments, getVertex, getVertices, insertVertex, linearParts, setVertex, toMercator, type VertexPath } from '../geom/coords.js';
 import { pointNode, segmentNodes } from '../topology/noding.js';
 import { tr } from '../messages/index.js';
 import { formatNumber } from '../i18n.js';
@@ -11,6 +11,10 @@ import { formatNumber } from '../i18n.js';
  * - `dangle`: el extremo de una línea se queda corto (a menos de la distancia de extremo suelto de
  *   otra línea o del contorno de un polígono) o se pasa (cruza otro tramo y sobresale menos de esa
  *   distancia). Un extremo lejos de todo no se marca: es un fondo de saco legítimo.
+ * - `point-off-line`: un punto a menos de esa distancia de una línea sin tocarla.
+ * - `z-mismatch`: un nodo en planta (vértices coincidentes) en el que llega el extremo de una línea
+ *   con una cota distinta de la de los demás vértices. Si ninguno de los vértices es un extremo (dos
+ *   tramos que pasan uno sobre otro) es un paso a distinto nivel y no se marca.
  * Las distancias se miden en metros (Web Mercator corregido con la latitud).
  */
 
@@ -29,7 +33,8 @@ export interface TopologySource {
   /** Capas que forman nodo con `layerId` (vacío: la capa no tiene topología). */
   connectedLayers(layerId: string): string[];
   segmentsIn(layerIds: string[], box: Box): TopoSegment[];
-  verticesIn(layerIds: string[], box: Box): Array<{ layerId: string; featureId: string; coord: Position }>;
+  /** Vértices de esas capas dentro de la caja; `isEndpoint`: extremo de una línea abierta; `point`: de una entidad de punto. */
+  verticesIn(layerIds: string[], box: Box): Array<{ layerId: string; featureId: string; coord: Position; path?: VertexPath; isEndpoint?: boolean; point?: boolean }>;
   /** Entidades de punto (Point y MultiPoint) de esas capas dentro de la caja: una por posición. */
   pointsIn(layerIds: string[], box: Box): Array<{ layerId: string; featureId: string; coord: Position }>;
   /** Distancia (m) por debajo de la cual dos vértices son el mismo nodo. */
@@ -44,10 +49,12 @@ export interface FeatureKey {
 export type TopoFix =
   | { rule: 'missing-node'; coord: Position }
   | { rule: 'dangle'; kind: 'under' | 'over'; prefix: number[]; end: 'start' | 'end'; from: Position; target: FeatureKey }
-  | { rule: 'point-off-line'; path: number[]; from: Position; target: FeatureKey };
+  | { rule: 'point-off-line'; path: number[]; from: Position; target: FeatureKey }
+  /** `others`: los demás vértices del nodo, con su cota y si son extremo al detectarlo (para una capa bloqueada, se usa esa cota). */
+  | { rule: 'z-mismatch'; path: number[]; from: Position; others: Array<{ target: FeatureKey; path: number[]; z: number; endpoint: boolean }> };
 
 export interface TopoFinding {
-  rule: 'missing-node' | 'dangle' | 'point-off-line';
+  rule: 'missing-node' | 'dangle' | 'point-off-line' | 'z-mismatch';
   key: string;
   location: Position;
   path?: VertexPath;
@@ -64,6 +71,7 @@ export interface TopoCheckOptions {
   missingNode: boolean;
   dangle: boolean;
   pointOffLine: boolean;
+  zMismatch: boolean;
 }
 
 /** Máximo de nodos que faltan que se notifican por entidad. */
@@ -81,7 +89,7 @@ const merc = (p: Position): XY => {
 /** Unidades de Web Mercator por metro a la latitud de `p`. */
 const scale = (p: Position) => 1 / Math.max(0.01, Math.cos((p[1]! * Math.PI) / 180));
 /** Distancia en planta (m) entre dos posiciones cercanas. */
-const metres = (a: Position, b: Position) => {
+export const metres = (a: Position, b: Position) => {
   const pa = merc(a);
   const pb = merc(b);
   return Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) / scale(a);
@@ -91,7 +99,7 @@ export const featureKey = (layerId: string, featureId: string) => layerId + '\u0
 const fmtM = (v: number) => `${formatNumber(v, { maximumFractionDigits: v < 0.1 ? 3 : 2 })} m`;
 
 /** Caja (lon/lat) de `m` metros alrededor de un punto. */
-function metreBox(c: Position, m: number): Box {
+export function metreBox(c: Position, m: number): Box {
   const dLat = m / 111_320 + 1e-12;
   const dLon = dLat / Math.max(0.01, Math.cos((c[1]! * Math.PI) / 180));
   return { minX: c[0]! - dLon, minY: c[1]! - dLat, maxX: c[0]! + dLon, maxY: c[1]! + dLat };
@@ -169,7 +177,7 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
   const findings: TopoFinding[] = [];
   const neighbors = new Set<string>();
   const result = { findings, neighbors };
-  if (!geometry || (!opts.missingNode && !opts.dangle && !opts.pointOffLine)) return result;
+  if (!geometry || (!opts.missingNode && !opts.dangle && !opts.pointOffLine && !opts.zMismatch)) return result;
   const layers = src.connectedLayers(layerId);
   if (!layers.length) return result;
   const tol = src.nodeTolerance();
@@ -203,6 +211,26 @@ export function checkTopology(layerId: string, featureId: string, geometry: Geom
       });
     }
   }
+  // Extremos de línea que llegan a un nodo con otra cota
+  if (opts.zMismatch && geometry.type !== 'Point' && geometry.type !== 'MultiPoint') {
+    for (const v of getVertices(geometry)) {
+      const z = v.coord[2];
+      if (!v.isEndpoint || z === undefined) continue;
+      const at = others(src.verticesIn(layers, metreBox(v.coord, tol))).filter((w) => !w.point && w.path && w.coord[2] !== undefined && metres(w.coord, v.coord) <= tol);
+      if (!at.some((w) => Math.abs(w.coord[2]! - z) > opts.zTolerance)) continue;
+      const zs = at.map((w) => w.coord[2]!);
+      const dz = Math.max(...zs.map((o) => Math.abs(o - z)));
+      findings.push({
+        rule: 'z-mismatch',
+        key: `z:${v.path.join(',')}`,
+        location: [...v.coord],
+        path: v.path,
+        message: tr('core.issue.zMismatch', { d: fmtM(dz) }),
+        fix: { rule: 'z-mismatch', path: v.path, from: [...v.coord], others: at.map((w) => ({ target: { layerId: w.layerId, featureId: w.featureId }, path: w.path!, z: w.coord[2]!, endpoint: !!w.isEndpoint })) },
+      });
+    }
+  }
+
   // Puntos en los que la línea se pasa: el cruce ya se notifica como extremo suelto
   const overshoots: Position[] = [];
 
@@ -360,6 +388,7 @@ export function applyTopoFix(ws: TopoWorkingSet, owner: FeatureKey, fix: TopoFix
   if (!g) return false;
   const tol = Math.max(opts.tolerance, 1e-4);
   if (fix.rule === 'missing-node') return insertNodeAt(g, fix.coord, tol) !== 'none';
+  if (fix.rule === 'z-mismatch') return fixZMismatch(ws, g, fix, tol);
   if (fix.rule === 'point-off-line') {
     const c = g.type === 'Point' && !fix.path.length ? g.coordinates : g.type === 'MultiPoint' && fix.path.length === 1 ? g.coordinates[fix.path[0]!] : undefined;
     if (!c || metres(c, fix.from) > tol) return false;
@@ -431,4 +460,37 @@ export function applyTopoFix(ws: TopoWorkingSet, owner: FeatureKey, fix: TopoFix
     acc += metres(A, B);
   }
   return false;
+}
+
+/**
+ * Iguala la cota del extremo en un nodo: si en el nodo hay vértices que no son extremo (una línea
+ * que pasa), el extremo toma la de ese vértice (la más cercana, si hay varios); si todos son
+ * extremos, todos toman la media (o la de uno que no se puede editar). Solo cambia la Z de esos vértices.
+ */
+function fixZMismatch(ws: TopoWorkingSet, g: Geometry, fix: Extract<TopoFix, { rule: 'z-mismatch' }>, tol: number): boolean {
+  const own = getVertex(g, fix.path);
+  if (!own || own[2] === undefined || metres(own, fix.from) > tol) return false;
+  const nodes: Array<{ z: number; endpoint: boolean; set?: (z: number) => void }> = [];
+  for (const o of fix.others) {
+    const og = ws.get(o.target.layerId, o.target.featureId);
+    if (!og) {
+      nodes.push({ z: o.z, endpoint: o.endpoint });
+      continue;
+    }
+    const c = getVertex(og, o.path);
+    if (!c || c[2] === undefined || metres(c, fix.from) > tol) continue; // ha cambiado: ya no está en el nodo
+    nodes.push({ z: c[2], endpoint: o.endpoint, set: (z) => setVertex(og, o.path, [c[0]!, c[1]!, z, ...c.slice(3)]) });
+  }
+  if (!nodes.length) return true;
+  const setOwn = (z: number) => setVertex(g, fix.path, [own[0]!, own[1]!, z, ...own.slice(3)]);
+  const through = nodes.filter((n) => !n.endpoint);
+  if (through.length) {
+    setOwn(through.reduce((a, b) => (Math.abs(b.z - own[2]!) < Math.abs(a.z - own[2]!) ? b : a)).z);
+    return true;
+  }
+  const fixed = nodes.find((n) => !n.set);
+  const z = fixed ? fixed.z : (own[2] + nodes.reduce((a, n) => a + n.z, 0)) / (nodes.length + 1);
+  setOwn(z);
+  for (const n of nodes) n.set?.(z);
+  return true;
 }

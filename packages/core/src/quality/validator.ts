@@ -295,8 +295,9 @@ export class Validator {
     const missingNode = isRuleEnabled(this.config, 'missing-node');
     const dangle = isRuleEnabled(this.config, 'dangle');
     const pointOffLine = isRuleEnabled(this.config, 'point-off-line');
-    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle && !pointOffLine)) return;
-    const r = checkTopology(layerId, featureId, f.geometry, this.topology, { dangleDistance: this.config.dangleDistance, zTolerance: this.config.zTolerance, missingNode, dangle, pointOffLine });
+    const zMismatch = isRuleEnabled(this.config, 'z-mismatch');
+    if (!this.topology || !f || f.status === 'deleted' || !this.isTarget(layerId, featureId) || (!missingNode && !dangle && !pointOffLine && !zMismatch)) return;
+    const r = checkTopology(layerId, featureId, f.geometry, this.topology, { dangleDistance: this.config.dangleDistance, zTolerance: this.config.zTolerance, missingNode, dangle, pointOffLine, zMismatch });
     this.depsOf.set(k, r.neighbors);
     for (const n of r.neighbors) {
       const s = this.deps.get(n) ?? new Set<string>();

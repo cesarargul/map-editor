@@ -1912,3 +1912,40 @@ test('móvil: dibujar con toques un apoyo sobre el tendido crea el vértice en l
     });
   await expect.poll(count).toBe(3);
 });
+
+test('móvil: menú de selección junto a «Seleccionar» (dentro de la pantalla), red conectada y añadir a la selección', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.tap('[data-sample="red_abastecimiento.geojson"]');
+  await page.waitForFunction(() => window.editor.getLayers().length === 1);
+  await page.evaluate(() => window.editor.setSelection([]));
+  const caret = page.locator('me-toolbar button[aria-label="Opciones de selección"]');
+  await expect(caret).toBeInViewport({ ratio: 1 });
+  await caret.tap();
+  const menu = page.locator('me-selection-menu');
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await menu.locator('button[data-action="connected"]').tap();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.editor.getTool())).toBe('select-network');
+  // Tocar la última tubería (en el centro de su tramo) selecciona las tres
+  const p = await page.evaluate(() => {
+    const l = window.editor.getLayers()[0]!;
+    const c = (window.editor.store.getFeatures(l.id)[2]!.geometry as GeoJSON.LineString).coordinates;
+    const rect = document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect();
+    const q = window.editor.map.project([(c[0]![0]! + c[1]![0]!) / 2, (c[0]![1]! + c[1]![1]!) / 2]);
+    return { x: rect.left + q.x, y: rect.top + q.y };
+  });
+  await page.touchscreen.tap(p.x, p.y);
+  await expect.poll(() => page.evaluate(() => window.editor.getSelection().length)).toBe(3);
+
+  // «Añadir a la selección» desde el menú: el botón de la herramienta cambia de icono
+  await caret.tap();
+  await menu.locator('button[data-action="additive"]').tap();
+  await expect.poll(() => page.evaluate(() => window.editor.isAdditiveSelection())).toBe(true);
+  await caret.tap();
+  await expect(menu.locator('button[data-action="additive"]')).toHaveAttribute('aria-checked', 'true');
+  // Tocar el mapa cierra el menú
+  const box = (await page.locator('map-editor #map').boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(menu).toHaveCount(0);
+});

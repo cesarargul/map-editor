@@ -128,10 +128,10 @@ export class Snapper {
   }
 
   /** Vértices de las capas indicadas dentro de una caja (lon/lat). */
-  verticesIn(layerIds: string[], box: { minX: number; minY: number; maxX: number; maxY: number }): Array<{ layerId: string; featureId: string; path: VertexPath; coord: Position }> {
-    const out: Array<{ layerId: string; featureId: string; path: VertexPath; coord: Position }> = [];
+  verticesIn(layerIds: string[], box: { minX: number; minY: number; maxX: number; maxY: number }): Array<{ layerId: string; featureId: string; path: VertexPath; coord: Position; isEndpoint: boolean }> {
+    const out: Array<{ layerId: string; featureId: string; path: VertexPath; coord: Position; isEndpoint: boolean }> = [];
     for (const id of layerIds) {
-      for (const it of this.trees.get(id)?.search(box) ?? []) if (it.kind === 'vertex') out.push({ layerId: it.layerId, featureId: it.featureId, path: it.path, coord: it.coord });
+      for (const it of this.trees.get(id)?.search(box) ?? []) if (it.kind === 'vertex') out.push({ layerId: it.layerId, featureId: it.featureId, path: it.path, coord: it.coord, isEndpoint: it.isEndpoint });
     }
     return out;
   }

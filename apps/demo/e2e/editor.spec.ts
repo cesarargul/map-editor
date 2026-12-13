@@ -347,7 +347,7 @@ test('las herramientas de dibujo solo aparecen si la capa activa es de ese tipo'
   await page.evaluate(() => window.editor.setActiveLayer(null));
   for (const l of ['Dibujar punto', 'Dibujar línea', 'Dibujar polígono']) await expect(draw(l)).toHaveCount(0);
   // Rotar, Escalar y Simetría actúan sobre la selección (de cualquier capa editable), no sobre la capa activa
-  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'move', 'vertices', 'rotate', 'scale', 'measure', 'info', 'mirror']);
+  expect(await page.evaluate(() => window.editor.getAvailableTools())).toEqual(['select', 'select-network', 'move', 'vertices', 'rotate', 'scale', 'measure', 'info', 'mirror']);
 });
 
 test('capa nueva enganchada a elementos 3D: pasa a 3D y el snap sobre lo dibujado devuelve Z', async ({ page }) => {
@@ -2190,7 +2190,7 @@ test('Información sobre el Catastro: referencia, inmuebles, edificio, foto, enl
   expect(f).toEqual([{ type: 'Polygon', props: { refcat: '9872023VH5797S', superficie: 640, etiqueta: '23' } }]);
 });
 
-test('botón «Añadir a la selección»: toques que añaden y quitan, y rectángulo sin Mayús', async ({ page }) => {
+test('«Añadir a la selección» (menú de selección): toques que añaden y quitan, y rectángulo sin Mayús', async ({ page }) => {
   // Dos cuadrados de 50 m separados 50 m, cerca de Madrid
   const centers = await page.evaluate(() => {
     const k = 1 / Math.cos((40.4 * Math.PI) / 180);
@@ -2206,14 +2206,21 @@ test('botón «Añadir a la selección»: toques que añaden y quitan, y rectán
   await page.evaluate(() => new Promise((r) => window.editor.map.once('idle', r)));
   const [a, b, c1, c2] = await Promise.all(centers.map((c) => toScreen(page, c as LngLat)));
   const count = () => page.evaluate(() => window.editor.getSelection().length);
-  const btn = page.locator('me-toolbar button[aria-label="Añadir a la selección"]');
+  const caret = page.locator('me-toolbar button[aria-label="Opciones de selección"]');
+  const additive = page.locator('me-selection-menu button[data-action="additive"]');
+  const toggle = async (on: boolean) => {
+    await caret.click();
+    await expect(additive).toHaveAttribute('aria-checked', String(!on));
+    await additive.click();
+    await expect(page.locator('me-selection-menu')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.editor.isAdditiveSelection())).toBe(on);
+  };
 
   await page.mouse.click(a!.x, a!.y);
   await page.mouse.click(b!.x, b!.y);
   expect(await count()).toBe(1);
 
-  await btn.click();
-  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await toggle(true);
   await page.mouse.click(a!.x, a!.y);
   await expect.poll(count).toBe(2);
   // Tocar otra vez una seleccionada la quita
@@ -2229,10 +2236,22 @@ test('botón «Añadir a la selección»: toques que añaden y quitan, y rectán
   await expect.poll(count).toBe(2);
 
   // Desactivado, tocar vuelve a sustituir la selección
-  await btn.click();
-  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  await toggle(false);
   await page.mouse.click(a!.x, a!.y);
   await expect.poll(count).toBe(1);
+
+  // Seleccionar todo e invertir, en la capa activa
+  await caret.click();
+  await page.locator('me-selection-menu button[data-action="invert"]').click();
+  await expect.poll(count).toBe(1);
+  const sel = await page.evaluate(() => window.editor.getSelection()[0]!.featureId);
+  await caret.click();
+  await page.locator('me-selection-menu button[data-action="all"]').click();
+  await expect.poll(count).toBe(2);
+  await caret.click();
+  await page.locator('me-selection-menu button[data-action="invert"]').click();
+  await expect.poll(count).toBe(0);
+  expect(sel).toBeTruthy();
 });
 
 test('Ejes de dos polígonos que forman una T: unidos sale un eje conectado; sin unir, uno por polígono', async ({ page }) => {

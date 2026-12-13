@@ -7,6 +7,7 @@ import { MeToolbar } from './components/toolbar.js';
 import { MeVertexTable } from './components/vertices.js';
 import { MeIssuesPanel, MeValidationSettings } from './components/issues.js';
 import { GEOMETRY_TOOLS, MeGeometryMenu } from './components/geometry-menu.js';
+import { MeSelectionMenu } from './components/selection-menu.js';
 import { MeWmsDialog, WMS_EXAMPLES } from './components/wms.js';
 import { MeOgcDialog, OGC_EXAMPLES } from './components/ogc.js';
 import { MeWmtsDialog, WMTS_EXAMPLES } from './components/wmts.js';
@@ -22,7 +23,7 @@ import { MeProcessingDialog } from './components/processing.js';
 import { MapEditorElement } from './map-editor-element.js';
 
 export type { CadDialogKind };
-export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeCadDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D, MeGps, MeScale, MeFeaturePhotos, MeProcessingDialog };
+export { MapEditorElement, MeToolbar, MeLayerPanel, MeAttributePanel, MeAttributeTable, MeExportDialog, MeSnapSettings, MeBasemapSwitcher, MeStatusBar, MeEditActions, MeVertexTable, MeIssuesPanel, MeValidationSettings, MeGeometryMenu, MeSelectionMenu, GEOMETRY_TOOLS, MePasteDialog, MeDistanceDialog, MeCenterlineDialog, MeCadDialog, MeWmsDialog, WMS_EXAMPLES, MeWmtsDialog, WMTS_EXAMPLES, MeOgcDialog, OGC_EXAMPLES, MePostgisDialog, MeFeatureInfo, MeCatalogDialog, DEFAULT_CATALOG_URL, MeSearch, MeView3D, MeGps, MeScale, MeFeaturePhotos, MeProcessingDialog };
 export type { OpenServiceDetail } from './components/catalog.js';
 export { EditorConsumer } from './base.js';
 export * from '@map-editor/core';
@@ -47,6 +48,7 @@ const ELEMENTS: Record<string, CustomElementConstructor> = {
   'me-issues-panel': MeIssuesPanel,
   'me-validation-settings': MeValidationSettings,
   'me-geometry-menu': MeGeometryMenu,
+  'me-selection-menu': MeSelectionMenu,
   'me-paste-dialog': MePasteDialog,
   'me-distance-dialog': MeDistanceDialog,
   'me-centerline-dialog': MeCenterlineDialog,
@@ -80,6 +82,7 @@ declare global {
     'me-issues-panel': MeIssuesPanel;
     'me-validation-settings': MeValidationSettings;
     'me-geometry-menu': MeGeometryMenu;
+    'me-selection-menu': MeSelectionMenu;
     'me-paste-dialog': MePasteDialog;
     'me-distance-dialog': MeDistanceDialog;
     'me-centerline-dialog': MeCenterlineDialog;
