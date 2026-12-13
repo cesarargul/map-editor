@@ -489,7 +489,7 @@ While recording, the screen is kept on (where the browser supports it): with the
 - **Automatic drawing order:** loaded layers (files, OGC API Features collections, PostGIS tables) are placed by geometry type, so nothing gets hidden under a polygon: polygons at the bottom, then mixed layers and lines, and points on top. Each new layer goes above the highest existing layer of its type (or a lower one); layers already on the map are never moved, so a manual order is kept. To keep the plain loading order (last loaded on top), use `layer-order="load"` (Angular: `layerOrder`; core: `layerOrder` option or `editor.setLayerOrderMode('load')`). The helper `orderByGeometry(layers, addedIds)` computes the order without a map.
 - The panel opens with the layers button at the top right of the map and closes with the **×** at the top right of the panel itself, like the other panels.
 - A filter box above the list filters layers by name as you type, ignoring case and accents.
-- The **⋮** menu in the panel header has **Show all**, **Hide all** and **Invert visibility**; they also apply to WMS/WMTS layers.
+- Under the filter, the **Show**, **Hide** and **Invert** buttons change the visibility of all layers at once, WMS/WMTS layers included.
 
 - Each layer shows its **symbol** like a legend: a point, a line or a rectangle with its colours, width and dash. Tapping it opens the style editor; changes are shown immediately and saved with the session.
 

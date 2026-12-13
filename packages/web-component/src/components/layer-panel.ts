@@ -105,7 +105,7 @@ export class MeLayerPanel extends EditorConsumer {
   declare renaming: string | null;
   /** Grupo cuyo nombre se está editando. */
   declare renamingGroup: string | null;
-  /** Menú abierto: `global` (⋮ de la cabecera) o `l:<capa>` (mover a grupo). */
+  /** Menú «Mover a grupo» abierto (`l:<capa>`). */
   declare menu: string | null;
   /** Muestra la X de cierre arriba a la derecha (evento `me-close-layers`), como el resto de paneles. */
   declare closable: boolean;
@@ -601,8 +601,29 @@ export class MeLayerPanel extends EditorConsumer {
         height: 18px;
         flex: none;
       }
-      .menu-list.global {
-        margin: 0 8px 6px;
+      /* Visibilidad de todas las capas: tres botones en una fila bajo el filtro */
+      .visibility {
+        display: flex;
+        gap: 4px;
+        padding: 0 8px 2px;
+      }
+      .visibility button {
+        flex: 1 1 0;
+        min-width: 0;
+        justify-content: center;
+        gap: 4px;
+        padding: 4px 6px;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .visibility button span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .visibility svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
       }
       .defz {
         display: flex;
@@ -653,11 +674,9 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title=${t('layers.postgis')} aria-label=${t('layers.postgis')} @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
           <button class="icon" title=${t('layers.catalog')} aria-label=${t('layers.catalog')} @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
         </div>
-        <button class="icon more" title=${t('layers.more')} aria-label=${t('layers.more')} aria-haspopup="menu" aria-expanded=${this.menu === 'global' ? 'true' : 'false'} @click=${() => this.toggleMenu('global')}>${icons.more}</button>
         ${this.closable ? html`<button class="icon close" title=${t('layers.close')} aria-label=${t('layers.close')} @click=${() => this.fire('me-close-layers')}>${icons.close}</button>` : nothing}
         <input type="file" multiple accept=${[...SUPPORTED_EXTENSIONS, ...IMAGE_EXTENSIONS].map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
-      ${this.menu === 'global' ? this.renderGlobalMenu() : nothing}
       ${this.creating
         ? html`<div class="create">
             ${(['Point', 'LineString', 'Polygon'] as const).map(
@@ -667,6 +686,8 @@ export class MeLayerPanel extends EditorConsumer {
         : nothing}
       ${layers.length ? this.renderFilter() : nothing}
       <div class="scroll">
+        <!-- Dentro del scroll: en pantallas bajas no quitan sitio a la lista -->
+        ${layers.length || ed.getRasterLayers().length ? this.renderVisibility() : nothing}
         ${layers.length && !shown.length ? html`<p class="empty muted">${t('layers.noMatch', { filter: this.filter.trim() })}</p>` : nothing}
       ${shown.length ? html`<ul>${this.renderList(layers, shown, groups, active, !!q)}</ul>`
         : layers.length
@@ -1364,17 +1385,14 @@ export class MeLayerPanel extends EditorConsumer {
     </div>`;
   }
 
-  /** Menú ⋮ de la cabecera: visibilidad de todas las capas (también las WMS/WMTS). */
-  private renderGlobalMenu() {
+  /** Visibilidad de todas las capas (también las WMS/WMTS). */
+  private renderVisibility() {
     const ed = this.editor!;
-    const pick = (fn: () => void) => () => {
-      this.menu = null;
-      fn();
-    };
-    return html`<div class="menu-list global" role="menu" aria-label=${t('layers.more')} @keydown=${this.menuKey}>
-      <button role="menuitem" @click=${pick(() => ed.setAllLayersVisible(true))}>${icons.eye} ${t('layers.showAll')}</button>
-      <button role="menuitem" @click=${pick(() => ed.setAllLayersVisible(false))}>${icons.eyeOff} ${t('layers.hideAll')}</button>
-      <button role="menuitem" @click=${pick(() => ed.invertLayersVisibility())}>${icons.selectInvert} ${t('layers.invert')}</button>
+    const btn = (icon: unknown, text: string, title: string, fn: () => void) => html`<button class="outline" title=${title} aria-label=${title} @click=${fn}>${icon}<span>${text}</span></button>`;
+    return html`<div class="visibility" role="group" aria-label=${t('layers.visibility')}>
+      ${btn(icons.eye, t('layers.showAll'), t('layers.showAll.title'), () => ed.setAllLayersVisible(true))}
+      ${btn(icons.eyeOff, t('layers.hideAll'), t('layers.hideAll.title'), () => ed.setAllLayersVisible(false))}
+      ${btn(icons.selectInvert, t('layers.invert'), t('layers.invert.title'), () => ed.invertLayersVisibility())}
     </div>`;
   }
 

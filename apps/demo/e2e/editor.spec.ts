@@ -2457,13 +2457,11 @@ test('Grupos de capas: un fichero con varias capas se agrupa; ojo del grupo, ple
   await expect(panel.locator('li.in-group')).toHaveCount(3);
   await expect(group).toContainText('3 capas');
 
-  // Acciones globales del menú ⋮ (también las capas WMS)
-  await panel.getByRole('button', { name: 'Más acciones de capas' }).click();
-  await panel.getByRole('menuitem', { name: 'Ocultar todas' }).click();
+  // Botones de visibilidad de todas las capas, bajo el filtro (también las capas WMS)
+  await panel.getByRole('button', { name: 'Ocultar todas las capas' }).click();
   expect(await page.evaluate(() => window.editor.getLayers().some((l) => l.visible))).toBe(false);
   await panel.locator('li.in-group').first().getByRole('button', { name: 'Mostrar capa' }).click();
-  await panel.getByRole('button', { name: 'Más acciones de capas' }).click();
-  await panel.getByRole('menuitem', { name: 'Invertir visibilidad' }).click();
+  await panel.getByRole('button', { name: 'Invertir la visibilidad de las capas' }).click();
   expect(await page.evaluate(() => window.editor.getLayers().filter((l) => l.visible).length)).toBe(2);
 
   // Renombrar y desagrupar

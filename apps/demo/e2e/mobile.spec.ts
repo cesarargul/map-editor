@@ -153,7 +153,7 @@ test('móvil: los atributos aparecen al seleccionar una entidad, se pueden cerra
   expect(boxes.attrs.bottom).toBeLessThanOrEqual(boxes.vh);
 });
 
-test('móvil: grupos de capas con el dedo (plegar, acciones del grupo y menú ⋮ global)', async ({ page }) => {
+test('móvil: grupos de capas con el dedo (plegar, acciones del grupo y botones de visibilidad de todas)', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');
   await page.evaluate(() => {
@@ -174,8 +174,13 @@ test('móvil: grupos de capas con el dedo (plegar, acciones del grupo y menú �
   await group.getByRole('button', { name: 'Desplegar el grupo «Red»' }).tap();
   await expect(panel.locator('li.in-group')).toHaveCount(2);
   await group.getByRole('button', { name: 'Ocultar el grupo «Red»' }).tap();
-  await panel.getByRole('button', { name: 'Más acciones de capas' }).tap();
-  await panel.getByRole('menuitem', { name: 'Invertir visibilidad' }).tap();
+  // Los tres botones de visibilidad caben en una fila bajo el filtro
+  const vis = panel.locator('.visibility button');
+  await expect(vis).toHaveCount(3);
+  const boxes = await Promise.all([0, 1, 2].map((i) => vis.nth(i).boundingBox()));
+  expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
+  expect(boxes[2]!.x + boxes[2]!.width).toBeLessThanOrEqual(p!.x + p!.width);
+  await panel.getByRole('button', { name: 'Invertir la visibilidad de las capas' }).tap();
   expect(await page.evaluate(() => window.editor.getLayers().map((l) => `${l.name}:${l.visible}`))).toEqual(['Tuberías:true', 'Válvulas:true', 'Suelta:false']);
   await group.getByRole('button', { name: 'Descargar grupo' }).tap();
   const dialog = page.locator('me-export-dialog .dialog');
