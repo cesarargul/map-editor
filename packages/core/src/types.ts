@@ -101,6 +101,16 @@ export interface LayerInfo {
   editable: boolean;
   /** Z que se asigna a los vértices nuevos sin Z en capas 3D. */
   defaultZ: number;
+  /** Grupo al que pertenece (id de `LayerGroup`). Las capas de un grupo van siempre seguidas. */
+  group?: string;
+}
+
+/** Grupo de capas del panel: solo organiza y muestra u oculta a la vez; no afecta a los datos. */
+export interface LayerGroup {
+  id: string;
+  name: string;
+  /** Plegado en el panel de capas. */
+  collapsed: boolean;
 }
 
 export interface FeatureRef {

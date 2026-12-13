@@ -153,6 +153,37 @@ test('móvil: los atributos aparecen al seleccionar una entidad, se pueden cerra
   expect(boxes.attrs.bottom).toBeLessThanOrEqual(boxes.vh);
 });
 
+test('móvil: grupos de capas con el dedo (plegar, menú del grupo y menú ⋮ global)', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const a = window.editor.createLayer('Tuberías', 'LineString');
+    const b = window.editor.createLayer('Válvulas', 'Point');
+    window.editor.createLayer('Suelta', 'Point');
+    window.editor.createLayerGroup('Red', [a.id, b.id]);
+  });
+  await page.locator('map-editor button[aria-label="Paneles"]').tap();
+  const panel = page.locator('me-layer-panel');
+  const group = panel.locator('li.group-row');
+  await expect(group).toBeInViewport();
+  // Toda la cabecera del grupo cabe en una fila dentro del panel
+  const [p, more] = await Promise.all([panel.boundingBox(), group.getByRole('button', { name: 'Opciones del grupo «Red»' }).boundingBox()]);
+  expect(more!.x + more!.width).toBeLessThanOrEqual(p!.x + p!.width);
+  await group.getByRole('button', { name: 'Plegar el grupo «Red»' }).tap();
+  await expect(panel.locator('li.in-group')).toHaveCount(0);
+  await group.getByRole('button', { name: 'Desplegar el grupo «Red»' }).tap();
+  await expect(panel.locator('li.in-group')).toHaveCount(2);
+  await group.getByRole('button', { name: 'Ocultar el grupo «Red»' }).tap();
+  await panel.getByRole('button', { name: 'Más acciones de capas' }).tap();
+  await panel.getByRole('menuitem', { name: 'Invertir visibilidad' }).tap();
+  expect(await page.evaluate(() => window.editor.getLayers().map((l) => `${l.name}:${l.visible}`))).toEqual(['Tuberías:true', 'Válvulas:true', 'Suelta:false']);
+  page.once('dialog', (d) => d.accept());
+  await group.getByRole('button', { name: 'Opciones del grupo «Red»' }).tap();
+  await group.getByRole('menuitem', { name: 'Quitar grupo y capas' }).tap();
+  await expect(panel.locator('li.group-row')).toHaveCount(0);
+  expect(await page.evaluate(() => window.editor.getLayers().map((l) => l.name))).toEqual(['Suelta']);
+});
+
 test('móvil: el panel de capas se cierra con su X, arriba a la derecha del propio panel', async ({ page }) => {
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');

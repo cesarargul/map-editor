@@ -1,6 +1,6 @@
 import { css, html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
-import type { GeometryKind, LabelJustify, LabelLinePlacement, LabelPosition, LabelStyle, LayerInfo, LayerStyle, LineDash, RampName, RangeMethod, ThematicStyle } from '@map-editor/core';
+import type { GeometryKind, LayerGroup, LabelJustify, LabelLinePlacement, LabelPosition, LabelStyle, LayerInfo, LayerStyle, LineDash, RampName, RangeMethod, ThematicStyle } from '@map-editor/core';
 import {
   classCounts,
   DEFAULT_LABEL,
@@ -101,8 +101,12 @@ function layerSymbol(l: LayerInfo) {
 
 /** Panel de capas: visibilidad, capa activa, estilo, orden, exportar y abrir ficheros. */
 export class MeLayerPanel extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, closable: { type: Boolean }, renaming: { state: true }, creating: { state: true }, filter: { state: true }, styling: { state: true }, styleTab: { state: true } };
+  static override properties = { ...EditorConsumer.properties, closable: { type: Boolean }, renaming: { state: true }, renamingGroup: { state: true }, menu: { state: true }, creating: { state: true }, filter: { state: true }, styling: { state: true }, styleTab: { state: true } };
   declare renaming: string | null;
+  /** Grupo cuyo nombre se está editando. */
+  declare renamingGroup: string | null;
+  /** Menú abierto: `global` (⋮ de la cabecera), `g:<grupo>` o `l:<capa>` (mover a grupo). */
+  declare menu: string | null;
   /** Muestra la X de cierre arriba a la derecha (evento `me-close-layers`), como el resto de paneles. */
   declare closable: boolean;
   /** Pestaña del editor de estilo: el estilo de la capa o sus etiquetas. */
@@ -536,6 +540,75 @@ export class MeLayerPanel extends EditorConsumer {
         background: #fff;
         border-radius: 4px;
       }
+      /* Grupos: cabecera con su ojo de tres estados y las capas del grupo sangradas debajo */
+      li.group-row {
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        background: var(--me-bg-alt);
+        margin-top: 2px;
+      }
+      li.group-row .actions {
+        grid-column: auto;
+        flex-wrap: nowrap;
+      }
+      li.group-row .menu-list {
+        background: var(--me-bg);
+      }
+      li.group-row .name {
+        font-weight: 600;
+      }
+      li.group-row .name small {
+        font-weight: normal;
+      }
+      li.group-row button.caret {
+        padding: 3px;
+      }
+      li.group-row button.caret svg {
+        width: 22px;
+        height: 22px;
+      }
+      button.partial svg {
+        opacity: 0.45;
+      }
+      li.in-group {
+        margin-left: 14px;
+        border-left: 2px solid var(--me-border);
+        border-radius: 0 6px 6px 0;
+      }
+      li.in-group.active {
+        border-left-color: var(--me-primary);
+      }
+      .menu-list {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 4px;
+        margin: 0 0 2px;
+        border-radius: 6px;
+        background: var(--me-bg-alt);
+      }
+      .menu-list button {
+        justify-content: flex-start;
+        gap: 8px;
+        min-height: 40px;
+        border: 0;
+        background: none;
+        text-align: left;
+      }
+      .menu-list button:hover {
+        background: color-mix(in srgb, var(--me-primary) 10%, transparent);
+      }
+      .menu-list button.danger {
+        color: var(--me-deleted);
+      }
+      .menu-list svg {
+        width: 18px;
+        height: 18px;
+        flex: none;
+      }
+      .menu-list.global {
+        margin: 0 8px 6px;
+      }
       .defz {
         display: flex;
         align-items: center;
@@ -552,12 +625,14 @@ export class MeLayerPanel extends EditorConsumer {
   constructor() {
     super();
     this.renaming = null;
+    this.renamingGroup = null;
+    this.menu = null;
     this.closable = false;
     this.styling = null;
     this.styleTab = 'style';
     this.creating = false;
     this.filter = '';
-    this.watch = ['raster-layers-changed', 'layers-changed', 'active-layer-changed', 'features-changed', 'scale-changed'];
+    this.watch = ['raster-layers-changed', 'layers-changed', 'layer-groups-changed', 'active-layer-changed', 'features-changed', 'scale-changed'];
   }
 
   override render() {
@@ -566,7 +641,10 @@ export class MeLayerPanel extends EditorConsumer {
     const layers = ed.getLayers().slice().reverse();
     const active = ed.getActiveLayerId();
     const q = fold(this.filter.trim());
-    const shown = q ? layers.filter((l) => fold(l.name).includes(q)) : layers;
+    const groups = new Map(ed.getLayerGroups().map((g) => [g.id, g]));
+    // Con filtro: las capas que coinciden y todas las de los grupos cuyo nombre coincide
+    const groupMatch = (id: string | undefined) => !!id && groups.has(id) && fold(groups.get(id)!.name).includes(q);
+    const shown = q ? layers.filter((l) => fold(l.name).includes(q) || groupMatch(l.group)) : layers;
     return html`
       <header class=${this.closable ? 'closable' : ''}>
         <h3>${q ? t('layers.titleFiltered', { shown: shown.length, total: layers.length }) : t('layers.title')}</h3>
@@ -580,9 +658,11 @@ export class MeLayerPanel extends EditorConsumer {
           <button class="icon" title=${t('layers.postgis')} aria-label=${t('layers.postgis')} @click=${() => this.fire('me-open-postgis')}>${icons.database}</button>
           <button class="icon" title=${t('layers.catalog')} aria-label=${t('layers.catalog')} @click=${() => this.fire('me-open-catalog')}>${icons.catalog}</button>
         </div>
+        <button class="icon more" title=${t('layers.more')} aria-label=${t('layers.more')} aria-haspopup="menu" aria-expanded=${this.menu === 'global' ? 'true' : 'false'} @click=${() => this.toggleMenu('global')}>${icons.more}</button>
         ${this.closable ? html`<button class="icon close" title=${t('layers.close')} aria-label=${t('layers.close')} @click=${() => this.fire('me-close-layers')}>${icons.close}</button>` : nothing}
         <input type="file" multiple accept=${[...SUPPORTED_EXTENSIONS, ...IMAGE_EXTENSIONS].map((e) => '.' + e).join(',')} @change=${this.onFiles} />
       </header>
+      ${this.menu === 'global' ? this.renderGlobalMenu() : nothing}
       ${this.creating
         ? html`<div class="create">
             ${(['Point', 'LineString', 'Polygon'] as const).map(
@@ -593,13 +673,7 @@ export class MeLayerPanel extends EditorConsumer {
       ${layers.length ? this.renderFilter() : nothing}
       <div class="scroll">
         ${layers.length && !shown.length ? html`<p class="empty muted">${t('layers.noMatch', { filter: this.filter.trim() })}</p>` : nothing}
-      ${shown.length
-        ? html`<ul>
-            ${shown.map((l) => {
-              const i = layers.indexOf(l);
-              return this.renderLayer(l, l.id === active, i === 0, i === layers.length - 1);
-            })}
-          </ul>`
+      ${shown.length ? html`<ul>${this.renderList(layers, shown, groups, active, !!q)}</ul>`
         : layers.length
           ? nothing
           : html`<p class="empty muted">${t('layers.empty')}</p>`}
@@ -712,7 +786,7 @@ export class MeLayerPanel extends EditorConsumer {
     const crs = l.source.crs + (l.source.crsGuessed ? ' (supuesto)' : '');
     const scale = ed.getScale();
     const outOfScale = l.visible && !inScaleRange(l.style, scale);
-    return html`<li class="${active ? 'active' : ''} ${outOfScale ? 'out-of-scale' : ''}">
+    return html`<li class="${active ? 'active' : ''} ${outOfScale ? 'out-of-scale' : ''} ${l.group ? 'in-group' : ''}" data-layer=${l.id}>
       <button class="icon" title=${t(l.visible ? 'layers.hide' : 'layers.show')} aria-label=${t(l.visible ? 'layers.hideLayer' : 'layers.showLayer')} @click=${() => ed.setLayerVisible(l.id, !l.visible)}>
         ${l.visible ? icons.eye : icons.eyeOff}
       </button>
@@ -754,8 +828,8 @@ export class MeLayerPanel extends EditorConsumer {
           : nothing}
       </div>
       <div class="actions">
-        <button title=${t('layers.up')} aria-label=${t('layers.upLayer')} ?disabled=${top} @click=${() => this.move(l.id, 1)}>${icons.up}</button>
-        <button title=${t('layers.down')} aria-label=${t('layers.downLayer')} ?disabled=${bottom} @click=${() => this.move(l.id, -1)}>${icons.down}</button>
+        <button title=${t('layers.up')} aria-label=${t('layers.upLayer')} ?disabled=${top} @click=${() => ed.moveLayer(l.id, 1)}>${icons.up}</button>
+        <button title=${t('layers.down')} aria-label=${t('layers.downLayer')} ?disabled=${bottom} @click=${() => ed.moveLayer(l.id, -1)}>${icons.down}</button>
         <button title=${t('layers.zoom')} aria-label=${t('layers.zoom')} @click=${() => ed.zoomToLayer(l.id)}>${icons.zoom}</button>
         <button title=${t(l.editable ? 'layers.lock' : 'layers.unlock')} aria-label=${t('layers.lock')} @click=${() => ed.updateLayer(l.id, { editable: !l.editable })}>
           ${l.editable ? icons.unlock : icons.lock}
@@ -772,8 +846,10 @@ export class MeLayerPanel extends EditorConsumer {
             </button>`
           : nothing}
         <button title=${t('layers.download')} aria-label=${t('layers.downloadLayer')} @click=${() => this.fire('me-open-export', { layerId: l.id })}>${icons.download}</button>
+        <button title=${t('layers.moveToGroup')} aria-label=${t('layers.moveToGroup')} aria-haspopup="menu" aria-expanded=${this.menu === 'l:' + l.id ? 'true' : 'false'} @click=${() => this.toggleMenu('l:' + l.id)}>${icons.folder}</button>
         <button title=${t('layers.remove')} aria-label=${t('layers.remove')} @click=${() => this.removeLayer(l)}>${icons.close}</button>
       </div>
+      ${this.menu === 'l:' + l.id ? this.renderMoveMenu(l) : nothing}
       ${this.styling === l.id ? this.renderStyle(l) : l.style.thematic ? this.renderLegend(l, l.style.thematic) : nothing}
     </li>`;
   }
@@ -1188,14 +1264,168 @@ export class MeLayerPanel extends EditorConsumer {
     this.creating = false;
   }
 
-  private move(id: string, dir: 1 | -1) {
+  private toggleMenu(key: string) {
+    this.menu = this.menu === key ? null : key;
+  }
+
+  /**
+   * Capas (de arriba abajo) con la cabecera de cada grupo delante de las suyas. Las flechas se
+   * deshabilitan en los extremos: dentro del grupo para sus capas y entre bloques para el resto.
+   */
+  private renderList(layers: LayerInfo[], shown: LayerInfo[], groups: Map<string, LayerGroup>, active: string | null, filtering: boolean) {
+    // Bloques de arriba abajo: capas sueltas o grupos enteros
+    const units: Array<{ group: string | null; ids: string[] }> = [];
+    for (const l of layers) {
+      const last = units.at(-1);
+      if (l.group && last?.group === l.group) last.ids.push(l.id);
+      else units.push({ group: l.group ?? null, ids: [l.id] });
+    }
+    const unitOf = (l: LayerInfo) => units.findIndex((u) => u.ids.includes(l.id));
+    const out: unknown[] = [];
+    let current: string | null = null;
+    for (const l of shown) {
+      const g = l.group && groups.has(l.group) ? groups.get(l.group)! : null;
+      const u = unitOf(l);
+      if (g && g.id !== current) {
+        out.push(this.renderGroup(g, units[u]!.ids.length, u === 0, u === units.length - 1, filtering));
+      }
+      current = g?.id ?? null;
+      if (g && g.collapsed && !filtering) continue;
+      const ids = units[u]!.ids;
+      const top = g ? ids[0] === l.id : u === 0;
+      const bottom = g ? ids.at(-1) === l.id : u === units.length - 1;
+      out.push(this.renderLayer(l, l.id === active, top, bottom));
+    }
+    return out;
+  }
+
+  /** Cabecera de un grupo: ojo de tres estados, plegar, nombre, orden, zoom y menú. */
+  private renderGroup(g: LayerGroup, count: number, top: boolean, bottom: boolean, filtering: boolean) {
     const ed = this.editor!;
-    const order = ed.getLayers().map((l) => l.id);
-    const i = order.indexOf(id);
-    const j = i + dir;
-    if (j < 0 || j >= order.length) return;
-    [order[i], order[j]] = [order[j]!, order[i]!];
-    ed.reorderLayers(order);
+    const vis = ed.getLayerGroupVisibility(g.id);
+    const open = !g.collapsed || filtering;
+    return html`<li class="group-row" data-group=${g.id}>
+      <button
+        class="icon ${vis === 'some' ? 'partial' : ''}"
+        title=${t(vis === 'all' ? 'group.hide' : 'group.show', { name: g.name })}
+        aria-label=${t(vis === 'all' ? 'group.hide' : 'group.show', { name: g.name })}
+        aria-pressed=${vis === 'all' ? 'true' : vis === 'none' ? 'false' : 'mixed'}
+        @click=${() => ed.setLayerGroupVisible(g.id, vis !== 'all')}
+      >
+        ${vis === 'none' ? icons.eyeOff : icons.eye}
+      </button>
+      <button
+        class="icon caret"
+        title=${t(open ? 'group.collapse' : 'group.expand', { name: g.name })}
+        aria-label=${t(open ? 'group.collapse' : 'group.expand', { name: g.name })}
+        aria-expanded=${open ? 'true' : 'false'}
+        ?disabled=${filtering}
+        @click=${() => ed.setLayerGroupCollapsed(g.id, !g.collapsed)}
+      >
+        ${open ? icons.caret : icons.caretRight}
+      </button>
+      <div class="name" @click=${() => !filtering && this.renamingGroup !== g.id && ed.setLayerGroupCollapsed(g.id, !g.collapsed)} @dblclick=${() => (this.renamingGroup = g.id)}>
+        ${this.renamingGroup === g.id
+          ? html`<input
+              class="group-name"
+              aria-label=${t('group.name')}
+              .value=${g.name}
+              @click=${(e: Event) => e.stopPropagation()}
+              @keydown=${(e: KeyboardEvent) => {
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                if (e.key === 'Escape') this.renamingGroup = null;
+              }}
+              @blur=${(e: Event) => {
+                if (this.renamingGroup) ed.renameLayerGroup(g.id, (e.target as HTMLInputElement).value);
+                this.renamingGroup = null;
+              }}
+            />`
+          : g.name}
+        <small>${t('group.count', { count })}</small>
+      </div>
+      <div class="actions">
+        <button title=${t('group.up')} aria-label=${t('group.up')} ?disabled=${top} @click=${() => ed.moveLayerGroup(g.id, 1)}>${icons.up}</button>
+        <button title=${t('group.down')} aria-label=${t('group.down')} ?disabled=${bottom} @click=${() => ed.moveLayerGroup(g.id, -1)}>${icons.down}</button>
+        <button title=${t('group.zoom')} aria-label=${t('group.zoom')} @click=${() => ed.zoomToLayerGroup(g.id)}>${icons.zoom}</button>
+        <button title=${t('group.menu', { name: g.name })} aria-label=${t('group.menu', { name: g.name })} aria-haspopup="menu" aria-expanded=${this.menu === 'g:' + g.id ? 'true' : 'false'} @click=${() => this.toggleMenu('g:' + g.id)}>
+          ${icons.more}
+        </button>
+      </div>
+      ${this.menu === 'g:' + g.id
+        ? html`<div class="menu-list" role="menu" aria-label=${t('group.menu', { name: g.name })} @keydown=${this.menuKey}>
+            <button role="menuitem" @click=${() => ((this.menu = null), (this.renamingGroup = g.id))}>${t('group.rename')}</button>
+            <button role="menuitem" @click=${() => ((this.menu = null), ed.ungroupLayers(g.id))}>${t('group.ungroup')}</button>
+            <button role="menuitem" class="danger" @click=${() => ((this.menu = null), this.removeGroup(g))}>${icons.close} ${t('group.remove')}</button>
+          </div>`
+        : nothing}
+    </li>`;
+  }
+
+  /** Menú «Mover a grupo» de una capa: grupo nuevo, los existentes y «Sin grupo». */
+  private renderMoveMenu(l: LayerInfo) {
+    const ed = this.editor!;
+    const groups = ed.getLayerGroups().filter((g) => g.id !== l.group);
+    const pick = (fn: () => void) => () => {
+      this.menu = null;
+      fn();
+    };
+    return html`<div class="menu-list" role="menu" aria-label=${t('layers.moveToGroup')} @keydown=${this.menuKey}>
+      <button role="menuitem" @click=${pick(() => this.newGroup(l.id))}>${icons.plus} ${t('group.new')}</button>
+      ${groups.map((g) => html`<button role="menuitem" @click=${pick(() => ed.setLayerGroup(l.id, g.id))}>${icons.folder} ${g.name}</button>`)}
+      ${l.group ? html`<button role="menuitem" @click=${pick(() => ed.setLayerGroup(l.id, null))}>${icons.close} ${t('group.none')}</button>` : nothing}
+    </div>`;
+  }
+
+  /** Menú ⋮ de la cabecera: visibilidad de todas las capas (también las WMS/WMTS). */
+  private renderGlobalMenu() {
+    const ed = this.editor!;
+    const pick = (fn: () => void) => () => {
+      this.menu = null;
+      fn();
+    };
+    return html`<div class="menu-list global" role="menu" aria-label=${t('layers.more')} @keydown=${this.menuKey}>
+      <button role="menuitem" @click=${pick(() => ed.setAllLayersVisible(true))}>${icons.eye} ${t('layers.showAll')}</button>
+      <button role="menuitem" @click=${pick(() => ed.setAllLayersVisible(false))}>${icons.eyeOff} ${t('layers.hideAll')}</button>
+      <button role="menuitem" @click=${pick(() => ed.invertLayersVisibility())}>${icons.selectInvert} ${t('layers.invert')}</button>
+    </div>`;
+  }
+
+  private menuKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      this.menu = null;
+    }
+  };
+
+  /** Crea un grupo con la capa y deja su nombre listo para escribir. */
+  private newGroup(layerId: string) {
+    const ed = this.editor!;
+    const names = new Set(ed.getLayerGroups().map((g) => g.name));
+    let n = 1;
+    while (names.has(t('group.newName', { n }))) n++;
+    const g = ed.createLayerGroup(t('group.newName', { n }), [layerId]);
+    if (g) this.renamingGroup = g.id;
+  }
+
+  private removeGroup(g: LayerGroup) {
+    const ed = this.editor!;
+    const ids = ed.getLayerGroupLayers(g.id);
+    const pending = ids.reduce((n, id) => {
+      const ch = ed.store.changeSummary(id);
+      return n + ch.new + ch.modified + ch.deleted;
+    }, 0);
+    const msg = pending ? t('group.remove.unsaved', { name: g.name, count: pending }) : t('group.remove.confirm', { name: g.name, count: ids.length });
+    if (!confirm(msg)) return;
+    ed.removeLayerGroup(g.id);
+  }
+
+  override updated() {
+    // El campo del nombre del grupo, listo para escribir al abrirlo
+    const input = this.renderRoot.querySelector<HTMLInputElement>('input.group-name');
+    if (input && this.renderRoot.ownerDocument && (this.renderRoot as ShadowRoot).activeElement !== input) {
+      input.focus();
+      input.select();
+    }
   }
 
   private async saveToSource(l: LayerInfo) {

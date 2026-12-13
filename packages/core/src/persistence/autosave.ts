@@ -2,7 +2,7 @@ import type { ValidationConfig } from '../quality/types.js';
 import type { RasterLayerInfo } from '../wms/source.js';
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
 import type { HistoryEntry } from '../store/store.js';
-import type { EditorFeature, LayerInfo } from '../types.js';
+import type { EditorFeature, LayerGroup, LayerInfo } from '../types.js';
 
 /** Vista del mapa: ubicación, zoom y orientación. */
 export interface SavedView {
@@ -36,6 +36,8 @@ export interface SavedSession {
   layers: Array<{ info: LayerInfo; features: EditorFeature[] }>;
   /** Capas WMS. */
   rasters?: RasterLayerInfo[];
+  /** Grupos de capas (cada capa lleva el suyo en `info.group`). */
+  groups?: LayerGroup[];
   history?: { undo: HistoryEntry[]; redo: HistoryEntry[] };
   /** Configuración de la validación e incidencias ignoradas. */
   validation?: { config: Partial<ValidationConfig>; ignored: string[] };

@@ -6,6 +6,9 @@ const icon = (body: TemplateResult) =>
 export const icons = {
   select: icon(svg`<path d="M5 3l14 8-6 2-3 6z"/>`),
   selectAdd: icon(svg`<path d="M4 3l11 6-5 2-2 5z"/><path d="M18 14v8M14 18h8"/>`),
+  more: icon(svg`<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>`),
+  folder: icon(svg`<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>`),
+  caretRight: icon(svg`<path d="M10 7l5 5-5 5"/>`),
   caret: icon(svg`<path d="M7 10l5 5 5-5"/>`),
   network: icon(svg`<circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="12" cy="11" r="1.5"/><path d="M6.6 7.2l4.2 2.8M17.4 7.2l-4.2 2.8M12 12.5v3.5"/>`),
   selectAll: icon(svg`<path d="M4 4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 8v0M12 4h0M20 12h0M12 20h0M4 12h0"/><path d="M9 9l8 4-3.5 1-1.5 3.5z"/>`),

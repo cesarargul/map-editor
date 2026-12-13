@@ -59,7 +59,8 @@ export interface ReadResult {
  * descomprime ZIP/KMZ y reproyecta todo a WGS84 conservando la Z.
  */
 export async function readFiles(input: InputFile[], config?: IoConfig): Promise<ReadResult> {
-  const all = await expandArchives(input);
+  const origins = new Map<InputFile, string>();
+  const all = await expandArchives(input, 0, origins);
   const images = all.filter((f) => isImageFile(f.name));
   const files = all.filter((f) => !isImageFile(f.name));
   const layers: ImportedLayer[] = [];
@@ -86,7 +87,7 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
       continue;
     }
     try {
-      layers.push(readShpGroup(shp, group));
+      layers.push({ ...readShpGroup(shp, group), origin: origins.get(shp) ?? shp.name });
     } catch (err) {
       errors.push({ file: shp.name, message: msg(err) });
     }
@@ -94,7 +95,7 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
 
   for (const f of rest) {
     try {
-      layers.push(...(await readSingle(f, config)));
+      layers.push(...(await readSingle(f, config)).map((l) => ({ ...l, origin: origins.get(f) ?? f.name })));
     } catch (err) {
       errors.push({ file: f.name, message: msg(err) });
     }
@@ -105,9 +106,12 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const text = (f: InputFile) => new TextDecoder().decode(toBytes(f.data));
 
-async function expandArchives(input: InputFile[], depth = 0): Promise<InputFile[]> {
+/** Abre los ZIP/KMZ (hasta tres niveles). `origins` recibe, de cada fichero, el que abrió el usuario. */
+async function expandArchives(input: InputFile[], depth = 0, origins?: Map<InputFile, string>): Promise<InputFile[]> {
   const out: InputFile[] = [];
   for (const f of input) {
+    const origin = origins?.get(f) ?? f.name;
+    origins?.set(f, origin);
     const ext = extension(f.name);
     if ((ext === 'zip' || ext === 'kmz') && depth < 3) {
       const zip = await JSZip.loadAsync(toBytes(f.data));
@@ -115,13 +119,15 @@ async function expandArchives(input: InputFile[], depth = 0): Promise<InputFile[
       for (const entry of Object.values(zip.files)) {
         if (entry.dir || /(^|\/)__MACOSX\//.test(entry.name) || /(^|\/)\./.test(entry.name)) continue;
         // Los .gdb son carpetas: se pasan completos a GDAL más abajo
-        inner.push({ name: entry.name, data: await entry.async('uint8array') });
+        const file = { name: entry.name, data: await entry.async('uint8array') };
+        origins?.set(file, origin);
+        inner.push(file);
       }
       if (inner.some((i) => /\.gdb\//i.test(i.name))) {
         out.push(f); // File Geodatabase comprimida: GDAL la abre como ZIP
         continue;
       }
-      out.push(...(await expandArchives(inner, depth + 1)));
+      out.push(...(await expandArchives(inner, depth + 1, origins)));
     } else out.push(f);
   }
   return out;

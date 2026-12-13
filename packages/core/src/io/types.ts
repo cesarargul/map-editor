@@ -20,6 +20,8 @@ export interface ImportedLayer {
   source: LayerSource;
   fields?: FieldDef[];
   warnings: string[];
+  /** Fichero que abrió el usuario y del que sale la capa (el ZIP, el GeoPackage…): agrupa sus capas. */
+  origin?: string;
 }
 
 export type ExportScope = 'all' | 'changes';

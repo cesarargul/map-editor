@@ -255,14 +255,18 @@ export class MeOgcDialog extends EditorConsumer {
     const max = Math.max(1, Number.parseInt(this.renderRoot.querySelector<HTMLInputElement>('#max')?.value ?? '', 10) || 10000);
     this.working = true;
     this.error = '';
+    const loaded: string[] = [];
     try {
       for (const c of s.collections.filter((x) => this.selected.has(x.id))) {
-        await this.editor!.loadOgcCollection(s, c, { useProxy: this.useProxy, bbox: view ? 'view' : null, max });
+        const l = await this.editor!.loadOgcCollection(s, c, { useProxy: this.useProxy, bbox: view ? 'view' : null, max });
+        if (l) loaded.push(l.id);
       }
       this.close();
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
+      // Varias colecciones del mismo servicio (o tablas de la misma base de datos): en un grupo con su nombre
+      if (loaded.length > 1) this.editor!.createLayerGroup(s.title || new URL(s.url).hostname, loaded);
       this.working = false;
     }
   };

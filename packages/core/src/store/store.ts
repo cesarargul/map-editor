@@ -5,6 +5,7 @@ import type {
   EditorFeature,
   FieldDef,
   FieldType,
+  LayerGroup,
   LayerInfo,
   LayerSource,
   LayerStyle,
@@ -38,6 +39,8 @@ export interface StoreEvents extends Record<string, unknown> {
   'layer-removed': { layerId: string };
   'layer-updated': { layer: LayerInfo };
   'layers-reordered': { order: string[] };
+  /** Grupos creados, cambiados o quitados, o capas que entran o salen de un grupo. */
+  'groups-changed': { groups: LayerGroup[] };
   /** Entidades cambiadas (añadidas, modificadas, borradas o restauradas). */
   'features-changed': { layerId: string; featureIds: string[]; reason: 'edit' | 'undo' | 'redo' | 'load' };
   'history-changed': { canUndo: boolean; canRedo: boolean; undoLabel?: string; redoLabel?: string };
@@ -62,6 +65,8 @@ export interface NewLayerInput {
   editable?: boolean;
   geometryKind?: LayerInfo['geometryKind'];
   defaultZ?: number;
+  /** Grupo existente al que se añade (arriba del todo del grupo). */
+  group?: string;
 }
 
 class LayerData {
@@ -157,6 +162,7 @@ export class FeatureStore {
   readonly events = new Emitter<StoreEvents>();
   private layers = new Map<string, LayerData>();
   private order: string[] = [];
+  private groups = new Map<string, LayerGroup>();
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
 
@@ -189,19 +195,23 @@ export class FeatureStore {
       editable: input.editable ?? true,
       geometryKind: input.geometryKind ?? inferGeometryKind([...features.values()].map((f) => f.geometry)),
       defaultZ: input.defaultZ ?? 0,
+      ...(input.group && this.groups.has(input.group) ? { group: input.group } : {}),
     };
     const data = new LayerData(info);
     data.features = features;
     this.layers.set(id, data);
     this.order.push(id);
+    if (info.group) this.normalizeOrder();
     this.events.emit('layer-added', { layer: clone(info) });
     this.events.emit('features-changed', { layerId: id, featureIds: [...features.keys()], reason: 'load' });
     return clone(info);
   }
 
   removeLayer(layerId: string): void {
+    const group = this.layers.get(layerId)?.info.group;
     if (!this.layers.delete(layerId)) return;
     this.order = this.order.filter((id) => id !== layerId);
+    if (group && this.dropEmptyGroups()) this.emitGroups();
     // El historial que afecta a la capa eliminada deja de ser aplicable.
     const touches = (e: HistoryEntry) =>
       e.features.some((c) => c.layerId === layerId) || e.fields.some((c) => c.layerId === layerId);
@@ -219,11 +229,171 @@ export class FeatureStore {
     return clone(next);
   }
 
+  /** Nuevo orden de dibujo. Las capas de un grupo se juntan donde está la más baja de ellas. */
   reorderLayers(order: string[]): void {
     const known = order.filter((id) => this.layers.has(id));
     const rest = this.order.filter((id) => !known.includes(id));
     this.order = [...known, ...rest];
+    this.normalizeOrder();
     this.events.emit('layers-reordered', { order: [...this.order] });
+  }
+
+  // --- Grupos ----------------------------------------------------------------------------
+
+  /** Grupos en el orden del panel (de arriba abajo, como las capas en él). */
+  getGroups(): LayerGroup[] {
+    const seen: string[] = [];
+    for (const id of [...this.order].reverse()) {
+      const g = this.layers.get(id)!.info.group;
+      if (g && !seen.includes(g)) seen.push(g);
+    }
+    return seen.map((g) => ({ ...this.groups.get(g)! }));
+  }
+
+  getGroup(groupId: string): LayerGroup | null {
+    const g = this.groups.get(groupId);
+    return g ? { ...g } : null;
+  }
+
+  /** Capas de un grupo en orden de dibujo (la primera, abajo). */
+  groupLayers(groupId: string): string[] {
+    return this.order.filter((id) => this.layers.get(id)!.info.group === groupId);
+  }
+
+  /**
+   * Crea un grupo con esas capas (al menos una; las que estaban en otro grupo salen de él). El
+   * bloque queda donde estaba la más baja de ellas.
+   */
+  addGroup(name: string, layerIds: string[], opts: { id?: string; collapsed?: boolean } = {}): LayerGroup | null {
+    const ids = layerIds.filter((id) => this.layers.has(id));
+    if (!ids.length) return null;
+    const group: LayerGroup = { id: opts.id && !this.groups.has(opts.id) ? opts.id : uid('g'), name, collapsed: opts.collapsed ?? false };
+    this.groups.set(group.id, group);
+    for (const id of ids) this.layers.get(id)!.info.group = group.id;
+    this.afterGroupChange();
+    return { ...group };
+  }
+
+  updateGroup(groupId: string, patch: Partial<Pick<LayerGroup, 'name' | 'collapsed'>>): LayerGroup | null {
+    const g = this.groups.get(groupId);
+    if (!g) return null;
+    Object.assign(g, patch);
+    this.emitGroups();
+    return { ...g };
+  }
+
+  /** Quita el grupo; sus capas se quedan sueltas, en el mismo sitio. */
+  ungroup(groupId: string): void {
+    if (!this.groups.has(groupId)) return;
+    for (const l of this.layers.values()) if (l.info.group === groupId) delete l.info.group;
+    this.groups.delete(groupId);
+    this.emitGroups();
+  }
+
+  /** Mete una capa en un grupo (arriba del todo de él) o la saca (`null`: queda justo encima del grupo). */
+  setLayerGroup(layerId: string, groupId: string | null): void {
+    const l = this.layers.get(layerId);
+    if (!l || (groupId && !this.groups.has(groupId)) || (l.info.group ?? null) === groupId) return;
+    const from = l.info.group;
+    this.order = this.order.filter((id) => id !== layerId);
+    if (groupId) {
+      l.info.group = groupId;
+      const members = this.groupLayers(groupId);
+      this.order.splice(this.order.indexOf(members.at(-1)!) + 1, 0, layerId);
+    } else {
+      delete l.info.group;
+      const members = from ? this.groupLayers(from) : [];
+      this.order.splice(members.length ? this.order.indexOf(members.at(-1)!) + 1 : this.order.length, 0, layerId);
+    }
+    this.afterGroupChange();
+  }
+
+  /**
+   * Sube (`1`) o baja (`-1`) una capa un puesto. Dentro de un grupo se mueve entre las del grupo;
+   * suelta, salta por encima o por debajo de un grupo entero.
+   */
+  moveLayer(layerId: string, dir: 1 | -1): boolean {
+    const l = this.layers.get(layerId);
+    if (!l) return false;
+    if (l.info.group) {
+      const members = this.groupLayers(l.info.group);
+      const i = members.indexOf(layerId);
+      const j = i + dir;
+      if (j < 0 || j >= members.length) return false;
+      const a = this.order.indexOf(layerId);
+      const b = this.order.indexOf(members[j]!);
+      [this.order[a], this.order[b]] = [this.order[b]!, this.order[a]!];
+      this.events.emit('layers-reordered', { order: [...this.order] });
+      return true;
+    }
+    return this.moveUnit(layerId, null, dir);
+  }
+
+  /** Sube o baja un grupo entero un puesto (por encima o por debajo de una capa suelta o de otro grupo). */
+  moveGroup(groupId: string, dir: 1 | -1): boolean {
+    return this.groups.has(groupId) && this.moveUnit(null, groupId, dir);
+  }
+
+  /** Unidades del orden de dibujo: capas sueltas o bloques de grupo. */
+  private units(): Array<{ group: string | null; ids: string[] }> {
+    const out: Array<{ group: string | null; ids: string[] }> = [];
+    for (const id of this.order) {
+      const g = this.layers.get(id)!.info.group ?? null;
+      const last = out.at(-1);
+      if (g && last?.group === g) last.ids.push(id);
+      else out.push({ group: g, ids: [id] });
+    }
+    return out;
+  }
+
+  private moveUnit(layerId: string | null, groupId: string | null, dir: 1 | -1): boolean {
+    const units = this.units();
+    const i = units.findIndex((u) => (groupId ? u.group === groupId : u.group === null && u.ids[0] === layerId));
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= units.length) return false;
+    [units[i], units[j]] = [units[j]!, units[i]!];
+    this.order = units.flatMap((u) => u.ids);
+    this.events.emit('layers-reordered', { order: [...this.order] });
+    return true;
+  }
+
+  /** Junta las capas de cada grupo donde está la más baja de ellas. */
+  private normalizeOrder(): void {
+    const out: string[] = [];
+    const done = new Set<string>();
+    for (const id of this.order) {
+      const g = this.layers.get(id)!.info.group;
+      if (!g) out.push(id);
+      else if (!done.has(g)) {
+        done.add(g);
+        out.push(...this.order.filter((x) => this.layers.get(x)!.info.group === g));
+      }
+    }
+    this.order = out;
+  }
+
+  /** Borra los grupos que se han quedado sin capas. */
+  private dropEmptyGroups(): boolean {
+    const used = new Set([...this.layers.values()].map((l) => l.info.group).filter(Boolean));
+    let changed = false;
+    for (const g of [...this.groups.keys()]) {
+      if (!used.has(g)) {
+        this.groups.delete(g);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private afterGroupChange(): void {
+    this.dropEmptyGroups();
+    this.normalizeOrder();
+    this.events.emit('layers-reordered', { order: [...this.order] });
+    this.emitGroups();
+  }
+
+  private emitGroups(): void {
+    this.events.emit('groups-changed', { groups: this.getGroups() });
   }
 
   hasLayer(layerId: string): boolean {

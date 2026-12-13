@@ -405,6 +405,7 @@ export const en: Record<keyof typeof es, Message> = {
   "core.enum.unit.km": "Kilometres",
   "core.enum.unit.m": "Metres",
   "core.files.loaded": "{count} layers loaded.",
+  "core.group.default": "Group",
   "core.files.loadedOne": { one: "Layer “{name}” loaded (1 feature).", other: "Layer “{name}” loaded ({count} features)." },
   "core.fix.giveGap": "Add it to {name} ({border} of border)",
   "core.fix.keepOverlap": "{name} keeps it",

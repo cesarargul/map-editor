@@ -404,6 +404,7 @@ export const es = {
   "core.enum.unit.km": "Kilómetros",
   "core.enum.unit.m": "Metros",
   "core.files.loaded": "{count} capas cargadas.",
+  "core.group.default": "Grupo",
   "core.files.loadedOne": { one: "Capa \"{name}\" cargada (1 entidad).", other: "Capa \"{name}\" cargada ({count} entidades)." },
   "core.fix.giveGap": "Añadirlo a {name} ({border} de borde)",
   "core.fix.keepOverlap": "Que se lo quede {name}",

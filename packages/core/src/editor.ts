@@ -59,7 +59,7 @@ import type { EditState, SharedEdge, SharedVertex, Tool, ToolContext, ToolId, To
 import { LABEL_FONTS, normalizeLabel, type LabelFont, type LabelStyle } from './map/labels.js';
 import { inScaleRange, normalizeScaleRange, roundScale, scaleForZoom, zoomForScale, type ScaleRange } from './map/scale.js';
 import { categoriesStyle, distinctValues, numericValues, rangesStyle, type RampName, type RangeMethod } from './map/thematic.js';
-import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
+import type { EditorFeature, FeatureRef, FieldDef, GeometryKind, LayerGroup, LayerInfo, LayerStyle, Projector, ScreenPoint } from './types.js';
 import { downloadBlob } from './util/dropzone.js';
 import { Emitter } from './util/emitter.js';
 import { tr, type CoreKey } from './messages/index.js';
@@ -199,6 +199,7 @@ export type ValidationScope = 'active' | 'visible' | 'all' | 'selection';
 export interface EditorEvents extends Record<string, unknown> {
   ready: { editor: MapEditor };
   'layers-changed': { layers: LayerInfo[] };
+  'layer-groups-changed': { groups: LayerGroup[] };
   'active-layer-changed': { layerId: string | null };
   'features-changed': StoreEvents['features-changed'];
   'selection-changed': { selection: FeatureRef[] };
@@ -689,6 +690,102 @@ export class MapEditor {
     return this.layerOrder;
   }
 
+  /** Agrupa las capas cargadas que vienen del mismo fichero (al menos dos) con el nombre del fichero. */
+  private groupLoaded(pairs: ReadonlyArray<readonly [string | undefined, string]>): void {
+    const byOrigin = new Map<string, string[]>();
+    for (const [origin, id] of pairs) if (origin) byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), id]);
+    for (const [origin, ids] of byOrigin) {
+      if (ids.length < 2) continue;
+      const base = origin.split(/[\\/]/).pop()!;
+      this.store.addGroup(base.replace(/\.[^.]+$/, '') || base, ids);
+    }
+  }
+
+  // --- Grupos de capas y visibilidad ---------------------------------------------------------
+
+  /** Grupos de capas en el orden del panel (de arriba abajo). */
+  getLayerGroups(): LayerGroup[] {
+    return this.store.getGroups();
+  }
+
+  /** Capas de un grupo en orden de dibujo (la primera, abajo). */
+  getLayerGroupLayers(groupId: string): string[] {
+    return this.store.groupLayers(groupId);
+  }
+
+  /** Crea un grupo con esas capas; queda donde estaba la más baja de ellas. */
+  createLayerGroup(name: string, layerIds: string[]): LayerGroup | null {
+    return this.store.addGroup(name.trim() || tr('core.group.default'), layerIds);
+  }
+
+  renameLayerGroup(groupId: string, name: string): void {
+    if (name.trim()) this.store.updateGroup(groupId, { name: name.trim() });
+  }
+
+  setLayerGroupCollapsed(groupId: string, collapsed: boolean): void {
+    this.store.updateGroup(groupId, { collapsed });
+  }
+
+  /** Deshace el grupo: sus capas quedan sueltas en el mismo sitio. */
+  ungroupLayers(groupId: string): void {
+    this.store.ungroup(groupId);
+  }
+
+  /** Quita el grupo y todas sus capas. */
+  removeLayerGroup(groupId: string): void {
+    for (const id of this.store.groupLayers(groupId)) this.removeLayer(id);
+  }
+
+  /** Mete una capa en un grupo (`null`: la saca). */
+  setLayerGroup(layerId: string, groupId: string | null): void {
+    this.store.setLayerGroup(layerId, groupId);
+  }
+
+  /** Sube (`1`) o baja (`-1`) una capa un puesto; dentro de su grupo si lo tiene. */
+  moveLayer(layerId: string, dir: 1 | -1): boolean {
+    return this.store.moveLayer(layerId, dir);
+  }
+
+  /** Sube o baja un grupo entero un puesto. */
+  moveLayerGroup(groupId: string, dir: 1 | -1): boolean {
+    return this.store.moveGroup(groupId, dir);
+  }
+
+  /** Encuadra todas las capas del grupo. */
+  zoomToLayerGroup(groupId: string): void {
+    this.fitLayers(this.store.groupLayers(groupId));
+  }
+
+  /** Visibilidad del grupo: todas visibles, ninguna o algunas. */
+  getLayerGroupVisibility(groupId: string): 'all' | 'none' | 'some' {
+    const ids = this.store.groupLayers(groupId);
+    const n = ids.filter((id) => this.store.getLayer(id)?.visible).length;
+    return n === 0 ? 'none' : n === ids.length ? 'all' : 'some';
+  }
+
+  /** Muestra u oculta todas las capas del grupo. */
+  setLayerGroupVisible(groupId: string, visible: boolean): void {
+    for (const id of this.store.groupLayers(groupId)) if (this.store.getLayer(id)?.visible !== visible) this.setLayerVisible(id, visible);
+  }
+
+  /** Muestra u oculta todas las capas, vectoriales y de imagen (WMS/WMTS). */
+  setAllLayersVisible(visible: boolean): void {
+    for (const l of this.store.getLayers()) if (l.visible !== visible) this.setLayerVisible(l.id, visible);
+    if (this.rasters.some((r) => r.visible !== visible)) {
+      this.rasters = this.rasters.map((r) => ({ ...r, visible }));
+      this.rastersChanged();
+    }
+  }
+
+  /** Invierte la visibilidad de todas las capas, vectoriales y de imagen. */
+  invertLayersVisibility(): void {
+    for (const l of this.store.getLayers()) this.setLayerVisible(l.id, !l.visible);
+    if (this.rasters.length) {
+      this.rasters = this.rasters.map((r) => ({ ...r, visible: !r.visible }));
+      this.rastersChanged();
+    }
+  }
+
   /** Coloca las capas recién cargadas según el modo de orden. */
   private placeLoaded(ids: string[]): void {
     if (this.layerOrder !== 'geometry' || !ids.length) return;
@@ -785,6 +882,7 @@ export class MapEditor {
       for (const w of l.warnings) this.message('warning', `${l.name}: ${w}`);
     }
     this.placeLoaded(added.map((l) => l.id));
+    this.groupLoaded(layers.map((l, i) => [l.origin, added[i]!.id] as const));
     for (const e of errors) this.message('error', `${e.file}: ${e.message}`);
     if (added.length) {
       this.setActiveLayer(added.at(-1)!.id);
@@ -4024,6 +4122,10 @@ export class MapEditor {
       });
       idMap.set(l.info.id, info.id);
     }
+    for (const g of s.groups ?? []) {
+      const ids = s.layers.filter((l) => l.info.group === g.id).map((l) => idMap.get(l.info.id)!);
+      this.store.addGroup(g.name, ids, { id: g.id, collapsed: g.collapsed });
+    }
     if (s.history && [...idMap].every(([a, b]) => a === b)) this.store.importHistory(s.history);
     if (s.rasters?.length) {
       this.rasters = s.rasters.map((r) => ({ ...r }));
@@ -4193,6 +4295,11 @@ export class MapEditor {
     });
     s.on('layers-reordered', () => {
       this.renderer.applyOrder();
+      layersChanged();
+      this.autosaver?.schedule();
+    });
+    s.on('groups-changed', (e) => {
+      this.events.emit('layer-groups-changed', e);
       layersChanged();
       this.autosaver?.schedule();
     });
@@ -4584,6 +4691,7 @@ export class MapEditor {
         view: this.currentView(),
         layers: this.store.getLayers().map((info) => ({ info, features: this.store.getFeatures(info.id, { includeDeleted: true }).map((f) => structuredClone(f)) })),
         ...(this.rasters.length ? { rasters: this.getRasterLayers() } : {}),
+        ...(this.store.getGroups().length ? { groups: this.store.getGroups() } : {}),
         ...(historyEntries > 0 ? { history: this.store.exportHistory(historyEntries) } : {}),
         validation: { config: this.getValidationConfig(), ignored: [...this.validator.ignored] },
       }),
