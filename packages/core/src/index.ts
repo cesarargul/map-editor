@@ -122,6 +122,7 @@ export {
 } from './edit/cad.js';
 export { parseWmsCapabilities, flattenWmsLayers, webMercatorCode, capabilitiesUrl, type WmsCapabilities, type WmsLayer, type WmsStyle, type WmsVersion } from './wms/capabilities.js';
 export { catalogServiceId, foldText, searchCatalog, wmsCatalogLayers, wmtsCatalogLayers, type CatalogHit, type CatalogLayer, type CatalogService, type ServiceCatalog } from './catalog.js';
+export { wmsDefaultFormat, wmsLayerDef, wmtsLayerDef } from './wms/layer-def.js';
 export { alternativeInfoFormats, chooseInfoFormat, isInfoFormatError, orderInfoFormats, parseFeatureInfo, wmsFeatureInfoUrl, wmtsFeatureInfoUrl, type FeatureInfoResult } from './wms/feature-info.js';
 export { wmsTileUrl, wmtsTileUrl, rasterTileUrl, proxiedUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
 export {
@@ -242,7 +243,7 @@ export { PREDICATES, type Predicate, type Family } from './processing/geom.js';
 export { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';
 export { DEFAULT_PHOTO_SETTINGS, PHOTO_MIN_QUALITY, PHOTO_SIZES, normalizePhotoSettings, type PhotoFormat, type PhotoSettings, IMAGE_EXTENSIONS, IndexedDbPhotoStorage, MemoryPhotoStorage, PHOTO_DIR, PHOTO_FIELD, PHOTO_MAX_SIZE, exportPhotoPath, formatPhotoList, isImageFile, newPhotoName, parsePhotoList, photoName, preparePhoto, type PhotoStorage } from './photos/photos.js';
 export { AssistantSession, assistantSystemPrompt, toolLabel, type AssistantActivity, type AssistantSessionOptions, type ChatEntry, type ToolStatus } from './ai/session.js';
-export { ASSISTANT_TOOLS, getAssistantTool, resolveLayer, ToolError, type AssistantHost, type AssistantTool, type ToolContext as AssistantToolContext, type ToolOutcome } from './ai/tools.js';
+export { ASSISTANT_TOOLS, getAssistantTool, resolveLayer, ToolError, type AssistantHost, type AssistantTool, type ToolContext as AssistantToolContext, type ToolOutcome, type ToolDownload, type AssistantEditor } from './ai/tools.js';
 export { assistantHost } from './ai/host.js';
 export { audioToWav, detectDictationEnv, dictatedValues, fieldExamples, IndexedDbDictationQueue, MemoryDictationQueue, modelHearsAudio, planDictation, runDictation, transcribeModelFor, transcribeSpeech, type DictationContext, type DictationEnv, type DictationMethod, type DictationPlan, type DictationQueue, type DictationResult, type DictationTarget, type PendingDictation } from './ai/dictation.js';
 export { DEFAULT_CONFIRM_ABOVE, PROVIDER_PRESETS, createProvider, defaultAssistantSettings, getPreset, isAssistantConfigured, type ProviderPreset } from './ai/providers.js';

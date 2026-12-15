@@ -2,7 +2,7 @@ import { getLocale, LOCALE_NAMES } from '../i18n.js';
 import { tr, type CoreKey } from '../messages/index.js';
 import { hasMessage } from '../i18n.js';
 import { Emitter } from '../util/emitter.js';
-import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type ToolContext } from './tools.js';
+import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type ToolContext, type ToolDownload } from './tools.js';
 import { ProviderError, type ChatProvider, type Conversation, type ModelInfo, type ToolCall, type ToolResult, type TurnInput } from './types.js';
 
 /**
@@ -30,6 +30,8 @@ export type ChatEntry =
       confirm?: string;
       /** Avance (0–1) mientras se ejecuta, si la herramienta lo informa (procesos). */
       progress?: number;
+      /** Fichero preparado (exportar): el chat muestra un botón para que el usuario lo descargue. */
+      download?: ToolDownload;
     }
   | { id: number; kind: 'error'; text: string }
   | { id: number; kind: 'notice'; text: string };
@@ -77,7 +79,9 @@ export function assistantSystemPrompt(locale = getLocale()): string {
     '- Read only the features you need (get_features returns at most 50); use the statistics processes for summaries of many features.',
     '- Distances and areas are in metres and square metres; coordinates are longitude/latitude in degrees (WGS84).',
     '- If a tool returns an error, fix the call when you can; otherwise explain the problem briefly.',
-    '- You cannot draw or reshape geometries yet: explain how the user can do it with the editor tools if they ask.',
+    '- Beyond editing data you can style layers (colours, categories, ranges, labels, visible scales), organise layers and groups, validate data and fix topology issues, configure topology and snapping, find and add WMS/WMTS services from the catalogue or OGC API Features, query a point (features, image layers, Spanish cadastre), change the basemap and scale, find places, run geometry operations on the selection (offset, buffer, orthogonalize, move, simplify, centerline…), copy and paste, and prepare exports.',
+    '- You cannot draw new geometries yourself: activate the right tool with set_tool and tell the user what to tap.',
+    '- Exports are not saved by you: the chat shows a download button that the user taps.',
     `- Answer briefly, in the language of the user's interface (${lang}) unless the user writes in another language. Use plain text and short lists.`,
   ].join('\n');
 }
@@ -287,7 +291,7 @@ export class AssistantSession {
           this.setActivity('running', entry.label);
         }
         const out = await tool.run(call.args, ctx);
-        this.update(entry.id, { status: 'done', summary: out.summary, progress: undefined });
+        this.update(entry.id, { status: 'done', summary: out.summary, progress: undefined, ...(out.download ? { download: out.download } : {}) });
         results.push({ id: call.id, content: clip(JSON.stringify(out.data ?? null)) });
       } catch (err) {
         const message = (err as Error)?.message ?? String(err);

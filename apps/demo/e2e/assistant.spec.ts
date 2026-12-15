@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { devices, expect, test, type Page, type Route } from '@playwright/test';
 
 /**
@@ -119,6 +120,60 @@ test('Asistente: los borrados piden confirmación y se deshacen', async ({ page 
   expect(await count()).toBe(3);
 });
 
+test('Asistente: cambia el estilo y las etiquetas, valida y arregla', async ({ page }) => {
+  await mockProvider(page, [
+    { tools: [{ name: 'style_layer', args: { layer: 'Parcelas', style: { color: '#ff0000' }, labels: { text: '{uso}' } } }] },
+    { tools: [{ name: 'validation', args: { action: 'run', scope: 'all' } }] },
+    { tools: [{ name: 'validation', args: { action: 'fix', rule: 'duplicate-vertex' } }] },
+    { text: 'Hecho.' },
+  ]);
+  await seed(page);
+  // Una parcela con un vértice repetido
+  await page.evaluate(() => {
+    const id = window.editor.getLayers()[0]!.id;
+    window.editor.store.transact('prueba', (tx) => tx.add(id, { type: 'Polygon', coordinates: [[[-3.69, 40], [-3.6899, 40], [-3.6899, 40], [-3.6899, 40.0001], [-3.69, 40.0001], [-3.69, 40]]] }, { uso: 'urbano' }));
+  });
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  await panel.locator('textarea').fill('Pinta las parcelas de rojo con su uso como etiqueta, valida y arregla');
+  await panel.locator('textarea').press('Enter');
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Hecho.');
+  await expect(panel.locator('.tool.done')).toHaveCount(3);
+  const style = await page.evaluate(() => window.editor.getLayers()[0]!.style);
+  expect(style.color).toBe('#ff0000');
+  expect(style.label?.text).toBe('{uso}');
+  await expect(panel.locator('.tool[data-tool=validation] .summary').last()).toContainText('1 error arreglado');
+  expect(await page.evaluate(() => window.editor.getIssues().filter((i) => i.rule === 'duplicate-vertex').length)).toBe(0);
+});
+
+test('Asistente: busca en el catálogo y añade una capa WMS', async ({ page }) => {
+  const caps = readFileSync(new URL('../../../packages/core/test/fixtures/wms-130.xml', import.meta.url), 'utf8');
+  await page.context().route('https://wms.ejemplo.test/**', (r) => {
+    const isCaps = /GetCapabilities/i.test(r.request().url());
+    return r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': isCaps ? 'text/xml' : 'image/png' }, body: isCaps ? caps : Buffer.alloc(0) });
+  });
+  await page.route('**/catalog.json', (r) =>
+    r.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ version: 1, services: [{ id: 'wms.ejemplo.test/wms', kind: 'wms', url: 'https://wms.ejemplo.test/wms', title: 'Servicio de prueba', organism: 'Organismo', layers: [{ name: 'carreteras', title: 'Carreteras' }] }] }),
+    }),
+  );
+  const requests = await mockProvider(page, [
+    { tools: [{ name: 'search_catalog', args: { query: 'carreteras' } }] },
+    { tools: [{ name: 'add_service', args: { kind: 'wms', url: 'https://wms.ejemplo.test/wms', layers: ['carreteras'] } }] },
+    { text: 'Añadida.' },
+  ]);
+  await seed(page);
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  await panel.locator('textarea').fill('Añade las carreteras');
+  await panel.locator('textarea').press('Enter');
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Añadida.');
+  const found = JSON.parse(requests[1]!.messages.find((m) => m.role === 'tool')!.content!);
+  expect(found.results[0]).toMatchObject({ kind: 'wms', url: 'https://wms.ejemplo.test/wms', layer: 'carreteras' });
+  expect(await page.evaluate(() => window.editor.getRasterLayers().map((r) => r.title))).toContain('Carreteras');
+});
+
 test.describe('móvil', () => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
   test.use(pixel);
@@ -165,6 +220,21 @@ test.describe('móvil', () => {
     const head = (await panel.locator('header').boundingBox())!;
     expect(head.x + head.width).toBeLessThanOrEqual(vp.width);
     await expect(panel.locator('header .model')).toHaveText('· modelo-prueba', { timeout: 10000 });
+  });
+
+  test('Asistente: prepara una exportación y el usuario la descarga con el botón', async ({ page }) => {
+    await mockProvider(page, [{ tools: [{ name: 'export', args: { layer: 'Parcelas', format: 'geojson', file_name: 'parcelas' } }] }, { text: 'Pulsa Descargar.' }]);
+    await seed(page);
+    await configure(page, true);
+    const panel = page.locator('me-assistant');
+    await panel.locator('textarea').fill('Exporta las parcelas a GeoJSON');
+    await panel.getByRole('button', { name: 'Enviar' }).tap();
+    await expect(panel.locator('.msg.assistant').last()).toHaveText('Pulsa Descargar.');
+    const button = panel.locator('.tool[data-tool=export] .download button');
+    await expect(button).toBeInViewport({ ratio: 1 });
+    const download = page.waitForEvent('download');
+    await button.tap();
+    expect((await download).suggestedFilename()).toBe('parcelas.geojson');
   });
 });
 

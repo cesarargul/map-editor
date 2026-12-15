@@ -4,6 +4,7 @@ import {
   assistantHost,
   createProvider,
   defaultAssistantSettings,
+  downloadBlob,
   detectDictationEnv,
   getPreset,
   planDictation,
@@ -24,6 +25,7 @@ import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t } from '../i18n/index.js';
 import { SpeechCapture } from './speech.js';
+import { DEFAULT_CATALOG_URL, loadCatalog } from './catalog.js';
 
 /** Dónde se guarda la configuración en el navegador (fuera de la sesión autoguardada). */
 export const ASSISTANT_STORAGE_KEY = 'map-editor:assistant';
@@ -81,6 +83,7 @@ export class MeAssistant extends EditorConsumer {
     modelsError: { state: true },
     mic: { state: true },
     micSeconds: { state: true },
+    catalogUrl: { type: String },
   };
   declare open: boolean;
   /** Plegado (móvil): solo la cabecera. */
@@ -95,6 +98,8 @@ export class MeAssistant extends EditorConsumer {
   /** Dictado del mensaje: escuchando/grabando o transcribiendo. */
   declare mic: 'idle' | 'listening' | 'working';
   declare micSeconds: number;
+  /** Catálogo de servicios WMS/WMTS en el que busca el asistente. */
+  declare catalogUrl: string;
 
   private stored: Stored = loadStored();
   private session: AssistantSession | null = null;
@@ -239,6 +244,15 @@ export class MeAssistant extends EditorConsumer {
         flex-direction: column;
         gap: 6px;
         margin-top: 4px;
+      }
+      .tool .download {
+        grid-column: 1 / -1;
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 4px;
+      }
+      .tool .download button {
+        min-height: 36px;
       }
       .confirm .buttons {
         display: flex;
@@ -592,7 +606,7 @@ export class MeAssistant extends EditorConsumer {
     const { settings, modelInfo } = this.stored;
     if (!ed || !isAssistantConfigured(settings)) return null;
     const provider = createProvider(settings, { proxy: ed.getWmsProxy().url });
-    this.session = new AssistantSession(assistantHost(ed), {
+    this.session = new AssistantSession(assistantHost(ed, { catalog: () => loadCatalog(this.catalogUrl || DEFAULT_CATALOG_URL) }), {
       provider,
       model: settings.model,
       confirmAbove: settings.confirmAbove,
@@ -853,6 +867,11 @@ export class MeAssistant extends EditorConsumer {
                 <span>${Math.round(e.progress * 100)} %</span>
               </div>`
             : nothing}
+          ${e.status === 'done' && e.download
+            ? html`<div class="download">
+                <button class="primary" @click=${() => this.downloadFile(e.download!)}>${icons.download} ${t('layers.download')}</button>
+              </div>`
+            : nothing}
           ${e.status === 'pending'
             ? html`<div class="confirm">
                 <span>${e.confirm}</span>
@@ -865,6 +884,10 @@ export class MeAssistant extends EditorConsumer {
         </div>`;
       }
     }
+  }
+
+  private downloadFile(d: { data: Uint8Array | string; fileName: string; mimeType: string }): void {
+    downloadBlob(typeof d.data === 'string' ? new Blob([d.data], { type: d.mimeType }) : d.data, d.fileName, d.mimeType);
   }
 
   private submit = (e?: Event) => {

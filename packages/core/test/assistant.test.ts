@@ -10,6 +10,8 @@ import { ALGORITHMS } from '../src/processing/algorithms.js';
 import { FeatureStore } from '../src/store/store.js';
 import { hasMessage } from '../src/i18n.js';
 import type { FeatureRef } from '../src/types.js';
+import type { AssistantEditor } from '../src/ai/tool-kit.js';
+import type { ValidationIssue } from '../src/quality/types.js';
 import '../src/messages/index.js';
 
 const sq = (x: number, y: number, s: number): Polygon => ({ type: 'Polygon', coordinates: [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]] });
@@ -242,6 +244,148 @@ function scripted(turns: Array<AssistantTurn | Error>) {
   };
   return { provider, inputs };
 }
+
+/** Editor completo falso para las herramientas de estilo, validación, servicios y edición: registra las llamadas. */
+function withEditor() {
+  const f = fakeHost();
+  const calls: Array<[string, unknown[]]> = [];
+  const rec = (name: string, ret?: (...args: never[]) => unknown) => (...args: unknown[]) => {
+    calls.push([name, args]);
+    return ret ? (ret as (...a: unknown[]) => unknown)(...args) : undefined;
+  };
+  let ran = false;
+  let issues: ValidationIssue[] = [
+    { id: 'i1', rule: 'duplicate-vertex', severity: 'warning', layerId: 'parcelas', featureId: 'a', location: [0, 40], message: 'Vértice repetido', fixable: true },
+    { id: 'i2', rule: 'duplicate-vertex', severity: 'warning', layerId: 'parcelas', featureId: 'b', location: [0.002, 40], message: 'Vértice repetido', fixable: true },
+    { id: 'i3', rule: 'polygon-overlap', severity: 'error', layerId: 'parcelas', featureId: 'c', location: [0.004, 40], message: 'Solape', fixable: true },
+  ];
+  let tool = 'select';
+  const editor = {
+    updateLayer: rec('updateLayer', (id: string, patch: never) => f.store.updateLayer(id, patch)),
+    setLayerThematic: rec('setLayerThematic'),
+    setLayerLabel: rec('setLayerLabel'),
+    setLayerScaleRange: rec('setLayerScaleRange'),
+    validate: rec('validate', async () => {
+      ran = true;
+    }),
+    getValidationSummary: () => ({ ran, errors: issues.filter((i) => i.severity === 'error').length, warnings: issues.filter((i) => i.severity === 'warning').length, ignored: 0, fixable: issues.length, layerIds: ['parcelas'] }),
+    getIssues: () => issues,
+    getIssue: (id: string) => issues.find((i) => i.id === id) ?? null,
+    fixIssues: rec('fixIssues', (ids: string[]) => {
+      issues = issues.filter((i) => !ids.includes(i.id));
+      return ids.length;
+    }),
+    getIssueFixOptions: () => [{ label: 'Pierde «c»', layerId: 'parcelas', featureId: 'c', disabled: null }],
+    applyIssueFixOption: rec('applyIssueFixOption', () => true),
+    exportLayer: rec('exportLayer', async () => ({ fileName: 'parcelas.gpkg', data: new Uint8Array([1, 2, 3]), mimeType: 'application/geopackage+sqlite3', warnings: [] })),
+    offsetSelection: rec('offsetSelection', (o: { distance: number }) => (o.distance === 0 ? [] : f.host.getSelection())),
+    setTool: rec('setTool', (id: string) => (tool = id)),
+    getToolUnavailableReason: (id: string) => (id === 'draw-point' ? 'Dibujar punto: la capa activa no es de puntos' : null),
+    identify: async () => [{ layerId: 'pnoa', title: 'Ortofoto PNOA', kind: 'wms', empty: true }],
+    catastroAt: async () => ({ candidates: [], rc: null, errors: [] }),
+    basemaps: [{ id: 'osm', name: 'OpenStreetMap', group: 'base' }, { id: 'pnoa', name: 'Ortofoto', group: 'base' }],
+    getBasemap: () => 'osm',
+    setBasemap: rec('setBasemap'),
+  };
+  f.host.editor = editor as unknown as AssistantEditor;
+  f.host.catalog = async () => ({
+    version: 1,
+    services: [
+      { id: 'pnoa', kind: 'wmts', url: 'https://www.ign.es/wmts/pnoa-ma', title: 'Ortofotos PNOA', organism: 'IGN', layers: [{ name: 'OI.OrthoimageCoverage', title: 'Ortofoto PNOA máxima actualidad' }] },
+      { id: 'cat', kind: 'wms', url: 'https://ovc.catastro.meh.es/cartografia/INSPIRE/spadgcwms.aspx', title: 'Catastro', organism: 'DG Catastro', layers: [{ name: 'CP.CadastralParcel', title: 'Parcela catastral' }] },
+    ],
+  });
+  return { ...f, calls, tool: () => tool };
+}
+
+describe('herramientas del asistente: estilo, validación, servicios y edición', () => {
+  it('sin el editor completo responden que no están disponibles', async () => {
+    const { host } = fakeHost();
+    await expect(call(host, 'validation', { action: 'summary' })).rejects.toThrow(/not available/);
+  });
+
+  it('style_layer cambia colores, temático y etiquetas y devuelve el estilo anterior', async () => {
+    const { host, calls, store } = withEditor();
+    const out = await call(host, 'style_layer', { layer: 'Parcelas', style: { color: '#ff0000', fill_opacity: 0.3 }, thematic: { kind: 'categories', field: 'uso' }, labels: { text: '{uso}', size: 14 } });
+    expect(store.getLayer('parcelas')!.style.color).toBe('#ff0000');
+    expect(store.getLayer('parcelas')!.style.fillOpacity).toBe(0.3);
+    expect(calls.find((c) => c[0] === 'setLayerThematic')![1]).toEqual(['parcelas', { kind: 'categories', field: 'uso' }]);
+    expect(calls.find((c) => c[0] === 'setLayerLabel')![1][1]).toMatchObject({ text: '{uso}', size: 14 });
+    expect(out.data).toHaveProperty('before');
+    await expect(call(host, 'style_layer', { layer: 'parcelas', style: { color: 'rojo' } })).rejects.toThrow(/colour/i);
+    await expect(call(host, 'style_layer', { layer: 'parcelas', labels: { text: '{nombre}' } })).rejects.toThrow(/nombre/);
+    await expect(call(host, 'style_layer', { layer: 'parcelas', thematic: { kind: 'ranges', field: 'uso' } })).rejects.toThrow(/numeric/);
+  });
+
+  it('validation: ejecuta, lista, arregla las automáticas y elige opción en las manuales', async () => {
+    const { host, calls } = withEditor();
+    await expect(call(host, 'validation', { action: 'list' })).rejects.toThrow(/first/);
+    const run = await call(host, 'validation', { action: 'run' });
+    expect(run.data).toMatchObject({ errors: 1, warnings: 2 });
+    const list = (await call(host, 'validation', { action: 'list', rule: 'duplicate-vertex' })).data as { total: number };
+    expect(list.total).toBe(2);
+    const tool = getAssistantTool('validation')!;
+    expect(tool.confirm!({ action: 'fix', all: true }, ctxOf(host, 1))).toMatch(/2 errores/);
+    const fix = (await call(host, 'validation', { action: 'fix', all: true })).data as { fixed: number; need_choice: number };
+    expect(fix).toMatchObject({ fixed: 2, need_choice: 1 });
+    expect(calls.find((c) => c[0] === 'fixIssues')![1][0]).toEqual(['i1', 'i2']);
+    await expect(call(host, 'validation', { action: 'fix', ids: ['i3'] })).rejects.toThrow(/options/);
+    const opts = (await call(host, 'validation', { action: 'options', issue: 'i3' })).data as { options: unknown[] };
+    expect(opts.options).toHaveLength(1);
+    await call(host, 'validation', { action: 'choose', issue: 'i3', option: 0 });
+    expect(calls.some((c) => c[0] === 'applyIssueFixOption')).toBe(true);
+  });
+
+  it('search_catalog busca capas en el catálogo de servicios', async () => {
+    const { host } = withEditor();
+    const out = (await call(host, 'search_catalog', { query: 'ortofoto' })).data as { total: number; results: Array<{ kind: string; url: string }> };
+    expect(out.total).toBeGreaterThan(0);
+    expect(out.results[0]).toMatchObject({ kind: 'wmts', url: 'https://www.ign.es/wmts/pnoa-ma' });
+  });
+
+  it('point_info da las entidades del punto y lo que dicen las capas de imagen', async () => {
+    const { host } = withEditor();
+    const out = (await call(host, 'point_info', { lng: 0.0005, lat: 40.0005 })).data as { features: Array<{ id: string; distance_m: number }>; image_layers: unknown[] };
+    expect(out.features.map((x) => x.id)).toContain('a');
+    expect(out.features[0]!.distance_m).toBe(0);
+    expect(out.image_layers).toHaveLength(1);
+    await expect(call(host, 'point_info', { lng: 500, lat: 40 })).rejects.toThrow(/degrees/);
+  });
+
+  it('map_view lista los mapas base y cambia de uno a otro', async () => {
+    const { host, calls } = withEditor();
+    const list = (await call(host, 'map_view', { action: 'basemap' })).data as { basemaps: unknown[] };
+    expect(list.basemaps).toHaveLength(2);
+    await call(host, 'map_view', { action: 'basemap', basemap: 'ortofoto' });
+    expect(calls.find((c) => c[0] === 'setBasemap')![1]).toEqual(['pnoa']);
+  });
+
+  it('export prepara el fichero para que lo descargue el usuario', async () => {
+    const { host } = withEditor();
+    const out = await call(host, 'export', { layer: 'parcelas', format: 'gpkg' });
+    expect(out.download).toMatchObject({ fileName: 'parcelas.gpkg' });
+    expect(out.summary).toContain('parcelas.gpkg');
+    await expect(call(host, 'export', { layer: 'parcelas', format: 'xls' })).rejects.toThrow(/Formats/);
+  });
+
+  it('edit_geometry selecciona las entidades indicadas y explica por qué no hace nada', async () => {
+    const { host, calls } = withEditor();
+    await expect(call(host, 'edit_geometry', { operation: 'offset', distance: 5 })).rejects.toThrow(/Nothing is selected/);
+    const out = (await call(host, 'edit_geometry', { operation: 'offset', distance: 5, layer: 'parcelas', ids: ['a', 'b'] })).data as { input: number; result: number };
+    expect(out).toMatchObject({ input: 2, result: 2 });
+    expect(calls.find((c) => c[0] === 'offsetSelection')![1][0]).toMatchObject({ distance: 5, keepOriginal: true });
+    await expect(call(host, 'edit_geometry', { operation: 'buffer' })).rejects.toThrow(/distance/);
+    expect(getAssistantTool('edit_geometry')!.confirm!({ operation: 'offset', layer: 'parcelas', all: true }, ctxOf(host, 2))).toMatch(/3 entidades/);
+  });
+
+  it('set_tool activa herramientas interactivas o explica por qué no puede', async () => {
+    const { host, tool } = withEditor();
+    await call(host, 'set_tool', { tool: 'draw_line', layer: 'parcelas' });
+    expect(tool()).toBe('draw-line');
+    expect(host.getActiveLayerId()).toBe('parcelas');
+    await expect(call(host, 'set_tool', { tool: 'draw_point' })).rejects.toThrow(/no es de puntos/);
+  });
+});
 
 describe('sesión del asistente', () => {
   it('ejecuta las herramientas y devuelve sus resultados hasta la respuesta final', async () => {
