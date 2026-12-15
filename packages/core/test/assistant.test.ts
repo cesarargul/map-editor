@@ -20,6 +20,7 @@ function fakeHost() {
   let selection: FeatureRef[] = [];
   let active: string | null = null;
   const processes: Array<{ id: string; values: Record<string, unknown> }> = [];
+  let rasters = [{ id: 'pnoa', title: 'Ortofoto PNOA', kind: 'wmts', visible: false, opacity: 1 }];
   const listeners = new Set<(m: { level: string; text: string }) => void>();
   const src = { format: 'memory' as const, crs: 'EPSG:4326', hasZ: false };
   // Unos 100 m de lado a 40° N (0,001°); la de «c» es el doble
@@ -50,6 +51,10 @@ function fakeHost() {
     createLayer: (name, kind, opts) => store.addLayer({ name, source: { ...src, hasZ: !!opts?.hasZ }, geometryKind: kind, fields: opts?.fields ?? [] }),
     removeLayer: (id) => store.removeLayer(id),
     setLayerVisible: (id, visible) => store.updateLayer(id, { visible }),
+    getLayerGroups: () => store.getGroups().map((g) => ({ id: g.id, name: g.name, layers: store.groupLayers(g.id) })),
+    setLayerGroupVisible: (id, visible) => store.groupLayers(id).forEach((l) => store.updateLayer(l, { visible })),
+    getRasterLayers: () => rasters,
+    setRasterVisible: (id, visible) => (rasters = rasters.map((r) => (r.id === id ? { ...r, visible } : r))),
     setLayerFields: (id, fields) => store.transact('campos', (tx) => tx.setFields(id, fields)),
     applyEdit: (ops) => {
       store.transact(ops.label, (tx) => ops.remove?.forEach((r) => tx.delete(r.layerId, r.featureId)));
@@ -103,6 +108,38 @@ describe('herramientas del asistente', () => {
     expect(out.layers.map((l) => l.id)).toEqual(['parcelas', 'bloq']);
     expect(out.layers[0]!.features).toBe(3);
     expect(out.selection[0]!.count).toBe(1);
+    expect(out.layers[0]!.fields).toBe('uso:string, valor:number');
+    expect(out).toMatchObject({ layers_total: 2, image_layers: [{ id: 'pnoa', title: 'Ortofoto PNOA', visible: false }], groups: [] });
+  });
+
+  it('get_map_state con muchas capas: siempre todas (sin campos si no caben, y por páginas), get_layer da los campos', async () => {
+    const { host, store } = fakeHost();
+    const fields = Array.from({ length: 30 }, (_, i) => ({ name: `campo_largo_${i}`, type: 'string' as const }));
+    for (let i = 0; i < 160; i++) store.addLayer({ id: `l${i}`, name: `Capa ${i}`, source: { format: 'memory', crs: 'EPSG:4326', hasZ: false }, geometryKind: 'Point', fields, features: [] });
+    const out = (await call(host, 'get_map_state', {})).data as { layers: Array<{ id: string; fields?: string }>; layers_total: number; fields_omitted?: boolean; layer_offset?: number };
+    expect(out.layers).toHaveLength(150);
+    expect(out).toMatchObject({ layers_total: 162, fields_omitted: true, layer_offset: 0 });
+    expect(out.layers[0]!.fields).toBeUndefined();
+    expect(JSON.stringify(out).length).toBeLessThan(20000);
+    const rest = (await call(host, 'get_map_state', { layer_offset: 150 })).data as { layers: Array<{ id: string }> };
+    expect(rest.layers).toHaveLength(12);
+    expect(new Set([...out.layers, ...rest.layers].map((l) => l.id)).size).toBe(162);
+    const detail = (await call(host, 'get_layer', { layer: 'Capa 159' })).data as { fields: unknown[]; features: number };
+    expect(detail.fields).toHaveLength(30);
+    expect(detail.features).toBe(0);
+    await expect(call(host, 'get_layer', { layer: 'nada' })).rejects.toThrow(/162 layers, see get_map_state/);
+  });
+
+  it('set_layer_visibility: capas, grupos y capas de imagen, varias a la vez', async () => {
+    const { host, store } = fakeHost();
+    const g = store.addGroup('Catastro', ['parcelas', 'bloq'])!;
+    await call(host, 'set_layer_visibility', { layer: 'catastro', visible: false });
+    expect([store.getLayer('parcelas')!.visible, store.getLayer('bloq')!.visible]).toEqual([false, false]);
+    const out = await call(host, 'set_layer_visibility', { layers: ['Ortofoto PNOA', g.id, 'Parcelas'], visible: true });
+    expect(out.summary).toBe('3 capas visibles');
+    expect(host.getRasterLayers()[0]!.visible).toBe(true);
+    expect(store.getLayer('bloq')!.visible).toBe(true);
+    await expect(call(host, 'set_layer_visibility', { layer: 'nada', visible: true })).rejects.toThrow(/not found/);
   });
 
   it('get_features filtra por atributos (sin acentos ni mayúsculas) y por área', async () => {

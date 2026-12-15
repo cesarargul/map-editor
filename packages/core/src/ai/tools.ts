@@ -30,6 +30,12 @@ export interface AssistantHost {
   createLayer(name: string, kind: GeometryKind, opts?: { hasZ?: boolean; fields?: FieldDef[] }): LayerInfo;
   removeLayer(id: string): void;
   setLayerVisible(id: string, visible: boolean): void;
+  /** Grupos de capas (en el orden del panel) con sus capas. */
+  getLayerGroups(): Array<{ id: string; name: string; layers: string[] }>;
+  setLayerGroupVisible(groupId: string, visible: boolean): void;
+  /** Capas de imagen (WMS/WMTS). */
+  getRasterLayers(): Array<{ id: string; title: string; kind: string; visible: boolean; opacity: number }>;
+  setRasterVisible(id: string, visible: boolean): void;
   setLayerFields(layerId: string, fields: FieldDef[]): void;
   applyEdit(ops: EditOps): FeatureRef[];
   runProcess(id: string, values: Record<string, ProcessParamValue>, ctx?: ProcessContext & { name?: string }): Promise<ProcessRunResult | null>;
@@ -86,7 +92,24 @@ export function resolveLayer(host: AssistantHost, ref: unknown): LayerInfo {
   if (!s) throw new ToolError('Missing "layer".');
   const layers = host.getLayers();
   const found = layers.find((l) => l.id === s) ?? layers.find((l) => l.name === s) ?? layers.find((l) => normalizeText(l.name) === normalizeText(s));
-  if (!found) throw new ToolError(`Layer not found: "${s}". Available layers: ${layers.map((l) => `"${l.name}" (id ${l.id})`).join(', ') || 'none'}.`);
+  if (!found) {
+    // Con muchas capas, la lista no cabe: se remite a get_map_state
+    const list = layers.length <= 30 ? layers.map((l) => `"${l.name}" (id ${l.id})`).join(', ') || 'none' : `${layers.length} layers, see get_map_state`;
+    throw new ToolError(`Layer not found: "${s}". Available layers: ${list}.`);
+  }
+  return found;
+}
+
+/** Capa vectorial, grupo o capa de imagen por id o nombre (en ese orden de preferencia). */
+function resolveAnyLayer(host: AssistantHost, ref: unknown): { kind: 'layer' | 'group' | 'image'; id: string; name: string } {
+  const s = str(ref)?.trim();
+  if (!s) throw new ToolError('Missing "layer".');
+  const layers = host.getLayers().map((l) => ({ kind: 'layer' as const, id: l.id, name: l.name }));
+  const groups = host.getLayerGroups().map((g) => ({ kind: 'group' as const, id: g.id, name: g.name }));
+  const images = host.getRasterLayers().map((r) => ({ kind: 'image' as const, id: r.id, name: r.title }));
+  const all = [...layers, ...groups, ...images];
+  const found = all.find((x) => x.id === s) ?? all.find((x) => x.name === s) ?? all.find((x) => normalizeText(x.name) === normalizeText(s));
+  if (!found) throw new ToolError(`Layer, group or image layer not found: "${s}". Call get_map_state for the ids.`);
   return found;
 }
 
@@ -216,19 +239,41 @@ function geometrySummary(g: Geometry | null): Record<string, unknown> | null {
   return out;
 }
 
-function layerSummary(host: AssistantHost, l: LayerInfo): Record<string, unknown> {
+/** Resumen breve de una capa para `get_map_state` (los campos, como `nombre:tipo`, solo si caben). */
+function layerSummary(host: AssistantHost, l: LayerInfo, fields: boolean): Record<string, unknown> {
+  const o: Record<string, unknown> = { id: l.id, name: l.name, geometry: l.geometryKind, features: liveFeatures(host, l.id).length, visible: l.visible };
+  if (!l.editable) o['locked'] = true;
+  if (l.source.hasZ) o['has_z'] = true;
+  if (l.group) o['group'] = l.group;
+  if (fields) o['fields'] = l.fields.map((f) => `${f.name}:${f.type}`).join(', ');
+  return o;
+}
+
+/** Todo lo de una capa (`get_layer`). */
+function layerDetail(host: AssistantHost, l: LayerInfo): Record<string, unknown> {
+  const feats = liveFeatures(host, l.id);
+  const ext = extentOf(feats);
   return {
     id: l.id,
     name: l.name,
     geometry: l.geometryKind,
-    features: liveFeatures(host, l.id).length,
+    features: feats.length,
+    selected: host.getSelection().filter((r) => r.layerId === l.id).length,
     fields: l.fields.map((f) => ({ name: f.name, type: f.type })),
     visible: l.visible,
     editable: l.editable,
     has_z: l.source.hasZ,
     crs: l.source.crs,
+    format: l.source.format,
+    group: l.group ? (host.getLayerGroups().find((g) => g.id === l.group)?.name ?? l.group) : null,
+    extent: ext?.map((n) => round(n, 6)) ?? null,
   };
 }
+
+/** Tamaño máximo del resumen de capas de `get_map_state` (caracteres de JSON) antes de quitar los campos. */
+const MAP_STATE_BUDGET = 12000;
+/** Capas por llamada a `get_map_state` como mucho (con más, `layer_offset`). */
+const MAX_LAYERS = 150;
 
 function extentOf(features: ReadonlyArray<Readonly<EditorFeature>>): [number, number, number, number] | null {
   let b: [number, number, number, number] | null = null;
@@ -323,18 +368,29 @@ const tools: AssistantTool[] = [
   {
     spec: {
       name: 'get_map_state',
-      description: 'Lists the layers (id, name, geometry type, feature count, fields, visibility, editability, 3D, CRS), the active layer, the current selection per layer, the map view (extent in degrees and scale) and whether undo/redo are possible. Call it first to know what data there is.',
-      parameters: { type: 'object', properties: {} },
+      description: `Lists every vector layer (id, name, geometry type, feature count, visibility, locked, 3D, group id and, when they fit, its fields as "name:type"), the layer groups, the image layers (WMS/WMTS), the active layer, the current selection per layer, the map view (extent in degrees and scale) and whether undo/redo are possible. Call it first to know what data there is. If "fields_omitted" is true, call get_layer for the fields of a layer. With more than ${MAX_LAYERS} layers, use layer_offset to list the rest.`,
+      parameters: { type: 'object', properties: { layer_offset: { type: 'integer', minimum: 0, description: 'Skip this many vector layers (when "layers_total" is larger than the layers returned).' } } },
     },
-    run: (_a, { host }) => {
-      const layers = host.getLayers();
+    run: (a, { host }) => {
+      const all = host.getLayers();
+      const offset = Math.max(0, Math.floor(asNumber(a['layer_offset']) ?? 0));
+      const layers = all.slice(offset, offset + MAX_LAYERS);
       const sel = new Map<string, number>();
       for (const r of host.getSelection()) sel.set(r.layerId, (sel.get(r.layerId) ?? 0) + 1);
       const view = host.getViewExtent();
       const scale = host.getScale();
+      // Con muchas capas, los campos no caben: se piden con get_layer (si no, el resultado se cortaría y faltarían capas)
+      let summaries = layers.map((l) => layerSummary(host, l, true));
+      const fieldsOmitted = JSON.stringify(summaries).length > MAP_STATE_BUDGET;
+      if (fieldsOmitted) summaries = layers.map((l) => layerSummary(host, l, false));
       return {
         data: {
-          layers: layers.map((l) => layerSummary(host, l)),
+          layers: summaries,
+          layers_total: all.length,
+          ...(offset || all.length > offset + layers.length ? { layer_offset: offset } : {}),
+          ...(fieldsOmitted ? { fields_omitted: true } : {}),
+          groups: host.getLayerGroups().map((g) => ({ id: g.id, name: g.name, layers: g.layers.length })),
+          image_layers: host.getRasterLayers().map((r) => ({ id: r.id, title: r.title, kind: r.kind, visible: r.visible })),
           active_layer: host.getActiveLayerId(),
           selection: [...sel].map(([id, count]) => ({ layer: id, name: host.getLayer(id)?.name, count })),
           view: { extent: view?.map((n) => round(n, 6)) ?? null, scale: scale ? Math.round(scale) : null },
@@ -343,6 +399,17 @@ const tools: AssistantTool[] = [
         },
         summary: tr('core.ai.sum.layers', { count: layers.length }),
       };
+    },
+  },
+  {
+    spec: {
+      name: 'get_layer',
+      description: 'Everything about one vector layer: its fields with their types, feature and selected counts, visibility, editability, 3D, CRS, source format, group and extent in degrees.',
+      parameters: { type: 'object', properties: { layer: layerParam }, required: ['layer'] },
+    },
+    run: (a, { host }) => {
+      const layer = resolveLayer(host, a['layer']);
+      return { data: layerDetail(host, layer), summary: layer.name };
     },
   },
   {
@@ -576,12 +643,34 @@ const tools: AssistantTool[] = [
     },
   },
   {
-    spec: { name: 'set_layer_visibility', description: 'Shows or hides a layer.', parameters: { type: 'object', properties: { layer: layerParam, visible: { type: 'boolean' } }, required: ['layer', 'visible'] } },
+    spec: {
+      name: 'set_layer_visibility',
+      description: 'Shows or hides layers: vector layers, layer groups (all their layers) and image layers (WMS/WMTS), by id or name. Pass several in "layers" to change them in one call.',
+      parameters: {
+        type: 'object',
+        properties: {
+          layer: { type: 'string', description: 'Id or name of a vector layer, a group or an image layer.' },
+          layers: { type: 'array', items: { type: 'string' }, description: 'Several ids or names.' },
+          visible: { type: 'boolean' },
+        },
+        required: ['visible'],
+      },
+    },
     run: (a, { host }) => {
-      const layer = resolveLayer(host, a['layer']);
       const visible = bool(a['visible']);
-      host.setLayerVisible(layer.id, visible);
-      return { data: { layer: layer.name, visible }, summary: tr(visible ? 'core.ai.sum.shown' : 'core.ai.sum.hidden', { layer: layer.name }) };
+      const refs = [...(Array.isArray(a['layers']) ? (a['layers'] as unknown[]) : []), ...(a['layer'] !== undefined ? [a['layer']] : [])];
+      if (!refs.length) throw new ToolError('Missing "layer" or "layers".');
+      const targets = refs.map((ref) => resolveAnyLayer(host, ref));
+      for (const t of targets) {
+        if (t.kind === 'layer') host.setLayerVisible(t.id, visible);
+        else if (t.kind === 'group') host.setLayerGroupVisible(t.id, visible);
+        else host.setRasterVisible(t.id, visible);
+      }
+      const names = targets.map((t) => t.name);
+      return {
+        data: { changed: targets.map((t) => ({ kind: t.kind, id: t.id, name: t.name })), visible },
+        summary: names.length === 1 ? tr(visible ? 'core.ai.sum.shown' : 'core.ai.sum.hidden', { layer: names[0]! }) : tr(visible ? 'core.ai.sum.shownMany' : 'core.ai.sum.hiddenMany', { count: names.length }),
+      };
     },
   },
   {

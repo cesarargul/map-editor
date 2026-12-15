@@ -321,7 +321,7 @@ export class AssistantSession {
 }
 
 function clip(s: string): string {
-  return s.length > MAX_RESULT_CHARS ? `${s.slice(0, MAX_RESULT_CHARS)}… [truncated: ask for fewer features or fields]` : s;
+  return s.length > MAX_RESULT_CHARS ? `${s.slice(0, MAX_RESULT_CHARS)}… [truncated: the result is too long; ask for less, e.g. fewer features or fields, or use offsets]` : s;
 }
 
 function errorText(err: unknown): string {

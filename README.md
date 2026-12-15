@@ -616,7 +616,7 @@ The **Assistant** button (next to place search) opens a chat where you ask for o
 
 **Confirmation:** deleting features or a layer always asks first; other edits ask when they affect more features than the configured number (50 by default). The tool card shows what will change, with *Cancel* and *Apply*.
 
-What it can do: describe the map, read features and attributes, select by conditions on fields, area or length (new, add, remove, within the selection), select connected networks, set attributes (fixed values, measures, copies of other fields), add fields, delete features, create, show, hide and remove layers, zoom, list and run any tool of the processing toolbox with its options, undo and redo. It does not draw or reshape geometries yet.
+What it can do: describe the map, read features and attributes, select by conditions on fields, area or length (new, add, remove, within the selection), select connected networks, set attributes (fixed values, measures, copies of other fields), add fields, delete features, create and remove layers, show and hide layers, layer groups and WMS/WMTS layers (several at once), zoom, list and run any tool of the processing toolbox with its options, undo and redo. It does not draw or reshape geometries yet.
 
 While it works, a line at the end of the chat says what it is doing (thinking, writing, preparing or running a tool, waiting for your confirmation) with an animation and the time elapsed; long processes show a progress bar. With the panel collapsed the header shows the same, and with the panel closed the Assistant button pulses while it works and keeps a dot when it has finished.
 
