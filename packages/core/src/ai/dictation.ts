@@ -187,6 +187,27 @@ export async function runDictation(s: AssistantSettings, method: DictationMethod
   return { values: dictatedValues(target, given), heard: audio ? (typeof obj.heard === 'string' ? obj.heard.trim() : '') : text.trim() };
 }
 
+/**
+ * Pasa una grabación a texto (para escribir en el chat del asistente): con el modelo de transcripción
+ * del proveedor o, si el modelo entiende audio, pidiéndole la transcripción literal.
+ */
+export async function transcribeSpeech(s: AssistantSettings, method: 'transcribe' | 'audio', audio: Blob, ctx: DictationContext = {}): Promise<string> {
+  const locale = ctx.locale ?? getLocale();
+  const provider = createProvider(s, { proxy: ctx.proxy ?? null, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+  if (method === 'transcribe') {
+    if (!provider.transcribe) throw new ProviderError('No transcription');
+    return (await provider.transcribe(audio, { model: transcribeModelFor(s), language: locale.slice(0, 2), ...(ctx.signal ? { signal: ctx.signal } : {}) })).trim();
+  }
+  const conv = provider.createConversation({
+    model: s.model,
+    system: 'Transcribe the attached audio word for word, in the language spoken. Reply with the transcription only: no quotes, notes or answers to what is said.',
+    tools: [],
+    ...(ctx.modelInfo && ctx.modelInfo.id === s.model ? { modelInfo: ctx.modelInfo } : {}),
+  });
+  const turn = await conv.send({ kind: 'user', text: 'Transcribe this audio.', audio: { data: await audioToWav(audio), format: 'wav' } }, ctx.signal ? { signal: ctx.signal } : {});
+  return turn.text.trim();
+}
+
 /** Los valores dictados en el tipo de cada campo; se descartan los campos desconocidos, los vacíos y los que no cambian. */
 export function dictatedValues(target: DictationTarget, given: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};

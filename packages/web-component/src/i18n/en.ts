@@ -976,5 +976,11 @@ export const en: Record<keyof typeof es, Message> = {
   "assistant.dictation.disabled": "Microphone disabled: {reason}",
   "assistant.dictation.browserPrivacy": "Browser speech recognition may send your voice to Google or Apple servers and needs a connection.",
   "assistant.dictation.offlineHint": "Offline, recordings wait and are processed when the connection is back.",
+  "assistant.mic": "Dictate the message",
+  "assistant.mic.stop": "Stop dictating",
+  "assistant.mic.listening": "Listening… tap the microphone to finish",
+  "assistant.mic.recording": "Recording… {s} s · tap the microphone to finish",
+  "assistant.mic.working": "Transcribing…",
+  "assistant.mic.offline": "The assistant cannot take dictation without a connection.",
   // FIN
 };

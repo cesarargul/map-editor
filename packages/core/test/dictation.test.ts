@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { setLocale } from '../src/i18n.js';
-import { dictatedValues, fieldExamples, IndexedDbDictationQueue, MemoryDictationQueue, modelHearsAudio, planDictation, runDictation, type DictationTarget } from '../src/ai/dictation.js';
+import { dictatedValues, fieldExamples, IndexedDbDictationQueue, MemoryDictationQueue, modelHearsAudio, planDictation, runDictation, transcribeSpeech, type DictationTarget } from '../src/ai/dictation.js';
 import { AnthropicProvider } from '../src/ai/anthropic.js';
 import { OpenAiProvider } from '../src/ai/openai.js';
 import type { AssistantSettings } from '../src/ai/types.js';
@@ -102,6 +102,17 @@ describe('dictado de atributos', () => {
     expect((form.get('file') as File).name).toBe('dictado.webm');
     expect(new Headers(calls[0]!.init.headers).get('Content-Type')).toBeNull();
     expect(calls[1]!.url).toBe('https://api.openai.com/v1/chat/completions');
+  });
+
+  it('chat del asistente: la grabación se transcribe y no se llama al modelo', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ text: '  selecciona las parcelas grandes ' }), { headers: { 'Content-Type': 'application/json' } });
+    }) as unknown as typeof fetch;
+    const s = settings({ transcribeModel: 'whisper-1' });
+    expect(await transcribeSpeech(s, 'transcribe', new Blob(['x'], { type: 'audio/webm' }), { fetch: fetchImpl, locale: 'es' })).toBe('selecciona las parcelas grandes');
+    expect(urls).toEqual(['https://ai.test/v1/audio/transcriptions']);
   });
 
   it('audio al modelo: la grabación va como input_audio junto al texto', async () => {

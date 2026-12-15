@@ -634,6 +634,8 @@ Three ways to turn voice into values, chosen in *Settings → Voice dictation* (
 - **Provider transcription**: the recording is transcribed with the provider's speech-to-text model (`gpt-4o-mini-transcribe` for OpenAI; any model name for OpenAI-compatible APIs that offer `/audio/transcriptions`) and then interpreted by the chat model.
 - **Browser speech recognition**: the browser listens and shows the text live. It needs a connection and the browser may send the voice to Google or Apple servers.
 
+The assistant chat has a **microphone** next to *Send* that uses the same way: tap it, speak, and tap it again to finish. The text is written into the message box (after anything already typed) without sending it, so you can check it first; *Cancel* in the line above leaves the message as it was. Setting dictation to *Off* hides both microphones.
+
 Recordings stop after 60 s. When no way is available (for example Anthropic, which accepts neither audio nor transcription, in a browser without speech recognition) the button is shown greyed out and the settings say why. Without a connection, recordings made with the first two ways wait in the browser (IndexedDB) and are processed when the connection comes back; the form shows how many are pending and a message tells which fields were filled.
 
 ## On a phone

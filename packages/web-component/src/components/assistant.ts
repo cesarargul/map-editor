@@ -8,6 +8,7 @@ import {
   getPreset,
   planDictation,
   transcribeModelFor,
+  transcribeSpeech,
   t as coreT,
   isAssistantConfigured,
   PROVIDER_PRESETS,
@@ -22,6 +23,7 @@ import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t } from '../i18n/index.js';
+import { SpeechCapture } from './speech.js';
 
 /** Dónde se guarda la configuración en el navegador (fuera de la sesión autoguardada). */
 export const ASSISTANT_STORAGE_KEY = 'map-editor:assistant';
@@ -77,6 +79,8 @@ export class MeAssistant extends EditorConsumer {
     models: { state: true },
     modelsLoading: { state: true },
     modelsError: { state: true },
+    mic: { state: true },
+    micSeconds: { state: true },
   };
   declare open: boolean;
   /** Plegado (móvil): solo la cabecera. */
@@ -88,11 +92,18 @@ export class MeAssistant extends EditorConsumer {
   declare models: ModelInfo[] | null;
   declare modelsLoading: boolean;
   declare modelsError: string;
+  /** Dictado del mensaje: escuchando/grabando o transcribiendo. */
+  declare mic: 'idle' | 'listening' | 'working';
+  declare micSeconds: number;
 
   private stored: Stored = loadStored();
   private session: AssistantSession | null = null;
   private offSession: (() => void) | null = null;
   private modelsCtrl: AbortController | null = null;
+  private capture: SpeechCapture | null = null;
+  private micCtrl: AbortController | null = null;
+  /** Lo que había escrito antes de dictar (el dictado se añade detrás). */
+  private draftBase = '';
   /** Repinta cada segundo el tiempo transcurrido mientras trabaja. */
   private ticker: ReturnType<typeof setInterval> | null = null;
   private wasBusy = false;
@@ -396,6 +407,41 @@ export class MeAssistant extends EditorConsumer {
         height: 40px;
         justify-content: center;
       }
+      form.input button.mic.disabled {
+        opacity: 0.5;
+      }
+      form.input button.mic.on {
+        background: var(--me-deleted);
+        border-color: var(--me-deleted);
+        color: #fff;
+        animation: me-mic 1.2s ease-in-out infinite;
+      }
+      @keyframes me-mic {
+        50% {
+          box-shadow: 0 0 0 5px color-mix(in srgb, var(--me-deleted) 30%, transparent);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        form.input button.mic.on {
+          animation: none;
+        }
+      }
+      .mic-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px 0;
+        font-size: 13px;
+        color: var(--me-fg-muted);
+      }
+      .mic-line span {
+        flex: 1;
+        min-width: 0;
+      }
+      .mic-line button {
+        min-height: 0;
+        padding: 2px 8px;
+      }
       .settings {
         display: flex;
         flex-direction: column;
@@ -475,6 +521,8 @@ export class MeAssistant extends EditorConsumer {
     this.collapsed = false;
     this.view = isAssistantConfigured(this.stored.settings) ? 'chat' : 'settings';
     this.draft = '';
+    this.mic = 'idle';
+    this.micSeconds = 0;
     this.form = { ...this.stored.settings };
     this.models = null;
     this.modelsLoading = false;
@@ -487,6 +535,7 @@ export class MeAssistant extends EditorConsumer {
     this.offSession?.();
     this.offSession = null;
     this.modelsCtrl?.abort();
+    this.cancelMic();
     this.setTicker(false);
   }
 
@@ -619,6 +668,13 @@ export class MeAssistant extends EditorConsumer {
         ${entries.length ? entries.map((e) => this.renderEntry(e, session!)) : this.renderEmpty()}
         ${session?.activity ? this.renderActivity(session.activity, session.startedAt) : nothing}
       </div>
+      ${this.mic !== 'idle'
+        ? html`<div class="mic-line" role="status">
+            ${this.mic === 'working' ? html`<span class="spinner" aria-hidden="true" style="flex:none"></span>` : nothing}
+            <span>${this.mic === 'working' ? t('assistant.mic.working') : this.capture?.method === 'browser' ? t('assistant.mic.listening') : t('assistant.mic.recording', { s: this.micSeconds })}</span>
+            <button type="button" class="outline" @click=${() => this.cancelMic(true)}>${t('common.cancel')}</button>
+          </div>`
+        : nothing}
       <form class="input" @submit=${this.submit}>
         <textarea
           rows="1"
@@ -638,10 +694,130 @@ export class MeAssistant extends EditorConsumer {
             }
           }}
         ></textarea>
+        ${this.renderMic()}
         ${busy
           ? html`<button type="button" class="outline" title=${t('assistant.stop')} aria-label=${t('assistant.stop')} @click=${() => session?.stop()}>${icons.stop}</button>`
           : html`<button type="submit" class="primary" title=${t('assistant.send')} aria-label=${t('assistant.send')} ?disabled=${!this.draft.trim()}>${icons.send}</button>`}
       </form>`;
+  }
+
+  /** Micrófono junto a «Enviar»: dicta el mensaje (no lo envía, para poder revisarlo). */
+  private renderMic() {
+    const s = this.stored.settings;
+    if ((s.dictation ?? 'auto') === 'off') return nothing;
+    const plan = planDictation(s, detectDictationEnv(), this.stored.modelInfo);
+    const on = this.mic === 'listening';
+    const label = on ? t('assistant.mic.stop') : plan.method ? t('assistant.mic') : t('dictation.unavailable', { reason: coreT(plan.reason ?? '') });
+    return html`<button
+      type="button"
+      class="outline mic ${on ? 'on' : ''} ${plan.method ? '' : 'disabled'}"
+      title=${label}
+      aria-label=${on ? t('assistant.mic.stop') : t('assistant.mic')}
+      aria-pressed=${on}
+      ?disabled=${this.mic === 'working'}
+      @click=${() => this.toggleMic()}
+    >
+      ${icons.mic}
+    </button>`;
+  }
+
+  private toggleMic(): void {
+    if (this.mic === 'listening') {
+      this.capture?.finish();
+      return;
+    }
+    if (this.mic === 'working') return;
+    const s = this.stored.settings;
+    const plan = planDictation(s, detectDictationEnv(), this.stored.modelInfo);
+    if (!plan.method) {
+      this.editor?.message('warning', t('dictation.unavailable', { reason: coreT(plan.reason ?? '') }));
+      return;
+    }
+    if (plan.method !== 'browser' && navigator.onLine === false) {
+      this.editor?.message('warning', t('assistant.mic.offline'));
+      return;
+    }
+    const method = plan.method;
+    this.draftBase = this.draft.trimEnd();
+    this.micSeconds = 0;
+    const capture = new SpeechCapture(method, {
+      interim: (text) => this.setDraft(this.joinDraft(text)),
+      tick: (sec) => (this.micSeconds = sec),
+      text: (text) => {
+        this.capture = null;
+        this.mic = 'idle';
+        this.setDraft(this.joinDraft(text));
+        if (!text) this.editor?.message('warning', t('dictation.noSpeech'));
+        this.focusInput();
+      },
+      audio: (blob) => {
+        this.capture = null;
+        void this.transcribe(method === 'audio' ? 'audio' : 'transcribe', blob);
+      },
+      error: (message) => {
+        this.capture = null;
+        this.mic = 'idle';
+        this.setDraft(this.draftBase);
+        this.editor?.message('warning', message);
+      },
+    });
+    this.capture = capture;
+    this.mic = 'listening';
+    void capture.start().then((ok) => {
+      if (!ok && this.capture === capture) {
+        this.capture = null;
+        this.mic = 'idle';
+      }
+    });
+  }
+
+  private async transcribe(method: 'transcribe' | 'audio', blob: Blob): Promise<void> {
+    const ed = this.editor;
+    if (!ed) return;
+    this.mic = 'working';
+    const ctrl = new AbortController();
+    this.micCtrl = ctrl;
+    try {
+      const { settings, modelInfo } = this.stored;
+      const text = await transcribeSpeech(settings, method, blob, { proxy: ed.getWmsProxy().url, ...(modelInfo ? { modelInfo } : {}), signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      this.setDraft(this.joinDraft(text));
+      if (!text) ed.message('warning', t('dictation.noSpeech'));
+      this.focusInput();
+    } catch (err) {
+      if (ctrl.signal.aborted || (err as Error)?.name === 'AbortError') return;
+      ed.message('warning', err instanceof ProviderError && err.network ? t('assistant.mic.offline') : t('dictation.failed', { error: (err as Error)?.message ?? String(err) }));
+    } finally {
+      if (this.micCtrl === ctrl) {
+        this.micCtrl = null;
+        this.mic = 'idle';
+      }
+    }
+  }
+
+  /** Para el dictado sin escribir nada (`restore`: deja el mensaje como estaba antes de dictar). */
+  private cancelMic(restore = false): void {
+    const wasListening = this.mic === 'listening';
+    this.capture?.cancel();
+    this.capture = null;
+    this.micCtrl?.abort();
+    this.micCtrl = null;
+    if (restore && wasListening) this.setDraft(this.draftBase);
+    this.mic = 'idle';
+  }
+
+  private joinDraft(text: string): string {
+    return [this.draftBase, text.trim()].filter(Boolean).join(' ');
+  }
+
+  private setDraft(text: string): void {
+    this.draft = text;
+    void this.updateComplete.then(() => {
+      const ta = this.renderRoot.querySelector<HTMLTextAreaElement>('textarea');
+      if (!ta) return;
+      ta.style.height = 'auto';
+      ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`;
+    });
   }
 
   private renderEmpty() {

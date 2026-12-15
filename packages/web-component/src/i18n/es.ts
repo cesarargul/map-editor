@@ -975,5 +975,11 @@ export const es = {
   "assistant.dictation.disabled": "Micrófono deshabilitado: {reason}",
   "assistant.dictation.browserPrivacy": "El reconocimiento del navegador puede enviar la voz a los servidores de Google o Apple y necesita conexión.",
   "assistant.dictation.offlineHint": "Sin conexión, las grabaciones esperan y se procesan al recuperarla.",
+  "assistant.mic": "Dictar el mensaje",
+  "assistant.mic.stop": "Terminar de dictar",
+  "assistant.mic.listening": "Escuchando… toca el micrófono para terminar",
+  "assistant.mic.recording": "Grabando… {s} s · toca el micrófono para terminar",
+  "assistant.mic.working": "Transcribiendo…",
+  "assistant.mic.offline": "Sin conexión no se puede dictar al asistente.",
   // FIN
 } satisfies Messages;

@@ -188,6 +188,67 @@ test('Dictado: sin ningún camino el micrófono explica por qué', async ({ page
   await expect(panel.locator('#ai-mic-status')).toContainText('Micrófono disponible');
 });
 
+test('Asistente: el micrófono escribe el mensaje sin enviarlo (reconocimiento del navegador)', async ({ page }) => {
+  await page.addInitScript(fakeSpeech);
+  await page.addInitScript(() => ((window as unknown as { __speech: string }).__speech = 'selecciona los árboles sanos'));
+  const captured = await mockProvider(page, {});
+  await seed(page);
+  await page.locator('map-editor button.assistant-toggle').click();
+  const panel = page.locator('me-assistant');
+  const textarea = panel.locator('textarea');
+  await textarea.fill('Hola,');
+  await panel.getByRole('button', { name: 'Dictar el mensaje' }).click();
+  await expect(panel.locator('.mic-line')).toContainText('Escuchando');
+  // Se ve en vivo lo que se va reconociendo
+  await expect(textarea).toHaveValue('Hola, selecciona los árboles sanos');
+  await panel.getByRole('button', { name: 'Terminar de dictar' }).click();
+  await expect(panel.locator('.mic-line')).toHaveCount(0);
+  await expect(textarea).toHaveValue('Hola, selecciona los árboles sanos');
+  await expect(panel.getByRole('button', { name: 'Enviar' })).toBeEnabled();
+  expect(captured.chat).toHaveLength(0);
+
+  // Cancelar deja el mensaje como estaba
+  await panel.getByRole('button', { name: 'Dictar el mensaje' }).click();
+  await panel.locator('.mic-line').getByRole('button', { name: 'Cancelar' }).click();
+  await expect(textarea).toHaveValue('Hola, selecciona los árboles sanos');
+  await expect(panel.locator('.mic-line')).toHaveCount(0);
+});
+
+test('Asistente: el micrófono graba y transcribe con el proveedor', async ({ page }) => {
+  await page.addInitScript(fakeRecorder);
+  const captured = await mockProvider(page, {}, 'oculta la capa de árboles');
+  await seed(page, { transcribeModel: 'whisper-prueba' });
+  await page.locator('map-editor button.assistant-toggle').click();
+  const panel = page.locator('me-assistant');
+  await panel.getByRole('button', { name: 'Dictar el mensaje' }).click();
+  await expect(panel.locator('.mic-line')).toContainText('Grabando');
+  await panel.getByRole('button', { name: 'Terminar de dictar' }).click();
+  await expect(panel.locator('textarea')).toHaveValue('oculta la capa de árboles');
+  expect(captured.transcriptions).toHaveLength(1);
+  expect(captured.transcriptions[0]).toContain('whisper-prueba');
+  expect(captured.chat).toHaveLength(0);
+});
+
+test('Asistente: sin camino el micrófono avisa del motivo; desactivado, no aparece', async ({ page }) => {
+  await page.addInitScript(() => {
+    delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+  });
+  await seed(page);
+  await page.locator('map-editor button.assistant-toggle').click();
+  const panel = page.locator('me-assistant');
+  const mic = panel.locator('form.input button.mic');
+  await expect(mic).toHaveClass(/disabled/);
+  await mic.click();
+  await expect(page.locator('map-editor')).toContainText('Dictado no disponible');
+  // Dictado desactivado en la configuración: sin botón
+  await panel.getByRole('button', { name: 'Configurar la IA' }).click();
+  await panel.locator('#ai-dictation').selectOption('off');
+  await panel.getByRole('button', { name: 'Guardar' }).click();
+  await expect(panel.locator('textarea')).toBeVisible();
+  await expect(mic).toHaveCount(0);
+});
+
 test.describe('Dictado en el móvil', () => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
   test.use(pixel);
@@ -206,5 +267,24 @@ test.describe('Dictado en el móvil', () => {
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
     expect(await props(page)).toMatchObject({ especie: 'Pino', altura: 5 });
+  });
+
+  test('el micrófono del asistente cabe junto a Enviar', async ({ page }) => {
+    await page.addInitScript(fakeSpeech);
+    await page.addInitScript(() => ((window as unknown as { __speech: string }).__speech = 'muestra todas las capas'));
+    await mockProvider(page, {});
+    await seed(page);
+    await page.locator('map-editor button.assistant-toggle').tap();
+    const panel = page.locator('me-assistant');
+    const mic = panel.getByRole('button', { name: 'Dictar el mensaje' });
+    await mic.tap();
+    await panel.getByRole('button', { name: 'Terminar de dictar' }).tap();
+    await expect(panel.locator('textarea')).toHaveValue('muestra todas las capas');
+    const width = page.viewportSize()!.width;
+    for (const b of [await mic.boundingBox(), await panel.getByRole('button', { name: 'Enviar' }).boundingBox(), await panel.locator('textarea').boundingBox()]) {
+      expect(b!.x).toBeGreaterThanOrEqual(0);
+      expect(b!.x + b!.width).toBeLessThanOrEqual(width + 1);
+    }
+    expect((await panel.locator('textarea').boundingBox())!.width).toBeGreaterThan(150);
   });
 });

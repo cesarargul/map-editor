@@ -2,7 +2,6 @@ import { css, html, nothing } from 'lit';
 import {
   detectDictationEnv,
   fieldExamples,
-  getLocale,
   IndexedDbDictationQueue,
   MemoryDictationQueue,
   planDictation,
@@ -21,9 +20,7 @@ import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t } from '../i18n/index.js';
 import { ASSISTANT_SETTINGS_EVENT, loadAssistantSettings } from './assistant.js';
-
-/** Grabación como mucho (segundos): se para sola. */
-const MAX_SECONDS = 60;
+import { SpeechCapture } from './speech.js';
 
 /** Paso de deshacer de un dictado. */
 const undoLabel = () => coreT('core.dictation.undo');
@@ -153,18 +150,6 @@ export class DictationController extends EventTarget {
 
 type Phase = 'idle' | 'listening' | 'working' | 'done' | 'queued';
 
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
 /**
  * Botón «Dictar» del formulario de atributos: escucha (reconocimiento del navegador) o graba, pasa lo
  * dictado al modelo y rellena los campos. Muestra lo que está haciendo y permite deshacerlo.
@@ -188,12 +173,7 @@ export class MeDictation extends EditorConsumer {
   declare result: { fields: string[]; heard: string } | null;
 
   private method: DictationMethod | null = null;
-  private recognition: SpeechRecognitionLike | null = null;
-  private finalText = '';
-  private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
-  private cancelled = false;
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private capture: SpeechCapture | null = null;
   private ctrl: AbortController | null = null;
   private offController: (() => void) | null = null;
   /** Entidad del dictado en curso (la selección puede cambiar mientras tanto). */
@@ -385,112 +365,49 @@ export class MeDictation extends EditorConsumer {
       this.editor?.message('warning', t('dictation.unavailable', { reason: coreT(plan.reason ?? '') }));
       return;
     }
-    this.method = plan.method;
+    const method = plan.method;
+    this.method = method;
     this.ref = { ...ref };
     this.result = null;
     this.interim = '';
-    this.finalText = '';
-    this.cancelled = false;
-    if (plan.method === 'browser') this.listen();
-    else void this.record();
-  }
-
-  /** Reconocimiento de voz del navegador. */
-  private listen(): void {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.editor?.message('warning', t('dictation.needsNet'));
-      return;
-    }
-    const w = window as unknown as Record<string, new () => SpeechRecognitionLike>;
-    const Ctor = w['SpeechRecognition'] ?? w['webkitSpeechRecognition'];
-    if (!Ctor) return;
-    const rec = new Ctor();
-    rec.lang = speechLang();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.onresult = (e) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i]!;
-        if (r.isFinal) this.finalText += `${r[0].transcript} `;
-        else interim += r[0].transcript;
-      }
-      this.interim = `${this.finalText}${interim}`.trim();
-    };
-    rec.onerror = (e) => {
-      if (e.error === 'aborted') return;
-      this.cancelled = true;
-      this.phase = 'idle';
-      this.recognition = null;
-      const key = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'dictation.permission' : e.error === 'network' ? 'dictation.needsNet' : e.error === 'no-speech' ? 'dictation.noSpeech' : null;
-      this.editor?.message('warning', key ? t(key) : t('dictation.failed', { error: e.error }));
-    };
-    // Termina al pulsar «Terminar» o cuando el navegador deja de escuchar (silencio largo)
-    rec.onend = () => {
-      this.recognition = null;
-      if (this.cancelled || this.phase !== 'listening') return;
-      void this.process({ text: (this.finalText || this.interim).trim() });
-    };
-    this.recognition = rec;
-    this.phase = 'listening';
-    try {
-      rec.start();
-    } catch (err) {
-      this.phase = 'idle';
-      this.recognition = null;
-      this.editor?.message('warning', t('dictation.failed', { error: (err as Error)?.message ?? String(err) }));
-    }
-  }
-
-  /** Graba con el micrófono (para la transcripción del proveedor o el audio al modelo). */
-  private async record(): Promise<void> {
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      this.editor?.message('warning', t('dictation.permission'));
-      return;
-    }
-    const rec = new MediaRecorder(stream);
-    this.chunks = [];
-    rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
-    rec.onstop = () => {
-      stream.getTracks().forEach((tr) => tr.stop());
-      this.stopTimer();
-      this.recorder = null;
-      if (this.cancelled) return;
-      const blob = new Blob(this.chunks, { type: rec.mimeType || this.chunks[0]?.type || 'audio/webm' });
-      void this.process({ audio: blob });
-    };
-    this.recorder = rec;
     this.seconds = 0;
+    const capture = new SpeechCapture(method, {
+      interim: (text) => (this.interim = text),
+      tick: (s) => (this.seconds = s),
+      text: (text) => {
+        this.capture = null;
+        void this.process({ text });
+      },
+      audio: (blob) => {
+        this.capture = null;
+        void this.process({ audio: blob });
+      },
+      error: (message) => {
+        this.capture = null;
+        this.phase = 'idle';
+        this.editor?.message('warning', message);
+      },
+    });
+    this.capture = capture;
     this.phase = 'listening';
-    rec.start();
-    this.timer = setInterval(() => {
-      this.seconds++;
-      if (this.seconds >= MAX_SECONDS) this.finish();
-    }, 1000);
-  }
-
-  private stopTimer(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    void capture.start().then((ok) => {
+      if (!ok && this.capture === capture) {
+        this.capture = null;
+        this.phase = 'idle';
+      }
+    });
   }
 
   /** «Terminar»: deja de escuchar o grabar y procesa lo dictado. */
   private finish(): void {
-    if (this.recognition) this.recognition.stop();
-    else if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
+    this.capture?.finish();
   }
 
   private cancel(): void {
-    this.cancelled = true;
     this.ctrl?.abort();
     this.ctrl = null;
-    this.recognition?.abort();
-    this.recognition = null;
-    if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
-    this.stopTimer();
+    this.capture?.cancel();
+    this.capture = null;
     if (this.phase === 'listening' || this.phase === 'working') this.phase = 'idle';
   }
 
@@ -540,13 +457,4 @@ export class MeDictation extends EditorConsumer {
     this.result = null;
     this.fire('me-dictated', { ref: this.featureRef, fields: [] });
   }
-}
-
-/** Idioma del reconocimiento: el del navegador si coincide con el de la interfaz. */
-function speechLang(): string {
-  const ui = getLocale();
-  const nav = navigator.language || '';
-  const base = ui.slice(0, 2).toLowerCase();
-  if (nav.toLowerCase().startsWith(base)) return nav;
-  return base === 'es' ? 'es-ES' : base === 'en' ? 'en-US' : base;
 }
