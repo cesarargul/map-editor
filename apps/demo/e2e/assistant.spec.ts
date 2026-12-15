@@ -1,0 +1,208 @@
+import { devices, expect, test, type Page, type Route } from '@playwright/test';
+
+/**
+ * Asistente IA contra un proveedor simulado (compatible con OpenAI, en https://ai.test/v1): cada
+ * petición al chat recibe el siguiente turno de la lista, en streaming (SSE).
+ */
+
+/** `delay`: milisegundos que «piensa» el modelo antes de responder. */
+type Turn = { text?: string; tools?: Array<{ name: string; args: Record<string, unknown> }>; delay?: number };
+
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+
+async function mockProvider(page: Page, turns: Turn[]) {
+  const requests: Array<{ messages: Array<{ role: string; content: string | null }> }> = [];
+  await page.context().route('https://ai.test/v1/**', async (route: Route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (req.url().endsWith('/models')) return route.fulfill({ headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify({ data: [{ id: 'modelo-prueba', supported_parameters: ['tools'] }, { id: 'otro' }] }) });
+    requests.push(req.postDataJSON() as (typeof requests)[number]);
+    const turn = turns.shift() ?? { text: '¿Algo más?' };
+    if (turn.delay) await new Promise((r) => setTimeout(r, turn.delay));
+    const chunks: unknown[] = [];
+    if (turn.text) chunks.push({ choices: [{ delta: { content: turn.text } }] });
+    turn.tools?.forEach((t, i) => chunks.push({ choices: [{ delta: { tool_calls: [{ index: i, id: `call_${requests.length}_${i}`, function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }] }));
+    chunks.push({ choices: [{ delta: {}, finish_reason: turn.tools ? 'tool_calls' : 'stop' }] });
+    const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+    return route.fulfill({ headers: { ...cors, 'Content-Type': 'text/event-stream' }, body });
+  });
+  return requests;
+}
+
+/** Capa de prueba con tres parcelas (la tercera, grande). */
+async function seed(page: Page) {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    const layer = window.editor.createLayer('Parcelas', 'Polygon', { fields: [{ name: 'uso', type: 'string' }] });
+    const sq = (x: number, s: number) => ({ type: 'Polygon' as const, coordinates: [[[x, 40], [x + s, 40], [x + s, 40 + s], [x, 40 + s], [x, 40]]] });
+    window.editor.store.transact('prueba', (tx) => {
+      tx.add(layer.id, sq(-3.7, 0.0001), { uso: 'urbano' });
+      tx.add(layer.id, sq(-3.699, 0.0001), { uso: 'urbano' });
+      tx.add(layer.id, sq(-3.698, 0.001), { uso: 'rústico' });
+    });
+  });
+}
+
+/** Configura el proveedor simulado desde el diálogo del asistente. */
+async function configure(page: Page, tap = false) {
+  const click = (l: ReturnType<Page['locator']>) => (tap ? l.tap() : l.click());
+  await click(page.locator('map-editor button.assistant-toggle'));
+  const panel = page.locator('me-assistant');
+  await expect(panel.locator('#ai-provider')).toBeVisible();
+  await panel.locator('#ai-provider').selectOption('custom');
+  await panel.locator('#ai-url').fill('https://ai.test/v1');
+  await panel.locator('#ai-key').fill('clave-secreta');
+  await click(panel.getByRole('button', { name: 'Ver modelos' }));
+  await panel.locator('select#ai-model').selectOption('modelo-prueba');
+  await click(panel.getByRole('button', { name: 'Guardar' }));
+  await expect(panel.locator('textarea')).toBeVisible();
+  // La clave se guarda en este navegador
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('map-editor:assistant')!).settings)).toMatchObject({ provider: 'custom', model: 'modelo-prueba', apiKey: 'clave-secreta' });
+}
+
+test('Asistente: configura un proveedor, ejecuta herramientas y responde', async ({ page }) => {
+  const requests = await mockProvider(page, [
+    { tools: [{ name: 'get_map_state', args: {} }] },
+    { text: 'Selecciono las grandes.', tools: [{ name: 'select_features', args: { layer: 'Parcelas', where: [{ field: '$area', op: '>', value: '5000' }] } }] },
+    { text: 'He seleccionado 1 parcela.' },
+  ]);
+  await seed(page);
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  await panel.locator('textarea').fill('Selecciona las parcelas de más de media hectárea');
+  await panel.locator('textarea').press('Enter');
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('He seleccionado 1 parcela.');
+  await expect(panel.locator('.tool.done')).toHaveCount(2);
+  await expect(panel.locator('.tool[data-tool=select_features] .summary')).toContainText('1 seleccionada');
+  expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(1);
+  // El modelo recibe el resultado de cada herramienta y su clave
+  expect(requests).toHaveLength(3);
+  const toolMsg = requests[1]!.messages.find((m) => m.role === 'tool')!;
+  expect(JSON.parse(toolMsg.content!).layers[0].name).toBe('Parcelas');
+  expect(requests[0]!.messages[0]!.role).toBe('system');
+
+  // Cerrar y abrir conserva la conversación
+  await panel.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(panel).toBeHidden();
+  await page.locator('map-editor button.assistant-toggle').click();
+  await expect(panel.locator('.msg.user')).toHaveText('Selecciona las parcelas de más de media hectárea');
+  // Conversación nueva
+  await panel.getByRole('button', { name: 'Conversación nueva' }).click();
+  await expect(panel.locator('.msg')).toHaveCount(0);
+});
+
+test('Asistente: los borrados piden confirmación y se deshacen', async ({ page }) => {
+  await mockProvider(page, [
+    { tools: [{ name: 'delete_features', args: { layer: 'Parcelas', where: [{ field: 'uso', op: '=', value: 'urbano' }] } }] },
+    { text: 'Cancelado, no borro nada.' },
+    { tools: [{ name: 'delete_features', args: { layer: 'Parcelas', where: [{ field: 'uso', op: '=', value: 'urbano' }] } }] },
+    { text: 'Borradas.' },
+  ]);
+  await seed(page);
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  const count = () => page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers()[0]!.id).filter((f) => f.status !== 'deleted').length);
+  await panel.locator('textarea').fill('Borra las urbanas');
+  await panel.getByRole('button', { name: 'Enviar' }).click();
+  await expect(panel.locator('.tool.pending')).toContainText('Va a borrar 2 entidades de «Parcelas»');
+  await panel.locator('.tool.pending').getByRole('button', { name: 'Cancelar' }).click();
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Cancelado, no borro nada.');
+  expect(await count()).toBe(3);
+
+  await panel.locator('textarea').fill('Sí, bórralas');
+  await panel.getByRole('button', { name: 'Enviar' }).click();
+  await panel.locator('.tool.pending').getByRole('button', { name: 'Aplicar' }).click();
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Borradas.');
+  expect(await count()).toBe(1);
+  await page.evaluate(() => window.editor.undo());
+  expect(await count()).toBe(3);
+});
+
+test.describe('móvil', () => {
+  const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
+  test.use(pixel);
+
+  test('Asistente: hoja inferior plegable que cabe en la pantalla', async ({ page }) => {
+    await mockProvider(page, [{ text: 'Hola, ¿qué hago?' }, { text: 'Hecho.', delay: 2500 }]);
+    await seed(page);
+    const vp = page.viewportSize()!;
+    // El botón queda a la izquierda del buscador, sin taparlo ni a los botones del mapa ni a la barra
+    const btn = (await page.locator('map-editor button.assistant-toggle').boundingBox())!;
+    const search = (await page.locator('map-editor me-search').boundingBox())!;
+    const buttons = (await page.locator('map-editor .map-buttons').boundingBox())!;
+    const toolbar = (await page.locator('map-editor me-toolbar').boundingBox())!;
+    expect(btn.x + btn.width).toBeLessThanOrEqual(search.x);
+    expect(Math.abs(btn.y - search.y)).toBeLessThan(2);
+    expect(buttons.y).toBeGreaterThanOrEqual(btn.y + btn.height);
+    expect(btn.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
+
+    await configure(page, true);
+    const panel = page.locator('me-assistant');
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+    await panel.locator('textarea').fill('hola');
+    await panel.getByRole('button', { name: 'Enviar' }).tap();
+    await expect(panel.locator('.msg.assistant')).toHaveText('Hola, ¿qué hago?');
+    const send = (await panel.getByRole('button', { name: 'Enviar' }).boundingBox())!;
+    expect(send.x + send.width).toBeLessThanOrEqual(vp.width);
+
+    // Plegar deja solo la cabecera; desplegar la recupera
+    await panel.getByRole('button', { name: 'Plegar' }).tap();
+    await expect(panel.locator('textarea')).toBeHidden();
+    expect((await panel.boundingBox())!.height).toBeLessThan(80);
+    await panel.getByRole('button', { name: 'Desplegar' }).tap();
+    await expect(panel.locator('textarea')).toBeVisible();
+    await expect(panel.locator('.msg.assistant')).toHaveText('Hola, ¿qué hago?');
+
+    // Plegado mientras trabaja: la cabecera dice qué hace y, al terminar, vuelve el modelo
+    await panel.locator('textarea').fill('otra');
+    await panel.getByRole('button', { name: 'Enviar' }).tap();
+    await panel.getByRole('button', { name: 'Plegar' }).tap();
+    await expect(panel.locator('header .model.busy')).toHaveText('· Pensando…');
+    const head = (await panel.locator('header').boundingBox())!;
+    expect(head.x + head.width).toBeLessThanOrEqual(vp.width);
+    await expect(panel.locator('header .model')).toHaveText('· modelo-prueba', { timeout: 10000 });
+  });
+});
+
+test('Asistente: indica lo que hace mientras trabaja y avisa en el botón al terminar con el panel cerrado', async ({ page }) => {
+  await mockProvider(page, [
+    { text: 'Miro el mapa.', tools: [{ name: 'get_map_state', args: {} }], delay: 1500 },
+    { text: 'Hay una capa.', delay: 4000 },
+    { text: 'Ya está.', delay: 1500 },
+  ]);
+  await seed(page);
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  const toggle = page.locator('map-editor button.assistant-toggle');
+  await panel.locator('textarea').fill('¿Qué hay en el mapa?');
+  await panel.locator('textarea').press('Enter');
+  // Mientras espera al modelo: animación y fase, siempre visibles
+  await expect(panel.locator('.activity')).toContainText('Pensando…');
+  await expect(panel.locator('.activity .dots i')).toHaveCount(3);
+  await expect(panel.locator('header .icon-wrap.busy')).toHaveCount(1);
+  // Con el panel cerrado, el botón late mientras trabaja
+  await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
+  await expect(toggle.locator('.badge.busy')).toBeVisible();
+  await toggle.click();
+  // Tras la herramienta, vuelve a pensar; pasados unos segundos se ve el tiempo transcurrido
+  await expect(panel.locator('.tool.done')).toHaveCount(1);
+  await expect(panel.locator('.activity')).toContainText('Pensando…');
+  await expect(panel.locator('.activity .elapsed')).toContainText(/\d+ s/);
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Hay una capa.');
+  await expect(panel.locator('.activity')).toHaveCount(0);
+  await expect(panel.locator('header .icon-wrap.busy')).toHaveCount(0);
+  // Termina con el panel cerrado: aviso fijo en el botón hasta abrirlo
+  await panel.locator('textarea').fill('Gracias');
+  await panel.locator('textarea').press('Enter');
+  await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
+  await expect(toggle.locator('.badge:not(.busy)')).toBeVisible({ timeout: 10000 });
+  await expect(toggle).toHaveAttribute('title', 'El asistente ha terminado');
+  await toggle.click();
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Ya está.');
+  await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
+  await expect(toggle.locator('.badge')).toHaveCount(0);
+});

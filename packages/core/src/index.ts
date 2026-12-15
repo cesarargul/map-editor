@@ -241,3 +241,8 @@ export { computeStats, type StatId } from './processing/stats.js';
 export { PREDICATES, type Predicate, type Family } from './processing/geom.js';
 export { DEFAULT_GPS_SETTINGS, accuracyCircle, averageFixes, fixPosition, normalizeGpsSettings, shouldRecord, toGpsFix, type GpsFix, type GpsSettings, type GpsState, type GpsStatus } from './gps/gps.js';
 export { DEFAULT_PHOTO_SETTINGS, PHOTO_MIN_QUALITY, PHOTO_SIZES, normalizePhotoSettings, type PhotoFormat, type PhotoSettings, IMAGE_EXTENSIONS, IndexedDbPhotoStorage, MemoryPhotoStorage, PHOTO_DIR, PHOTO_FIELD, PHOTO_MAX_SIZE, exportPhotoPath, formatPhotoList, isImageFile, newPhotoName, parsePhotoList, photoName, preparePhoto, type PhotoStorage } from './photos/photos.js';
+export { AssistantSession, assistantSystemPrompt, toolLabel, type AssistantActivity, type AssistantSessionOptions, type ChatEntry, type ToolStatus } from './ai/session.js';
+export { ASSISTANT_TOOLS, getAssistantTool, resolveLayer, ToolError, type AssistantHost, type AssistantTool, type ToolContext as AssistantToolContext, type ToolOutcome } from './ai/tools.js';
+export { assistantHost } from './ai/host.js';
+export { DEFAULT_CONFIRM_ABOVE, PROVIDER_PRESETS, createProvider, defaultAssistantSettings, getPreset, isAssistantConfigured, type ProviderPreset } from './ai/providers.js';
+export { ProviderError, type AssistantSettings, type AssistantTurn, type ChatProvider, type Conversation, type JsonSchema, type ModelInfo, type ProviderKind, type SendOptions, type StopReason, type ToolCall, type ToolResult, type ToolSpec, type TurnInput } from './ai/types.js';

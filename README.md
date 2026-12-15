@@ -37,6 +37,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Field capture with the phone's GPS:** your location on the map with its accuracy, points and vertices at your position (optionally averaged), lines and polygons recorded as you walk, and a quick attribute form.
 - **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
 - **Service catalogue:** a search box for thousands of public WMS and WMTS layers (Spanish SDI directory and others).
+- **AI assistant:** ask in plain language and it queries, selects, edits attributes, adds fields, runs the processing tools, manages layers and undoes, with the AI provider and model of your choice (Anthropic, OpenAI, Gemini, OpenRouter, OpenCode Zen, Ollama, LM Studio or any OpenAI-compatible API) and your own key.
 - **Mobile friendly:** touch-sized handles, on-screen buttons instead of keyboard shortcuts, collapsible panels.
 - **Languages:** English and Spanish, following the browser language by default.
 
@@ -66,7 +67,7 @@ npm i @map-editor/web-component maplibre-gl
 
 | | |
 |---|---|
-| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d gps scale`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
+| **Attributes** | `basemap`, `center` (`"lon,lat"`), `zoom`, `storage-key`, `no-autosave`, `osm-tile-url`, `glyphs` (optional glyph server for labels), `sql-wasm-url`, `gdal-path`, `worker-url`, `ui` (visible parts: `toolbar layers attributes table basemaps status search view3d gps scale assistant`), `theme` (`light` \| `dark`), `lang` (`en`, `es`), `layer-order` (`geometry` \| `load`), `search-sources` (`cartociudad ngbe nominatim`), `terrain-url`, `terrain-encoding` (`terrarium` \| `mapbox`), `wms-proxy`, `wms-proxy-mode` (`auto` \| `always` \| `never`), `catalog-url` |
 | **Properties** | `snapping`, `basemaps`, `validation`, `editor` (read only), `whenReady` (promise), `loadFiles(files)` |
 | **Events** | `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message` |
 
@@ -607,6 +608,22 @@ Results are written to a **new layer** (in the CRS of the input layer, keeping Z
 
 From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: { layer: pipes.id, selectedOnly: true }, PREFIX: 'b_' }, { signal, onProgress, name })` takes the QGIS parameter names (layers as ids, extents as `'view'`, a layer id or `[west, south, east, north]`) and returns the created layers, the new selection count or the report (or `null` if it was cancelled or could not run). `ALGORITHMS` lists every tool with its parameters, so a custom interface can build its own forms; the functions behind them work without a map on plain feature lists (`processing.joinByLocation`, `processing.createGrid`, `intersectLayers`…).
 
+## AI assistant
+
+The **Assistant** button (next to place search) opens a chat where you ask for operations in plain language, for example *"select the parcels larger than 1 ha"*, *"fill the `use` field with 'urban' in the selected ones"* or *"buffer the pipes 5 m"*. The assistant reads the layers, fields and selection, and acts through the same operations as the interface; every change is one undo step (and it can undo itself).
+
+**Settings** (gear button): choose the provider, the API key and the model. Supported providers: Anthropic (Claude), OpenAI, Google Gemini, OpenRouter, OpenCode Zen, Ollama and LM Studio (local, no key) and any OpenAI-compatible API (custom URL). *See models* lists the models of the provider so you can pick any of them; models that cannot use tools are flagged, since the assistant needs them. The key is stored only in this browser (`localStorage`) and sent only to the chosen provider; *Forget key* removes it.
+
+**Confirmation:** deleting features or a layer always asks first; other edits ask when they affect more features than the configured number (50 by default). The tool card shows what will change, with *Cancel* and *Apply*.
+
+What it can do: describe the map, read features and attributes, select by conditions on fields, area or length (new, add, remove, within the selection), select connected networks, set attributes (fixed values, measures, copies of other fields), add fields, delete features, create and remove layers, show and hide layers, layer groups and WMS/WMTS layers (several at once), zoom, list and run any tool of the processing toolbox with its options, undo and redo. It does not draw or reshape geometries yet.
+
+While it works, a line at the end of the chat says what it is doing (thinking, writing, preparing or running a tool, waiting for your confirmation) with an animation and the time elapsed; long processes show a progress bar. With the panel collapsed the header shows the same, and with the panel closed the Assistant button pulses while it works and keeps a dot when it has finished.
+
+The conversation lasts while the page is open; *New chat* clears it, and *Stop* interrupts the current answer. When a provider does not allow browser requests (CORS), the request is retried through the CORS proxy (`wms-proxy`), which must allow the provider host. The assistant can be hidden by leaving `assistant` out of `ui`.
+
+From code, `AssistantSession`, `createProvider` and `assistantHost(editor)` build the same chat for your own interface.
+
 ## On a phone
 
 - Tapping adds vertices. While drawing, a bar shows **Finish**, **Remove vertex** and **Cancel** (instead of double-click, Enter, Backspace and Esc), and the **90°** button for orthogonal drawing (instead of Shift).
@@ -615,6 +632,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 - Handles are larger and snapping and selection tolerances are doubled on touch screens.
 - On narrow screens the layers panel starts collapsed and the attributes of the selected feature open in a collapsible bottom sheet.
 - With the GPS on, points and vertices can be taken at your position and lines recorded while walking (see [Field capture](#field-capture-gps)).
+- The AI assistant opens as a bottom sheet that can be collapsed to its header to see the map.
 
 ## Keyboard shortcuts
 

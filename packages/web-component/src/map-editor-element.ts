@@ -37,7 +37,7 @@ interface Toast {
 /** Tiempo mínimo que se muestra el aviso de ocupado (ms). */
 const MIN_BUSY_MS = 450;
 
-const ALL_UI = ['toolbar', 'layers', 'attributes', 'table', 'basemaps', 'status', 'search', 'view3d', 'gps', 'scale'] as const;
+const ALL_UI = ['toolbar', 'layers', 'attributes', 'table', 'basemaps', 'status', 'search', 'view3d', 'gps', 'scale', 'assistant'] as const;
 type UiPart = (typeof ALL_UI)[number];
 
 /**
@@ -89,6 +89,10 @@ export class MapEditorElement extends LitElement {
     geometryOpen: { state: true },
     selectionOpen: { state: true },
     searchOpen: { state: true },
+    assistantOpen: { state: true },
+    assistantCollapsed: { state: true },
+    assistantBusy: { state: true },
+    assistantUnread: { state: true },
     issuesCollapsed: { state: true },
     busyLabel: { state: true },
     featureInfo: { state: true },
@@ -119,6 +123,7 @@ export class MapEditorElement extends LitElement {
   declare terrainUrl: string;
   /** Codificación de esas teselas: `terrarium` (por defecto) o `mapbox`. */
   declare terrainEncoding: '' | 'terrarium' | 'mapbox';
+  /** Partes visibles de la interfaz, separadas por espacios (`toolbar layers attributes table basemaps status search view3d gps scale assistant`); sin valor, todas. */
   declare ui: string;
   /** Idioma de la interfaz (`es`, `en`…). Sin valor, el del navegador (o inglés si no hay traducción). */
   declare lang: string;
@@ -139,6 +144,14 @@ export class MapEditorElement extends LitElement {
   declare selectionOpen: boolean;
   /** Buscador de lugares abierto. */
   declare searchOpen: boolean;
+  /** Asistente IA abierto (la conversación se conserva al cerrarlo). */
+  declare assistantOpen: boolean;
+  /** Asistente plegado (móvil): solo su cabecera. */
+  declare assistantCollapsed: boolean;
+  /** El asistente trabaja (su botón late con el panel cerrado). */
+  declare assistantBusy: boolean;
+  /** Ha terminado con el panel cerrado: aviso en el botón hasta abrirlo. */
+  declare assistantUnread: boolean;
   declare tableOpen: boolean;
   declare panelOpen: boolean;
   /** Pantalla estrecha (móvil): los paneles se muestran como hoja inferior. */
@@ -294,6 +307,51 @@ export class MapEditorElement extends LitElement {
         max-height: calc(100% - 20px);
         display: flex;
         flex-direction: column;
+        /* Por encima de los paneles y avisos: lo ha abierto el usuario */
+        z-index: 26;
+      }
+      /* Asistente IA: el botón junto al buscador; el panel, donde el menú «Geometría» */
+      .assistant-toggle {
+        position: absolute;
+        top: 10px;
+        left: 112px;
+        z-index: 4;
+        width: 40px;
+        height: 40px;
+        justify-content: center;
+        background: var(--me-bg);
+      }
+      .assistant-toggle .badge {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--me-new);
+        box-shadow: 0 0 0 2px var(--me-bg);
+      }
+      .assistant-toggle .badge.busy {
+        background: var(--me-primary);
+        animation: me-badge 1.4s ease-in-out infinite;
+      }
+      @keyframes me-badge {
+        50% {
+          transform: scale(0.6);
+          opacity: 0.5;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .assistant-toggle .badge.busy {
+          animation-duration: 3.6s;
+        }
+      }
+      .assistant {
+        position: absolute;
+        top: 10px;
+        left: 64px;
+        width: min(400px, calc(100% - 140px));
+        height: min(600px, calc(100% - 90px));
         /* Por encima de los paneles y avisos: lo ha abierto el usuario */
         z-index: 26;
       }
@@ -536,6 +594,25 @@ export class MapEditorElement extends LitElement {
         .map-buttons {
           top: 212px;
         }
+        /* A la izquierda del buscador: no mueve los botones del mapa (que no deben tapar las hojas inferiores) */
+        .assistant-toggle {
+          top: 160px;
+          left: auto;
+          right: 58px;
+        }
+        /* Hoja inferior (como los paneles); plegada, solo la cabecera */
+        .assistant {
+          top: auto;
+          left: 10px;
+          right: 10px;
+          bottom: 56px;
+          width: auto;
+          height: 55%;
+          z-index: 27;
+        }
+        .assistant[collapsed] {
+          height: auto;
+        }
         .search[open] {
           top: 62px;
           left: 10px;
@@ -586,6 +663,10 @@ export class MapEditorElement extends LitElement {
     this.terrainUrl = '';
     this.terrainEncoding = '';
     this.searchOpen = false;
+    this.assistantOpen = false;
+    this.assistantCollapsed = false;
+    this.assistantBusy = false;
+    this.assistantUnread = false;
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
     this.validation = undefined;
@@ -824,6 +905,18 @@ export class MapEditorElement extends LitElement {
     }
   }
 
+  /** Abre o cierra el asistente IA (ocupa el sitio del menú «Geometría» y del buscador). */
+  toggleAssistant(open = !this.assistantOpen): void {
+    this.assistantOpen = open;
+    if (!open) {
+      void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('.assistant-toggle')?.focus());
+      return;
+    }
+    this.assistantCollapsed = false;
+    this.assistantUnread = false;
+    this.geometryOpen = this.selectionOpen = this.searchOpen = false;
+  }
+
   /** Abre o cierra el panel de validación (ocupa la zona inferior, en lugar de las tablas). */
   toggleIssues(open = !this.issuesOpen): void {
     this.issuesOpen = open;
@@ -876,11 +969,11 @@ export class MapEditorElement extends LitElement {
                     @me-toggle-geometry-menu=${() => {
                       this.geometryOpen = !this.geometryOpen;
                       // Los menús y el buscador ocupan el mismo sitio
-                      if (this.geometryOpen) this.searchOpen = this.selectionOpen = false;
+                      if (this.geometryOpen) this.searchOpen = this.selectionOpen = this.assistantOpen = false;
                     }}
                     @me-toggle-selection-menu=${() => {
                       this.selectionOpen = !this.selectionOpen;
-                      if (this.selectionOpen) this.searchOpen = this.geometryOpen = false;
+                      if (this.selectionOpen) this.searchOpen = this.geometryOpen = this.assistantOpen = false;
                     }}
                   ></me-toolbar>`
                 : nothing}
@@ -913,9 +1006,34 @@ export class MapEditorElement extends LitElement {
                     .open=${this.searchOpen}
                     @me-toggle-search=${(e: CustomEvent<{ open: boolean }>) => {
                       this.searchOpen = e.detail.open;
-                      if (this.searchOpen) this.geometryOpen = this.selectionOpen = false;
+                      if (this.searchOpen) this.geometryOpen = this.selectionOpen = this.assistantOpen = false;
                     }}
                   ></me-search>`
+                : nothing}
+              ${this.has('assistant')
+                ? html`${this.assistantOpen
+                      ? nothing
+                      : html`<button
+                          class="panel icon assistant-toggle"
+                          title=${this.assistantBusy ? t('assistant.working') : this.assistantUnread ? t('assistant.unread') : t('assistant.button')}
+                          aria-label=${this.assistantBusy ? `${t('assistant.button')}: ${t('assistant.working')}` : this.assistantUnread ? `${t('assistant.button')}: ${t('assistant.unread')}` : t('assistant.button')}
+                          aria-expanded="false"
+                          @click=${() => this.toggleAssistant(true)}
+                        >
+                          ${icons.assistant}${this.assistantBusy ? html`<span class="badge busy"></span>` : this.assistantUnread ? html`<span class="badge"></span>` : nothing}
+                        </button>`}
+                    <me-assistant
+                      class="assistant panel"
+                      .editor=${ed}
+                      .open=${this.assistantOpen}
+                      .collapsed=${this.narrow && this.assistantCollapsed}
+                      @me-close-assistant=${() => this.toggleAssistant(false)}
+                      @me-assistant-busy=${(e: CustomEvent<{ busy: boolean }>) => {
+                        this.assistantBusy = e.detail.busy;
+                        if (!e.detail.busy && !this.assistantOpen) this.assistantUnread = true;
+                      }}
+                      @me-toggle-assistant-collapsed=${() => this.narrow && (this.assistantCollapsed = !this.assistantCollapsed)}
+                    ></me-assistant>`
                 : nothing}
               ${this.featureInfo?.lngLat ? html`<me-feature-info class="info-panel panel" .editor=${ed} .info=${this.featureInfo}></me-feature-info>` : nothing}
               <div class="bottom-left">

@@ -1,0 +1,196 @@
+import { httpError } from './fetch.js';
+import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type ModelInfo, type SendOptions, type StopReason, type ToolCall, type ToolSpec, type TurnInput } from './types.js';
+
+/**
+ * Proveedor con la API de chat de OpenAI (`/chat/completions`), que siguen OpenAI, Gemini,
+ * OpenRouter, OpenCode Zen, Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
+ */
+
+interface OaMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
+  tool_call_id?: string;
+}
+
+interface OaModel {
+  id: string;
+  name?: string;
+  /** OpenRouter: parámetros que admite el modelo (`tools`…). */
+  supported_parameters?: string[];
+  /** OpenRouter: modalidades de entrada. */
+  architecture?: { input_modalities?: string[] };
+  top_provider?: { max_completion_tokens?: number | null };
+}
+
+export interface OpenAiOptions {
+  baseUrl: string;
+  apiKey: string;
+  fetch: typeof fetch;
+}
+
+export class OpenAiProvider implements ChatProvider {
+  constructor(private readonly opts: OpenAiOptions) {}
+
+  private url(path: string): string {
+    return `${this.opts.baseUrl.replace(/\/+$/, '')}${path}`;
+  }
+
+  headers(): Record<string, string> {
+    return { 'Content-Type': 'application/json', ...(this.opts.apiKey ? { Authorization: `Bearer ${this.opts.apiKey}` } : {}) };
+  }
+
+  async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
+    const res = await this.opts.fetch(this.url('/models'), { headers: this.headers(), ...(signal ? { signal } : {}) });
+    if (!res.ok) throw await httpError(res);
+    const body = (await res.json()) as { data?: OaModel[]; models?: OaModel[] };
+    const list = body.data ?? body.models ?? [];
+    return list
+      .filter((m) => m && typeof m.id === 'string')
+      .map((m) => {
+        const info: ModelInfo = { id: m.id };
+        if (m.name && m.name !== m.id) info.name = m.name;
+        if (m.supported_parameters) info.tools = m.supported_parameters.includes('tools');
+        if (m.architecture?.input_modalities) info.images = m.architecture.input_modalities.includes('image');
+        if (m.top_provider?.max_completion_tokens) info.maxOutput = m.top_provider.max_completion_tokens;
+        return info;
+      })
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  createConversation(opts: { model: string; system: string; tools: ToolSpec[] }): Conversation {
+    return new OpenAiConversation(this, this.opts.fetch, this.url('/chat/completions'), opts.model, opts.system, opts.tools);
+  }
+}
+
+class OpenAiConversation implements Conversation {
+  private readonly messages: OaMessage[];
+
+  constructor(
+    private readonly provider: OpenAiProvider,
+    private readonly fetchImpl: typeof fetch,
+    private readonly endpoint: string,
+    private readonly model: string,
+    system: string,
+    private readonly tools: ToolSpec[],
+  ) {
+    this.messages = [{ role: 'system', content: system }];
+  }
+
+  async send(input: TurnInput, opts: SendOptions = {}): Promise<AssistantTurn> {
+    const added: OaMessage[] = (input.results ?? []).map((r) => ({ role: 'tool' as const, tool_call_id: r.id, content: r.isError ? `ERROR: ${r.content}` : r.content }));
+    if (input.kind === 'user') added.push({ role: 'user', content: input.text });
+    const body = {
+      model: this.model,
+      stream: true,
+      messages: [...this.messages, ...added],
+      ...(this.tools.length ? { tools: this.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
+    };
+    const res = await this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), Accept: 'text/event-stream' }, body: JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) });
+    if (!res.ok) throw await httpError(res);
+    const turn = (res.headers.get('Content-Type') ?? '').includes('text/event-stream') || !res.headers.get('Content-Type') ? await readStream(res, opts.onText, opts.onToolCall) : readJson((await res.json()) as ChatCompletion, opts.onText);
+    // Solo se guarda el turno si ha ido bien (si falla, el usuario puede repetir el mensaje)
+    this.messages.push(...added, {
+      role: 'assistant',
+      content: turn.text || null,
+      ...(turn.toolCalls.length ? { tool_calls: turn.toolCalls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.args) } })) } : {}),
+    });
+    return turn;
+  }
+}
+
+interface ChatCompletion {
+  choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
+}
+
+interface StreamChunk {
+  choices?: Array<{ delta?: { content?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
+  error?: { message?: string };
+}
+
+const stopOf = (finish: string | null | undefined, calls: number): StopReason =>
+  calls ? 'tool' : finish === 'length' ? 'max-tokens' : finish === 'content_filter' ? 'refusal' : finish === 'stop' || !finish ? 'end' : finish === 'tool_calls' ? 'tool' : 'other';
+
+let callSeq = 0;
+
+/** Argumentos de una llamada: JSON (vacío = sin argumentos). */
+function parseArgs(raw: string): Record<string, unknown> {
+  if (!raw.trim()) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : { value: v };
+  } catch {
+    return { __invalid_json: raw };
+  }
+}
+
+function readJson(body: ChatCompletion, onText?: (d: string) => void): AssistantTurn {
+  const choice = body.choices?.[0];
+  const text = choice?.message?.content ?? '';
+  if (text) onText?.(text);
+  const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? []).map((c) => ({ id: c.id || `call_${++callSeq}`, name: c.function?.name ?? '', args: parseArgs(c.function?.arguments ?? '') }));
+  return { text, toolCalls, stop: stopOf(choice?.finish_reason, toolCalls.length) };
+}
+
+async function readStream(res: Response, onText?: (d: string) => void, onToolCall?: (name: string) => void): Promise<AssistantTurn> {
+  if (!res.body) throw new ProviderError('Empty response');
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  let text = '';
+  let finish: string | null = null;
+  const calls = new Map<number, { id: string; name: string; args: string }>();
+  const announced = new Set<number>();
+  const announce = (i: number) => {
+    const name = calls.get(i)?.name;
+    if (!name || announced.has(i)) return;
+    announced.add(i);
+    onToolCall?.(name);
+  };
+  const handle = (data: string) => {
+    if (data === '[DONE]') return;
+    let chunk: StreamChunk;
+    try {
+      chunk = JSON.parse(data) as StreamChunk;
+    } catch {
+      return;
+    }
+    if (chunk.error) throw new ProviderError(chunk.error.message ?? 'Error');
+    const choice = chunk.choices?.[0];
+    if (!choice) return;
+    const d = choice.delta;
+    if (d?.content) {
+      text += d.content;
+      onText?.(d.content);
+    }
+    for (const tc of d?.tool_calls ?? []) {
+      const i = tc.index ?? calls.size;
+      const cur = calls.get(i) ?? { id: '', name: '', args: '' };
+      if (tc.id) cur.id = tc.id;
+      if (tc.function?.name) cur.name += tc.function.name;
+      // El nombre puede llegar en trozos: se avisa cuando llega un fragmento sin él o empieza otra llamada
+      else announce(i);
+      for (const j of calls.keys()) if (j !== i) announce(j);
+      if (tc.function?.arguments) cur.args += tc.function.arguments;
+      calls.set(i, cur);
+    }
+    if (choice.finish_reason) finish = choice.finish_reason;
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += value;
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).replace(/\r$/, '');
+      buf = buf.slice(nl + 1);
+      if (line.startsWith('data:')) handle(line.slice(5).trim());
+    }
+    if (done) break;
+  }
+  if (buf.startsWith('data:')) handle(buf.slice(5).trim());
+  for (const i of calls.keys()) announce(i);
+  const toolCalls: ToolCall[] = [...calls.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .filter(([, c]) => c.name)
+    .map(([, c]) => ({ id: c.id || `call_${++callSeq}`, name: c.name, args: parseArgs(c.args) }));
+  return { text, toolCalls, stop: stopOf(finish, toolCalls.length) };
+}
