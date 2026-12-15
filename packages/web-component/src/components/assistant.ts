@@ -1,0 +1,640 @@
+import { css, html, nothing, type PropertyValues } from 'lit';
+import {
+  AssistantSession,
+  assistantHost,
+  createProvider,
+  defaultAssistantSettings,
+  getPreset,
+  isAssistantConfigured,
+  PROVIDER_PRESETS,
+  ProviderError,
+  type AssistantSettings,
+  type ChatEntry,
+  type ModelInfo,
+} from '@map-editor/core';
+import { EditorConsumer } from '../base.js';
+import { icons } from '../icons.js';
+import { controls, theme } from '../styles.js';
+import { t } from '../i18n/index.js';
+
+/** Dónde se guarda la configuración en el navegador (fuera de la sesión autoguardada). */
+export const ASSISTANT_STORAGE_KEY = 'map-editor:assistant';
+
+interface Stored {
+  settings: AssistantSettings;
+  /** Datos del modelo elegido (máximo de salida, capacidades), si se conocen. */
+  modelInfo?: ModelInfo;
+}
+
+function loadStored(): Stored {
+  try {
+    const v = JSON.parse(localStorage.getItem(ASSISTANT_STORAGE_KEY) ?? 'null') as Partial<Stored> | null;
+    if (v?.settings && typeof v.settings === 'object') return { settings: { ...defaultAssistantSettings(), ...v.settings }, ...(v.modelInfo ? { modelInfo: v.modelInfo } : {}) };
+  } catch {
+    /* almacenamiento no disponible */
+  }
+  return { settings: defaultAssistantSettings() };
+}
+
+function saveStored(s: Stored | null): void {
+  try {
+    if (s) localStorage.setItem(ASSISTANT_STORAGE_KEY, JSON.stringify(s));
+    else localStorage.removeItem(ASSISTANT_STORAGE_KEY);
+  } catch {
+    /* almacenamiento no disponible */
+  }
+}
+
+/**
+ * Asistente IA: un chat en el que el usuario pide operaciones en lenguaje natural y la IA que él
+ * elija (con su propia clave) las hace con las herramientas del editor. Incluye su configuración
+ * (proveedor, URL, clave, modelo y límite de confirmación). Sigue montado aunque esté cerrado, para
+ * no perder la conversación mientras la página está abierta.
+ */
+export class MeAssistant extends EditorConsumer {
+  static override properties = {
+    ...EditorConsumer.properties,
+    open: { type: Boolean, reflect: true },
+    collapsed: { type: Boolean, reflect: true },
+    view: { state: true },
+    draft: { state: true },
+    form: { state: true },
+    models: { state: true },
+    modelsLoading: { state: true },
+    modelsError: { state: true },
+  };
+  declare open: boolean;
+  /** Plegado (móvil): solo la cabecera. */
+  declare collapsed: boolean;
+  declare view: 'chat' | 'settings';
+  declare draft: string;
+  /** Configuración en edición (diálogo de ajustes). */
+  declare form: AssistantSettings;
+  declare models: ModelInfo[] | null;
+  declare modelsLoading: boolean;
+  declare modelsError: string;
+
+  private stored: Stored = loadStored();
+  private session: AssistantSession | null = null;
+  private offSession: (() => void) | null = null;
+  private modelsCtrl: AbortController | null = null;
+
+  static override styles = [
+    theme,
+    controls,
+    css`
+      :host {
+        display: none;
+      }
+      :host([open]) {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 6px 6px 12px;
+        border-bottom: 1px solid var(--me-border);
+      }
+      :host([collapsed]) header {
+        border-bottom: none;
+      }
+      header h2 {
+        font-size: 15px;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1;
+        cursor: default;
+      }
+      header .model {
+        font-size: 12px;
+        font-weight: normal;
+        color: var(--me-fg-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .body {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      :host([collapsed]) .body,
+      :host([collapsed]) form.input {
+        display: none;
+      }
+      .msg {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+        max-width: 92%;
+      }
+      .user {
+        align-self: flex-end;
+        background: var(--me-primary);
+        color: var(--me-primary-contrast);
+        padding: 6px 10px;
+        border-radius: 12px 12px 2px 12px;
+      }
+      .assistant {
+        align-self: flex-start;
+      }
+      .assistant.streaming::after {
+        content: '▍';
+        opacity: 0.6;
+      }
+      .tool {
+        align-self: stretch;
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        gap: 2px 8px;
+        align-items: start;
+        font-size: 13px;
+        padding: 6px 8px;
+        border: 1px solid var(--me-border);
+        border-radius: var(--me-radius);
+        background: var(--me-bg-alt);
+      }
+      .tool .label {
+        font-weight: 600;
+      }
+      .tool .summary {
+        grid-column: 2;
+        color: var(--me-fg-muted);
+        overflow-wrap: anywhere;
+      }
+      .tool.error .summary {
+        color: var(--me-deleted);
+      }
+      .tool .status {
+        display: flex;
+        width: 20px;
+        height: 20px;
+        align-items: center;
+        justify-content: center;
+      }
+      .tool .status svg {
+        width: 16px;
+        height: 16px;
+      }
+      .tool.done .status {
+        color: var(--me-new);
+      }
+      .tool.error .status,
+      .tool.declined .status {
+        color: var(--me-deleted);
+      }
+      .tool.pending {
+        border-color: var(--me-modified);
+      }
+      .confirm {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .confirm .buttons {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+      .spinner {
+        width: 14px;
+        height: 14px;
+        border: 2px solid var(--me-border);
+        border-top-color: var(--me-primary);
+        border-radius: 50%;
+        animation: me-spin 0.8s linear infinite;
+      }
+      @keyframes me-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner {
+          animation-duration: 2.4s;
+        }
+      }
+      .error-msg {
+        color: var(--me-deleted);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .notice {
+        color: var(--me-fg-muted);
+        font-size: 13px;
+        font-style: italic;
+      }
+      .empty {
+        color: var(--me-fg-muted);
+        font-size: 13px;
+      }
+      .empty ul {
+        padding-left: 18px;
+        margin: 6px 0 0;
+      }
+      .empty li button {
+        text-align: left;
+        padding: 2px 0;
+        color: var(--me-primary);
+        background: none;
+        border: none;
+        min-height: 0;
+      }
+      form.input {
+        display: flex;
+        gap: 6px;
+        align-items: flex-end;
+        padding: 8px;
+        border-top: 1px solid var(--me-border);
+      }
+      textarea {
+        flex: 1;
+        resize: none;
+        min-height: 40px;
+        max-height: 120px;
+        padding: 8px 10px;
+        font: inherit;
+        font-size: 15px;
+      }
+      form.input button {
+        width: 40px;
+        height: 40px;
+        justify-content: center;
+      }
+      .settings {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .settings label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 13px;
+      }
+      .settings .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 13px;
+      }
+      .settings .row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .settings .row > :first-child {
+        flex: 1;
+        min-width: 0;
+      }
+      .settings input,
+      .settings select {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .hint {
+        font-size: 12px;
+        color: var(--me-fg-muted);
+        margin: 0;
+      }
+      .warn {
+        font-size: 12px;
+        color: var(--me-modified);
+        margin: 0;
+      }
+      .settings footer {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      .settings footer .end {
+        display: flex;
+        gap: 8px;
+        margin-left: auto;
+      }
+    `,
+  ];
+
+  constructor() {
+    super();
+    this.open = false;
+    this.collapsed = false;
+    this.view = isAssistantConfigured(this.stored.settings) ? 'chat' : 'settings';
+    this.draft = '';
+    this.form = { ...this.stored.settings };
+    this.models = null;
+    this.modelsLoading = false;
+    this.modelsError = '';
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.session?.stop();
+    this.offSession?.();
+    this.offSession = null;
+    this.modelsCtrl?.abort();
+  }
+
+  protected override updated(changed: PropertyValues<this>): void {
+    if (changed.has('open') && this.open) this.focusInput();
+  }
+
+  /** Sesión de chat con la configuración guardada (nueva si ha cambiado). */
+  private getSession(): AssistantSession | null {
+    if (this.session) return this.session;
+    const ed = this.editor;
+    const { settings, modelInfo } = this.stored;
+    if (!ed || !isAssistantConfigured(settings)) return null;
+    const provider = createProvider(settings, { proxy: ed.getWmsProxy().url });
+    this.session = new AssistantSession(assistantHost(ed), {
+      provider,
+      model: settings.model,
+      confirmAbove: settings.confirmAbove,
+      ...(modelInfo && modelInfo.id === settings.model ? { modelInfo } : {}),
+    });
+    this.offSession = this.session.on('changed', () => {
+      this.requestUpdate();
+      void this.updateComplete.then(() => this.scrollToEnd());
+    });
+    return this.session;
+  }
+
+  private dropSession(): void {
+    this.session?.stop();
+    this.offSession?.();
+    this.offSession = null;
+    this.session = null;
+  }
+
+  private scrollToEnd(): void {
+    const body = this.renderRoot.querySelector('.body');
+    if (body) body.scrollTop = body.scrollHeight;
+  }
+
+  private focusInput(): void {
+    void this.updateComplete.then(() => {
+      // En el móvil no se abre el teclado solo: taparía el chat
+      if (matchMedia?.('(pointer: coarse)').matches) return;
+      this.renderRoot.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+    });
+  }
+
+  override render() {
+    const settingsView = this.view === 'settings' || !isAssistantConfigured(this.stored.settings);
+    const session = settingsView ? null : this.getSession();
+    return html`
+      <header>
+        <h2 @click=${() => this.fire('me-toggle-assistant-collapsed')}>
+          ${icons.assistant}<span>${t('assistant.title')}</span>
+          ${!settingsView && this.stored.settings.model ? html`<span class="model" title=${this.stored.settings.model}>· ${this.stored.settings.model}</span>` : nothing}
+        </h2>
+        ${!settingsView && session?.entries.length
+          ? html`<button class="icon" title=${t('assistant.newChat')} aria-label=${t('assistant.newChat')} @click=${this.newChat}>${icons.newChat}</button>`
+          : nothing}
+        ${isAssistantConfigured(this.stored.settings)
+          ? html`<button
+              class="icon ${settingsView ? 'active' : ''}"
+              title=${t('assistant.settings')}
+              aria-label=${t('assistant.settings')}
+              aria-pressed=${settingsView}
+              @click=${() => (settingsView ? this.closeSettings() : this.openSettings())}
+            >
+              ${icons.settings}
+            </button>`
+          : nothing}
+        <button class="icon collapse" title=${t(this.collapsed ? 'assistant.expand' : 'assistant.collapse')} aria-label=${t(this.collapsed ? 'assistant.expand' : 'assistant.collapse')} @click=${() => this.fire('me-toggle-assistant-collapsed')}>
+          ${this.collapsed ? icons.up : icons.down}
+        </button>
+        <button class="icon" title=${t('common.close')} aria-label=${t('common.close')} @click=${() => this.fire('me-close-assistant')}>${icons.close}</button>
+      </header>
+      ${settingsView ? html`<div class="body">${this.renderSettings()}</div>` : this.renderChat(session)}
+    `;
+  }
+
+  private renderChat(session: AssistantSession | null) {
+    const entries = session?.entries ?? [];
+    const busy = !!session?.busy;
+    return html`<div class="body" role="log" aria-live="polite">
+        ${entries.length ? entries.map((e) => this.renderEntry(e, session!)) : this.renderEmpty()}
+        ${busy && !entries.some((e) => (e.kind === 'assistant' && e.streaming) || (e.kind === 'tool' && (e.status === 'running' || e.status === 'pending'))) ? html`<div class="notice"><span class="spinner" style="display:inline-block;vertical-align:middle"></span> ${t('assistant.thinking')}</div>` : nothing}
+      </div>
+      <form class="input" @submit=${this.submit}>
+        <textarea
+          rows="1"
+          .value=${this.draft}
+          placeholder=${t('assistant.placeholder')}
+          aria-label=${t('assistant.placeholder')}
+          @input=${(e: Event) => {
+            const ta = e.target as HTMLTextAreaElement;
+            this.draft = ta.value;
+            ta.style.height = 'auto';
+            ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`;
+          }}
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+              e.preventDefault();
+              this.submit();
+            }
+          }}
+        ></textarea>
+        ${busy
+          ? html`<button type="button" class="outline" title=${t('assistant.stop')} aria-label=${t('assistant.stop')} @click=${() => session?.stop()}>${icons.stop}</button>`
+          : html`<button type="submit" class="primary" title=${t('assistant.send')} aria-label=${t('assistant.send')} ?disabled=${!this.draft.trim()}>${icons.send}</button>`}
+      </form>`;
+  }
+
+  private renderEmpty() {
+    const examples = [t('assistant.example1'), t('assistant.example2'), t('assistant.example3')];
+    return html`<div class="empty">
+      <p style="margin:0">${t('assistant.intro')}</p>
+      <ul>
+        ${examples.map((x) => html`<li><button type="button" @click=${() => ((this.draft = x), this.focusInput())}>${x}</button></li>`)}
+      </ul>
+      <p class="hint" style="margin-top:8px">${t('assistant.privacy', { provider: getPreset(this.stored.settings.provider).name || this.stored.settings.baseUrl })}</p>
+    </div>`;
+  }
+
+  private renderEntry(e: ChatEntry, session: AssistantSession) {
+    switch (e.kind) {
+      case 'user':
+        return html`<div class="msg user">${e.text}</div>`;
+      case 'assistant':
+        return html`<div class="msg assistant ${e.streaming ? 'streaming' : ''}">${e.text}</div>`;
+      case 'error':
+        return html`<div class="error-msg" role="alert">${e.text}</div>`;
+      case 'notice':
+        return html`<div class="notice">${e.text}</div>`;
+      case 'tool': {
+        const status = e.status === 'running' ? html`<span class="spinner"></span>` : e.status === 'done' ? icons.check : e.status === 'pending' ? icons.info : icons.close;
+        return html`<div class="tool ${e.status}" data-tool=${e.name}>
+          <span class="status" aria-hidden="true">${status}</span>
+          <span class="label">${e.label}</span>
+          ${e.summary ? html`<span class="summary">${e.summary}</span>` : nothing}
+          ${e.status === 'pending'
+            ? html`<div class="confirm">
+                <span>${e.confirm}</span>
+                <div class="buttons">
+                  <button class="outline" @click=${() => session.confirm(e.id, false)}>${t('common.cancel')}</button>
+                  <button class="primary" @click=${() => session.confirm(e.id, true)}>${t('assistant.apply')}</button>
+                </div>
+              </div>`
+            : nothing}
+        </div>`;
+      }
+    }
+  }
+
+  private submit = (e?: Event) => {
+    e?.preventDefault();
+    const text = this.draft.trim();
+    const session = this.getSession();
+    if (!text || !session || session.busy) return;
+    this.draft = '';
+    const ta = this.renderRoot.querySelector<HTMLTextAreaElement>('textarea');
+    if (ta) ta.style.height = 'auto';
+    void session.send(text);
+  };
+
+  private newChat = () => {
+    this.session?.reset();
+  };
+
+  // --- Configuración ---------------------------------------------------------------------------------
+
+  private openSettings(): void {
+    this.form = { ...this.stored.settings };
+    this.models = null;
+    this.modelsError = '';
+    this.view = 'settings';
+  }
+
+  private closeSettings(): void {
+    this.modelsCtrl?.abort();
+    this.view = 'chat';
+    this.focusInput();
+  }
+
+  private renderSettings() {
+    const f = this.form;
+    const preset = getPreset(f.provider);
+    const chosen = this.models?.find((m) => m.id === f.model);
+    const proxy = this.editor?.getWmsProxy().url;
+    const canList = !!f.baseUrl.trim() && (!preset.needsKey || !!f.apiKey.trim());
+    return html`<form class="settings" @submit=${(e: Event) => (e.preventDefault(), this.saveSettings())}>
+      <p class="hint" style="margin:0">${t('assistant.settings.intro')}</p>
+      <label>
+        ${t('assistant.provider')}
+        <select
+          id="ai-provider"
+          @change=${(e: Event) => {
+            const id = (e.target as HTMLSelectElement).value;
+            const p = getPreset(id);
+            this.form = { ...this.form, provider: id, baseUrl: p.baseUrl || (this.form.provider === 'custom' ? this.form.baseUrl : ''), model: '' };
+            this.models = null;
+            this.modelsError = '';
+          }}
+        >
+          ${PROVIDER_PRESETS.map((p) => html`<option value=${p.id} ?selected=${p.id === f.provider}>${p.name || t('assistant.custom')}</option>`)}
+        </select>
+      </label>
+      <label>
+        ${t('assistant.url')}
+        <input id="ai-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" .value=${f.baseUrl} placeholder="https://…/v1" @input=${(e: Event) => (this.form = { ...this.form, baseUrl: (e.target as HTMLInputElement).value })} />
+      </label>
+      ${preset.local ? html`<p class="hint">${t('assistant.localHint')}</p>` : nothing}
+      <label>
+        ${t('assistant.key')}${preset.needsKey ? '' : ` (${t('assistant.optional')})`}
+        <input id="ai-key" type="password" autocomplete="off" spellcheck="false" .value=${f.apiKey} @input=${(e: Event) => (this.form = { ...this.form, apiKey: (e.target as HTMLInputElement).value })} />
+      </label>
+      ${preset.keyUrl ? html`<p class="hint"><a href=${preset.keyUrl} target="_blank" rel="noopener">${t('assistant.getKey')}</a></p>` : nothing}
+      <div class="field">
+        <label for="ai-model">${t('assistant.model')}</label>
+        <div class="row">
+          ${this.models?.length
+            ? html`<select id="ai-model" @change=${(e: Event) => (this.form = { ...this.form, model: (e.target as HTMLSelectElement).value })}>
+                <option value="" ?selected=${!f.model}>${t('assistant.chooseModel')}</option>
+                ${this.models.map((m) => html`<option value=${m.id} ?selected=${m.id === f.model}>${m.name ? `${m.name} (${m.id})` : m.id}${m.tools === false ? ` · ${t('assistant.noTools')}` : ''}</option>`)}
+              </select>`
+            : html`<input id="ai-model" autocomplete="off" spellcheck="false" .value=${f.model} placeholder=${t('assistant.modelPlaceholder')} @input=${(e: Event) => (this.form = { ...this.form, model: (e.target as HTMLInputElement).value })} />`}
+          <button type="button" class="outline" ?disabled=${!canList || this.modelsLoading} @click=${this.loadModels}>${t(this.modelsLoading ? 'assistant.loadingModels' : 'assistant.loadModels')}</button>
+        </div>
+      </div>
+      ${this.modelsError ? html`<p class="error-msg">${this.modelsError}</p>` : nothing}
+      ${chosen?.tools === false ? html`<p class="warn">${t('assistant.noToolsWarning')}</p>` : nothing}
+      <label>
+        ${t('assistant.confirmAbove')}
+        <input id="ai-confirm" type="number" min="0" step="1" inputmode="numeric" .value=${String(f.confirmAbove)} @input=${(e: Event) => (this.form = { ...this.form, confirmAbove: Math.max(0, Math.floor(Number((e.target as HTMLInputElement).value) || 0)) })} />
+      </label>
+      <p class="hint">${t('assistant.keyStorage')} ${proxy ? t('assistant.proxyHint') : ''}</p>
+      <footer>
+        ${this.stored.settings.apiKey ? html`<button type="button" class="outline" @click=${this.forgetKey}>${t('assistant.forgetKey')}</button>` : nothing}
+        <div class="end">
+          ${isAssistantConfigured(this.stored.settings) ? html`<button type="button" class="outline" @click=${() => this.closeSettings()}>${t('common.cancel')}</button>` : nothing}
+          <button type="submit" class="primary" ?disabled=${!isAssistantConfigured(f)}>${t('assistant.save')}</button>
+        </div>
+      </footer>
+    </form>`;
+  }
+
+  private loadModels = async () => {
+    const ed = this.editor;
+    if (!ed) return;
+    this.modelsCtrl?.abort();
+    const ctrl = new AbortController();
+    this.modelsCtrl = ctrl;
+    this.modelsLoading = true;
+    this.modelsError = '';
+    try {
+      const list = await createProvider(this.form, { proxy: ed.getWmsProxy().url }).listModels(ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      this.models = list;
+      if (!list.length) this.modelsError = t('assistant.noModels');
+      else if (!list.some((m) => m.id === this.form.model)) this.form = { ...this.form, model: '' };
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
+      this.models = null;
+      this.modelsError = err instanceof ProviderError && (err.status === 401 || err.status === 403) ? t('assistant.badKey') : t('assistant.modelsFailed', { error: (err as Error)?.message ?? String(err) });
+    } finally {
+      if (this.modelsCtrl === ctrl) {
+        this.modelsLoading = false;
+        this.modelsCtrl = null;
+      }
+    }
+  };
+
+  private saveSettings(): void {
+    const settings: AssistantSettings = { ...this.form, baseUrl: this.form.baseUrl.trim(), apiKey: this.form.apiKey.trim(), model: this.form.model.trim() };
+    if (!isAssistantConfigured(settings)) return;
+    const modelInfo = this.models?.find((m) => m.id === settings.model) ?? (this.stored.modelInfo?.id === settings.model && this.stored.settings.provider === settings.provider ? this.stored.modelInfo : undefined);
+    const prev = this.stored.settings;
+    this.stored = { settings, ...(modelInfo ? { modelInfo } : {}) };
+    saveStored(this.stored);
+    // Otro proveedor, modelo o clave: conversación nueva
+    if (prev.provider !== settings.provider || prev.baseUrl !== settings.baseUrl || prev.apiKey !== settings.apiKey || prev.model !== settings.model || prev.confirmAbove !== settings.confirmAbove) this.dropSession();
+    this.closeSettings();
+  }
+
+  private forgetKey = () => {
+    this.dropSession();
+    const settings = { ...this.stored.settings, apiKey: '' };
+    this.stored = { settings, ...(this.stored.modelInfo ? { modelInfo: this.stored.modelInfo } : {}) };
+    saveStored(this.stored);
+    this.form = { ...this.form, apiKey: '' };
+    this.models = null;
+  };
+}

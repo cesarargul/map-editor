@@ -25,6 +25,7 @@
     "maplibre-gl": "^6.0.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.21.0",
     "@deck.gl/core": "^9.4.2",
     "@deck.gl/layers": "^9.4.2",
     "@deck.gl/mapbox": "^9.4.2",

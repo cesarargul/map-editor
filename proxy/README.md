@@ -6,11 +6,11 @@ Muchos servicios WMS no envían las cabeceras CORS, y el navegador no deja que e
 2. Devuelve la respuesta con las cabeceras CORS.
 
 **No es un proxy abierto:**
-- **`ALLOWED_HOSTS`:** solo llama a los servidores de esta lista. Por defecto `*.es`.
+- **`ALLOWED_HOSTS`:** solo llama a los servidores de esta lista. Por defecto `*.es` y las API de los proveedores de IA del asistente (`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `openrouter.ai`, `opencode.ai`).
 - **`ALLOWED_ORIGINS`:** solo atiende a las webs de esta lista (cabecera `Origin`).
 - **Direcciones internas:** nunca pide direcciones privadas (`localhost`, `10.x`, `192.168.x`…).
 - **Redirecciones:** sigue como máximo 3 y comprueba cada destino.
-- **Métodos:** solo `GET` y `HEAD`.
+- **Métodos:** `GET` y `HEAD`; `POST` para el asistente IA, que reenvía el cuerpo y solo las cabeceras de tipo y clave (`Authorization`, `x-api-key`, `anthropic-*`…), sin caché y sin seguir redirecciones.
 
 ## Despliegue
 

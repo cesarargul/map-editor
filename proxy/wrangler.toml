@@ -5,6 +5,6 @@ compatibility_date = "2026-11-01"
 
 [vars]
 # Servidores a los que se puede llamar (separados por comas; *.dominio incluye subdominios).
-ALLOWED_HOSTS = "*.es"
+ALLOWED_HOSTS = "*.es,api.anthropic.com,api.openai.com,generativelanguage.googleapis.com,openrouter.ai,opencode.ai"
 # Webs que pueden usar el proxy. Pon aquí la de tu aplicación; `*` permite cualquiera.
 ALLOWED_ORIGINS = "https://cesarargul.github.io,http://localhost:5173,http://localhost:4173"
