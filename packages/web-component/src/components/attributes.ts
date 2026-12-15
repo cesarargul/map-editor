@@ -1,5 +1,6 @@
 import { css, html, nothing } from 'lit';
-import type { EditorFeature, FieldCalcSource, FieldDef, FieldType, LayerInfo, SortDir } from '@map-editor/core';
+import type { EditorFeature, FeatureRef, FieldCalcSource, FieldDef, FieldType, LayerInfo, SortDir } from '@map-editor/core';
+import type { DictationController } from './dictation.js';
 import { areaM2, formatArea, formatLength, getVertices, hasZ, intersectsBounds, lengthOf, searchRows, sortRows } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
@@ -48,8 +49,19 @@ export function fieldInput(field: FieldDef, value: unknown, onChange: (v: unknow
 
 /** Formulario de atributos de la entidad seleccionada y gestión de campos. */
 export class MeAttributePanel extends EditorConsumer {
-  static override properties = { ...EditorConsumer.properties, addingField: { state: true }, dismissible: { type: Boolean }, collapsed: { type: Boolean } };
+  static override properties = {
+    ...EditorConsumer.properties,
+    addingField: { state: true },
+    dismissible: { type: Boolean },
+    collapsed: { type: Boolean },
+    dictation: { attribute: false },
+    dictated: { state: true },
+  };
   declare addingField: boolean;
+  /** Dictado de atributos (sin él, no hay botón «Dictar»). */
+  declare dictation: DictationController | null;
+  /** Campos rellenados por el último dictado, para resaltarlos. */
+  declare dictated: { key: string; fields: string[] } | null;
   /** Pantallas estrechas: muestra los botones para plegar y cerrar el panel. */
   declare dismissible: boolean;
   /** Solo se ve la cabecera (nombre de la capa y estado), para no tapar el mapa. */
@@ -104,6 +116,14 @@ export class MeAttributePanel extends EditorConsumer {
         font-size: 11px;
         margin: 6px 0;
       }
+      label.dictated {
+        color: var(--me-new);
+        font-weight: 600;
+      }
+      label.dictated + input {
+        border-color: var(--me-new);
+        box-shadow: 0 0 0 1px var(--me-new);
+      }
       .add {
         display: flex;
         gap: 4px;
@@ -120,6 +140,8 @@ export class MeAttributePanel extends EditorConsumer {
     this.addingField = false;
     this.dismissible = false;
     this.collapsed = false;
+    this.dictation = null;
+    this.dictated = null;
     this.watch = ['selection-changed', 'features-changed', 'layers-changed'];
   }
 
@@ -152,9 +174,17 @@ export class MeAttributePanel extends EditorConsumer {
       ${this.collapsed
         ? nothing
         : html`${this.geometryInfo(f)}
+            ${this.dictation && editable && layer.fields.some((fd) => fd.name !== photoField || fd.type !== 'string')
+              ? html`<me-dictation
+                  .editor=${ed}
+                  .controller=${this.dictation}
+                  .featureRef=${ref}
+                  @me-dictated=${(e: CustomEvent<{ ref: FeatureRef; fields: string[] }>) => (this.dictated = { key: `${e.detail.ref.layerId}/${e.detail.ref.featureId}`, fields: e.detail.fields })}
+                ></me-dictation>`
+              : nothing}
             <form @submit=${(e: Event) => e.preventDefault()}>
               ${layer.fields.filter((fd) => fd.name !== photoField || fd.type !== 'string').map(
-                (fd) => html`<label title="${fd.name} (${typeLabel(fd.type)})">${fd.name}</label>
+                (fd) => html`<label class=${this.dictated?.key === `${ref.layerId}/${ref.featureId}` && this.dictated.fields.includes(fd.name) ? 'dictated' : ''} title="${fd.name} (${typeLabel(fd.type)})">${fd.name}</label>
                   ${fieldInput(fd, f.properties[fd.name], (v) => ed.setFeatureProperties(ref.layerId, ref.featureId, { [fd.name]: v }), !editable)}`,
               )}
             </form>

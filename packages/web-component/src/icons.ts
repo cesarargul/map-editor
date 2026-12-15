@@ -66,6 +66,7 @@ export const icons = {
   send: icon(svg`<path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/>`),
   stop: icon(svg`<rect x="6" y="6" width="12" height="12" rx="1.5"/>`),
   newChat: icon(svg`<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>`),
+  mic: icon(svg`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>`),
   check: icon(svg`<path d="M5 12.5l4.5 4.5L19 7"/>`),
   search: icon(svg`<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.6-4.6"/>`),
   location: icon(svg`<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>`),

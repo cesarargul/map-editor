@@ -4,13 +4,18 @@ import {
   assistantHost,
   createProvider,
   defaultAssistantSettings,
+  detectDictationEnv,
   getPreset,
+  planDictation,
+  transcribeModelFor,
+  t as coreT,
   isAssistantConfigured,
   PROVIDER_PRESETS,
   ProviderError,
   type AssistantActivity,
   type AssistantSettings,
   type ChatEntry,
+  type DictationMode,
   type ModelInfo,
 } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
@@ -26,6 +31,14 @@ interface Stored {
   /** Datos del modelo elegido (máximo de salida, capacidades), si se conocen. */
   modelInfo?: ModelInfo;
 }
+
+/** Configuración guardada del asistente (también la usa el dictado de atributos). */
+export function loadAssistantSettings(): Stored {
+  return loadStored();
+}
+
+/** Aviso en la ventana cuando cambia la configuración guardada (el micrófono se actualiza). */
+export const ASSISTANT_SETTINGS_EVENT = 'map-editor-assistant-settings';
 
 function loadStored(): Stored {
   try {
@@ -44,6 +57,7 @@ function saveStored(s: Stored | null): void {
   } catch {
     /* almacenamiento no disponible */
   }
+  window.dispatchEvent(new Event(ASSISTANT_SETTINGS_EVENT));
 }
 
 /**
@@ -418,6 +432,24 @@ export class MeAssistant extends EditorConsumer {
         color: var(--me-fg-muted);
         margin: 0;
       }
+      fieldset.dictation {
+        border: 1px solid var(--me-border);
+        border-radius: var(--me-radius);
+        padding: 8px 10px 10px;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+      }
+      fieldset.dictation legend {
+        font-size: 13px;
+        font-weight: 600;
+        padding: 0 4px;
+      }
+      .mic-status.on {
+        color: var(--me-new);
+      }
       .warn {
         font-size: 12px;
         color: var(--me-modified);
@@ -740,6 +772,7 @@ export class MeAssistant extends EditorConsumer {
         ${t('assistant.confirmAbove')}
         <input id="ai-confirm" type="number" min="0" step="1" inputmode="numeric" .value=${String(f.confirmAbove)} @input=${(e: Event) => (this.form = { ...this.form, confirmAbove: Math.max(0, Math.floor(Number((e.target as HTMLInputElement).value) || 0)) })} />
       </label>
+      ${this.renderDictationSettings(chosen)}
       <p class="hint">${t('assistant.keyStorage')} ${proxy ? t('assistant.proxyHint') : ''}</p>
       <footer>
         ${this.stored.settings.apiKey ? html`<button type="button" class="outline" @click=${this.forgetKey}>${t('assistant.forgetKey')}</button>` : nothing}
@@ -749,6 +782,35 @@ export class MeAssistant extends EditorConsumer {
         </div>
       </footer>
     </form>`;
+  }
+
+  /** Dictado por voz: cómo se dicta y si el micrófono queda disponible (y por qué no). */
+  private renderDictationSettings(chosen: ModelInfo | undefined) {
+    const f = this.form;
+    const mode: DictationMode = f.dictation ?? 'auto';
+    const info = chosen ?? (this.stored.modelInfo?.id === f.model ? this.stored.modelInfo : undefined);
+    const plan = planDictation({ ...f, model: f.model.trim() }, detectDictationEnv(), info);
+    const openai = getPreset(f.provider).kind === 'openai';
+    const modes: DictationMode[] = ['auto', 'browser', 'transcribe', 'audio', 'off'];
+    return html`<fieldset class="dictation">
+      <legend>${t('assistant.dictation')}</legend>
+      <label>
+        ${t('assistant.dictation.mode')}
+        <select id="ai-dictation" @change=${(e: Event) => (this.form = { ...this.form, dictation: (e.target as HTMLSelectElement).value as DictationMode })}>
+          ${modes.map((m) => html`<option value=${m} ?selected=${m === mode}>${t(`assistant.dictation.${m}` as 'assistant.dictation.auto')}</option>`)}
+        </select>
+      </label>
+      ${openai && (mode === 'auto' || mode === 'transcribe')
+        ? html`<label>
+            ${t('assistant.dictation.transcribeModel')}
+            <input id="ai-transcribe" autocomplete="off" spellcheck="false" .value=${f.transcribeModel ?? ''} placeholder=${transcribeModelFor({ ...f, transcribeModel: '' }) || 'whisper-1'} @input=${(e: Event) => (this.form = { ...this.form, transcribeModel: (e.target as HTMLInputElement).value })} />
+          </label>`
+        : nothing}
+      <p class=${plan.method ? 'hint mic-status on' : 'warn mic-status'} id="ai-mic-status">
+        ${plan.method ? t('assistant.dictation.active', { method: t(`assistant.dictation.${plan.method}` as 'assistant.dictation.auto') }) : t('assistant.dictation.disabled', { reason: coreT(plan.reason ?? '') })}
+      </p>
+      ${plan.method === 'browser' ? html`<p class="hint">${t('assistant.dictation.browserPrivacy')}</p>` : plan.method ? html`<p class="hint">${t('assistant.dictation.offlineHint')}</p>` : nothing}
+    </fieldset>`;
   }
 
   private loadModels = async () => {
@@ -779,6 +841,8 @@ export class MeAssistant extends EditorConsumer {
 
   private saveSettings(): void {
     const settings: AssistantSettings = { ...this.form, baseUrl: this.form.baseUrl.trim(), apiKey: this.form.apiKey.trim(), model: this.form.model.trim() };
+    if (settings.transcribeModel?.trim()) settings.transcribeModel = settings.transcribeModel.trim();
+    else delete settings.transcribeModel;
     if (!isAssistantConfigured(settings)) return;
     const modelInfo = this.models?.find((m) => m.id === settings.model) ?? (this.stored.modelInfo?.id === settings.model && this.stored.settings.provider === settings.provider ? this.stored.modelInfo : undefined);
     const prev = this.stored.settings;

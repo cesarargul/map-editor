@@ -1,14 +1,16 @@
 import { httpError } from './fetch.js';
-import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type ModelInfo, type SendOptions, type StopReason, type ToolCall, type ToolSpec, type TurnInput } from './types.js';
+import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type ConversationOptions, type ModelInfo, type SendOptions, type StopReason, type ToolCall, type ToolSpec, type TurnInput } from './types.js';
 
 /**
  * Proveedor con la API de chat de OpenAI (`/chat/completions`), que siguen OpenAI, Gemini,
  * OpenRouter, OpenCode Zen, Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
  */
 
+type OaContent = string | null | Array<{ type: 'text'; text: string } | { type: 'input_audio'; input_audio: { data: string; format: string } }>;
+
 interface OaMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: OaContent;
   tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
   tool_call_id?: string;
 }
@@ -51,15 +53,33 @@ export class OpenAiProvider implements ChatProvider {
         const info: ModelInfo = { id: m.id };
         if (m.name && m.name !== m.id) info.name = m.name;
         if (m.supported_parameters) info.tools = m.supported_parameters.includes('tools');
-        if (m.architecture?.input_modalities) info.images = m.architecture.input_modalities.includes('image');
+        if (m.architecture?.input_modalities) {
+          info.images = m.architecture.input_modalities.includes('image');
+          info.audio = m.architecture.input_modalities.includes('audio');
+        }
         if (m.top_provider?.max_completion_tokens) info.maxOutput = m.top_provider.max_completion_tokens;
         return info;
       })
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  createConversation(opts: { model: string; system: string; tools: ToolSpec[] }): Conversation {
-    return new OpenAiConversation(this, this.opts.fetch, this.url('/chat/completions'), opts.model, opts.system, opts.tools);
+  createConversation(opts: ConversationOptions): Conversation {
+    return new OpenAiConversation(this, this.opts.fetch, this.url('/chat/completions'), opts.model, opts.system, opts.tools, opts.forceTool);
+  }
+
+  /** `/audio/transcriptions` (Whisper y compatibles): la grabación tal cual, en un formulario. */
+  async transcribe(audio: Blob, opts: { model: string; language?: string; signal?: AbortSignal }): Promise<string> {
+    const form = new FormData();
+    const ext = /mp4|m4a|aac/.test(audio.type) ? 'm4a' : /ogg/.test(audio.type) ? 'ogg' : /wav/.test(audio.type) ? 'wav' : /mpeg|mp3/.test(audio.type) ? 'mp3' : 'webm';
+    form.append('file', audio, `dictado.${ext}`);
+    form.append('model', opts.model);
+    if (opts.language) form.append('language', opts.language);
+    form.append('response_format', 'json');
+    const headers: Record<string, string> = this.opts.apiKey ? { Authorization: `Bearer ${this.opts.apiKey}` } : {};
+    const res = await this.opts.fetch(this.url('/audio/transcriptions'), { method: 'POST', headers, body: form, ...(opts.signal ? { signal: opts.signal } : {}) });
+    if (!res.ok) throw await httpError(res);
+    const body = (await res.json()) as { text?: string };
+    return (body.text ?? '').trim();
   }
 }
 
@@ -73,18 +93,25 @@ class OpenAiConversation implements Conversation {
     private readonly model: string,
     system: string,
     private readonly tools: ToolSpec[],
+    private readonly forceTool?: string,
   ) {
     this.messages = [{ role: 'system', content: system }];
   }
 
   async send(input: TurnInput, opts: SendOptions = {}): Promise<AssistantTurn> {
     const added: OaMessage[] = (input.results ?? []).map((r) => ({ role: 'tool' as const, tool_call_id: r.id, content: r.isError ? `ERROR: ${r.content}` : r.content }));
-    if (input.kind === 'user') added.push({ role: 'user', content: input.text });
+    if (input.kind === 'user') {
+      added.push({
+        role: 'user',
+        content: input.audio ? [{ type: 'text', text: input.text }, { type: 'input_audio', input_audio: { data: input.audio.data, format: input.audio.format } }] : input.text,
+      });
+    }
     const body = {
       model: this.model,
       stream: true,
       messages: [...this.messages, ...added],
       ...(this.tools.length ? { tools: this.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
+      ...(this.forceTool ? { tool_choice: { type: 'function', function: { name: this.forceTool } } } : {}),
     };
     const res = await this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), Accept: 'text/event-stream' }, body: JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) });
     if (!res.ok) throw await httpError(res);

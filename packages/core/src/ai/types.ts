@@ -53,7 +53,8 @@ export interface AssistantTurn {
 /** Lo que se envía al modelo en cada turno: un mensaje del usuario o los resultados de las herramientas. */
 export type TurnInput =
   /** `results`: resultados de herramientas que quedaron sin enviar (petición cancelada o fallida), que van delante. */
-  | { kind: 'user'; text: string; results?: ToolResult[] }
+  /** `audio`: grabación que acompaña al texto (WAV en base64), para los modelos que oyen. */
+  | { kind: 'user'; text: string; results?: ToolResult[]; audio?: { data: string; format: 'wav' | 'mp3' } }
   | { kind: 'tool-results'; results: ToolResult[] };
 
 export interface SendOptions {
@@ -78,13 +79,26 @@ export interface ModelInfo {
   name?: string;
   tools?: boolean;
   images?: boolean;
+  /** Admite audio en la entrada. */
+  audio?: boolean;
   /** Máximo de tokens de salida, si se conoce. */
   maxOutput?: number;
 }
 
+/** Opciones de una conversación. `forceTool`: el modelo debe responder llamando a esa herramienta. */
+export interface ConversationOptions {
+  model: string;
+  system: string;
+  tools: ToolSpec[];
+  modelInfo?: ModelInfo;
+  forceTool?: string;
+}
+
 export interface ChatProvider {
   listModels(signal?: AbortSignal): Promise<ModelInfo[]>;
-  createConversation(opts: { model: string; system: string; tools: ToolSpec[]; modelInfo?: ModelInfo }): Conversation;
+  createConversation(opts: ConversationOptions): Conversation;
+  /** Pasa una grabación a texto con un modelo de transcripción del proveedor (si lo tiene). */
+  transcribe?(audio: Blob, opts: { model: string; language?: string; signal?: AbortSignal }): Promise<string>;
 }
 
 /** Formato de la API. */
@@ -100,7 +114,19 @@ export interface AssistantSettings {
   model: string;
   /** Ediciones de más entidades que esto piden confirmación (los borrados, siempre). */
   confirmAbove: number;
+  /** Cómo se dictan los atributos (por defecto, `auto`). */
+  dictation?: DictationMode;
+  /** Modelo de transcripción del proveedor (vacío: el predefinido del proveedor, si lo hay). */
+  transcribeModel?: string;
 }
+
+/**
+ * Dictado de atributos: `browser` (reconocimiento de voz del navegador, el texto va al modelo),
+ * `transcribe` (la grabación pasa a texto con el modelo de transcripción del proveedor), `audio` (la
+ * grabación va directamente al modelo, si la entiende), `auto` (el primero disponible de `audio`,
+ * `transcribe` y `browser`) u `off`.
+ */
+export type DictationMode = 'auto' | 'browser' | 'transcribe' | 'audio' | 'off';
 
 /** Error de un proveedor con un mensaje para el usuario. */
 export class ProviderError extends Error {

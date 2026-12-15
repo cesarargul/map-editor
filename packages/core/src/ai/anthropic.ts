@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type ModelInfo, type SendOptions, type StopReason, type ToolSpec, type TurnInput } from './types.js';
+import { tr } from '../messages/index.js';
+import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type ConversationOptions, type ModelInfo, type SendOptions, type StopReason, type ToolSpec, type TurnInput } from './types.js';
 
 /**
  * Proveedor de Anthropic (Claude) con su SDK oficial, que se carga solo al usarlo. La conversación
@@ -52,7 +53,7 @@ export class AnthropicProvider implements ChatProvider {
     const out: ModelInfo[] = [];
     try {
       for await (const m of client.models.list({ limit: 100 }, signal ? { signal } : {})) {
-        const info: ModelInfo = { id: m.id, name: m.display_name, tools: true };
+        const info: ModelInfo = { id: m.id, name: m.display_name, tools: true, audio: false };
         if (m.capabilities) info.images = m.capabilities.image_input.supported;
         if (m.max_tokens) info.maxOutput = m.max_tokens;
         if (m.lifecycle !== 'retired') out.push(info);
@@ -63,8 +64,8 @@ export class AnthropicProvider implements ChatProvider {
     return out;
   }
 
-  createConversation(opts: { model: string; system: string; tools: ToolSpec[]; modelInfo?: ModelInfo }): Conversation {
-    return new AnthropicConversation(this, opts.model, opts.system, opts.tools, Math.min(opts.modelInfo?.maxOutput ?? DEFAULT_MAX_OUTPUT, MAX_OUTPUT_CAP));
+  createConversation(opts: ConversationOptions): Conversation {
+    return new AnthropicConversation(this, opts.model, opts.system, opts.tools, Math.min(opts.modelInfo?.maxOutput ?? DEFAULT_MAX_OUTPUT, MAX_OUTPUT_CAP), opts.forceTool);
   }
 }
 
@@ -77,9 +78,11 @@ class AnthropicConversation implements Conversation {
     private readonly system: string,
     private readonly tools: ToolSpec[],
     private readonly maxTokens: number,
+    private readonly forceTool?: string,
   ) {}
 
   async send(input: TurnInput, opts: SendOptions = {}): Promise<AssistantTurn> {
+    if (input.kind === 'user' && input.audio) throw new ProviderError(tr('core.ai.noAudio'));
     const client = await this.provider.getClient();
     const blocks: Anthropic.Beta.BetaContentBlockParam[] = (input.results ?? []).map((r) => ({ type: 'tool_result' as const, tool_use_id: r.id, content: r.content, ...(r.isError ? { is_error: true } : {}) }));
     if (input.kind === 'user') blocks.push({ type: 'text', text: input.text });
@@ -96,6 +99,7 @@ class AnthropicConversation implements Conversation {
           cache_control: { type: 'ephemeral' },
           tools: this.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Beta.BetaTool.InputSchema })),
           messages: [...this.messages, added],
+          ...(this.forceTool ? { tool_choice: { type: 'tool' as const, name: this.forceTool } } : {}),
           ...(fallback ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
         },
         opts.signal ? { signal: opts.signal } : {},
