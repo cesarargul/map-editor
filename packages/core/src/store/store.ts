@@ -498,6 +498,11 @@ export class FeatureStore {
     return this.undoStack.length > 0;
   }
 
+  /** Nombre del paso que desharía `undo()`. */
+  get undoLabel(): string | undefined {
+    return this.undoStack[this.undoStack.length - 1]?.label;
+  }
+
   canRedo(): boolean {
     return this.redoStack.length > 0;
   }

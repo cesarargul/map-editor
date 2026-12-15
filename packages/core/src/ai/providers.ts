@@ -15,11 +15,13 @@ export interface ProviderPreset {
   keyUrl?: string;
   /** Se ejecuta en el propio equipo (los datos no salen de él). */
   local?: boolean;
+  /** Modelo de transcripción de voz predefinido (`/audio/transcriptions`). */
+  transcribeModel?: string;
 }
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { id: 'anthropic', name: 'Anthropic (Claude)', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', needsKey: true, keyUrl: 'https://platform.claude.com/settings/keys' },
-  { id: 'openai', name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true, keyUrl: 'https://platform.openai.com/api-keys' },
+  { id: 'openai', name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true, keyUrl: 'https://platform.openai.com/api-keys', transcribeModel: 'gpt-4o-mini-transcribe' },
   { id: 'gemini', name: 'Google Gemini', kind: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', needsKey: true, keyUrl: 'https://aistudio.google.com/apikey' },
   { id: 'openrouter', name: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', needsKey: true, keyUrl: 'https://openrouter.ai/keys' },
   { id: 'opencode', name: 'OpenCode Zen', kind: 'openai', baseUrl: 'https://opencode.ai/zen/v1', needsKey: true },

@@ -24,6 +24,7 @@ import {
 import type { FeatureInfoState } from './components/feature-info.js';
 import { DEFAULT_CATALOG_URL, type OpenServiceDetail } from './components/catalog.js';
 import type { CadDialogKind } from './components/cad.js';
+import { DictationController } from './components/dictation.js';
 import { icons } from './icons.js';
 import { controls, theme } from './styles.js';
 import { t } from './i18n/index.js';
@@ -175,6 +176,8 @@ export class MapEditorElement extends LitElement {
   private _editor: MapEditor | null = null;
   private toastId = 0;
   private cleanup: Array<() => void> = [];
+  /** Dictado de atributos por voz (solo con el asistente). */
+  private dictation: DictationController | null = null;
 
   /** Instancia del editor headless (disponible tras `editor-ready`). */
   get editor(): MapEditor | null {
@@ -748,6 +751,14 @@ export class MapEditorElement extends LitElement {
     };
     const ed = new MapEditor(opts);
     this._editor = ed;
+    if (this.has('assistant')) {
+      const dictation = new DictationController(ed, { namespace: this.noAutosave ? null : this.storageKey || 'default' });
+      this.dictation = dictation;
+      this.cleanup.push(() => {
+        dictation.dispose();
+        this.dictation = null;
+      });
+    }
     this.cleanup.push(
       ed.on('message', (m) => this.toast(m.level, m.text)),
       ed.on('session-recoverable', (s) => (this.recoverable = s)),
@@ -1171,7 +1182,7 @@ export class MapEditorElement extends LitElement {
                   @me-open-catalog=${() => (this.dialog = { kind: 'catalog' })}
                 ></me-layer-panel>`
               : nothing}
-            ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => ((this.attrDismissed = true), (this.quickAttrs = false))}></me-attribute-panel>` : nothing}
+            ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dictation=${this.dictation} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => ((this.attrDismissed = true), (this.quickAttrs = false))}></me-attribute-panel>` : nothing}
           </div>`
         : nothing}
     `;

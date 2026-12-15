@@ -624,6 +624,20 @@ The conversation lasts while the page is open; *New chat* clears it, and *Stop* 
 
 From code, `AssistantSession`, `createProvider` and `assistantHost(editor)` build the same chat for your own interface.
 
+### Voice dictation
+
+With the assistant configured, the attribute form has a **Dictate** button: describe the feature out loud (*"holm oak, twelve metres, healthy"*) and the AI fills in the fields. Field names may be abbreviated or in another language; numbers, yes/no and dates are converted to the field type, and text values reuse the spelling already used in the layer. A line under the button shows what was understood and how many fields were filled; the filled fields are highlighted and *Undo* reverts the whole dictation in one step (it is also a single entry in the undo history). The photo field is never dictated.
+
+Three ways to turn voice into values, chosen in *Settings → Voice dictation* (*Automatic* picks the first one available, in this order):
+
+- **Audio to the model**: the recording goes straight to models that understand audio (Gemini, OpenAI audio models, Voxtral…; OpenRouter says which ones do).
+- **Provider transcription**: the recording is transcribed with the provider's speech-to-text model (`gpt-4o-mini-transcribe` for OpenAI; any model name for OpenAI-compatible APIs that offer `/audio/transcriptions`) and then interpreted by the chat model.
+- **Browser speech recognition**: the browser listens and shows the text live. It needs a connection and the browser may send the voice to Google or Apple servers.
+
+The assistant chat has a **microphone** next to *Send* that uses the same way: tap it, speak, and tap it again to finish. The text is written into the message box (after anything already typed) without sending it, so you can check it first; *Cancel* in the line above leaves the message as it was. Setting dictation to *Off* hides both microphones.
+
+Recordings stop after 60 s. When no way is available (for example Anthropic, which accepts neither audio nor transcription, in a browser without speech recognition) the button is shown greyed out and the settings say why. Without a connection, recordings made with the first two ways wait in the browser (IndexedDB) and are processed when the connection comes back; the form shows how many are pending and a message tells which fields were filled.
+
 ## On a phone
 
 - Tapping adds vertices. While drawing, a bar shows **Finish**, **Remove vertex** and **Cancel** (instead of double-click, Enter, Backspace and Esc), and the **90°** button for orthogonal drawing (instead of Shift).
