@@ -8,6 +8,7 @@ import {
   isAssistantConfigured,
   PROVIDER_PRESETS,
   ProviderError,
+  type AssistantActivity,
   type AssistantSettings,
   type ChatEntry,
   type ModelInfo,
@@ -78,6 +79,9 @@ export class MeAssistant extends EditorConsumer {
   private session: AssistantSession | null = null;
   private offSession: (() => void) | null = null;
   private modelsCtrl: AbortController | null = null;
+  /** Repinta cada segundo el tiempo transcurrido mientras trabaja. */
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  private wasBusy = false;
 
   static override styles = [
     theme,
@@ -153,6 +157,12 @@ export class MeAssistant extends EditorConsumer {
       .assistant.streaming::after {
         content: '▍';
         opacity: 0.6;
+        animation: me-blink 1s steps(1) infinite;
+      }
+      @keyframes me-blink {
+        50% {
+          opacity: 0;
+        }
       }
       .tool {
         align-self: stretch;
@@ -226,6 +236,103 @@ export class MeAssistant extends EditorConsumer {
       @media (prefers-reduced-motion: reduce) {
         .spinner {
           animation-duration: 2.4s;
+        }
+      }
+      /* Lo que está haciendo (siempre visible mientras trabaja, para que no parezca que ha terminado) */
+      .activity {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--me-fg-muted);
+        padding: 2px 0;
+      }
+      .activity .what {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .activity .elapsed {
+        font-variant-numeric: tabular-nums;
+        opacity: 0.8;
+      }
+      .dots {
+        display: inline-flex;
+        gap: 3px;
+        flex: none;
+      }
+      .dots i {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--me-primary);
+        animation: me-bounce 1.2s ease-in-out infinite;
+      }
+      .dots i:nth-child(2) {
+        animation-delay: 0.15s;
+      }
+      .dots i:nth-child(3) {
+        animation-delay: 0.3s;
+      }
+      @keyframes me-bounce {
+        0%,
+        60%,
+        100% {
+          transform: translateY(0);
+          opacity: 0.35;
+        }
+        30% {
+          transform: translateY(-4px);
+          opacity: 1;
+        }
+      }
+      .activity.confirm .dots i {
+        background: var(--me-modified);
+      }
+      /* Avance de un proceso largo */
+      .tool .progress {
+        grid-column: 2;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--me-fg-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .tool .progress .bar {
+        flex: 1;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--me-border);
+        overflow: hidden;
+      }
+      .tool .progress .bar > div {
+        height: 100%;
+        background: var(--me-primary);
+        transition: width 0.2s;
+      }
+      /* Icono de la cabecera: late mientras trabaja (se ve también con el panel plegado) */
+      header h2 .icon-wrap.busy svg {
+        color: var(--me-primary);
+        animation: me-pulse 1.4s ease-in-out infinite;
+      }
+      @keyframes me-pulse {
+        50% {
+          opacity: 0.35;
+          transform: scale(0.85);
+        }
+      }
+      header .model.busy {
+        color: var(--me-primary);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dots i,
+        header h2 .icon-wrap.busy svg {
+          animation-duration: 3.6s;
+        }
+        .assistant.streaming::after {
+          animation: none;
         }
       }
       .error-msg {
@@ -348,10 +455,53 @@ export class MeAssistant extends EditorConsumer {
     this.offSession?.();
     this.offSession = null;
     this.modelsCtrl?.abort();
+    this.setTicker(false);
   }
 
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has('open') && this.open) this.focusInput();
+    const busy = !!this.session?.busy;
+    this.setTicker(busy);
+    if (busy !== this.wasBusy) {
+      this.wasBusy = busy;
+      // Para el botón del asistente con el panel cerrado (late mientras trabaja; aviso al terminar)
+      this.fire('me-assistant-busy', { busy });
+    }
+  }
+
+  private setTicker(on: boolean): void {
+    if (on && !this.ticker) this.ticker = setInterval(() => this.requestUpdate(), 1000);
+    else if (!on && this.ticker) {
+      clearInterval(this.ticker);
+      this.ticker = null;
+    }
+  }
+
+  /** Texto de lo que está haciendo. */
+  private activityText(a: AssistantActivity): string {
+    const tool = a.tool ?? '';
+    switch (a.phase) {
+      case 'thinking':
+        return t('assistant.activity.thinking');
+      case 'writing':
+        return t('assistant.activity.writing');
+      case 'preparing':
+        return t('assistant.activity.preparing', { tool });
+      case 'running':
+        return t('assistant.activity.running', { tool });
+      case 'confirm':
+        return t('assistant.activity.confirm');
+    }
+  }
+
+  private renderActivity(a: AssistantActivity, started: number) {
+    // Tiempo desde que se envió el mensaje (no desde la fase): es lo que se percibe como espera
+    const secs = Math.floor((Date.now() - started) / 1000);
+    return html`<div class="activity ${a.phase}" role="status">
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="what">${this.activityText(a)}</span>
+      ${secs >= 3 ? html`<span class="elapsed" aria-hidden="true">· ${secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s`}</span>` : nothing}
+    </div>`;
   }
 
   /** Sesión de chat con la configuración guardada (nueva si ha cambiado). */
@@ -400,8 +550,12 @@ export class MeAssistant extends EditorConsumer {
     return html`
       <header>
         <h2 @click=${() => this.fire('me-toggle-assistant-collapsed')}>
-          ${icons.assistant}<span>${t('assistant.title')}</span>
-          ${!settingsView && this.stored.settings.model ? html`<span class="model" title=${this.stored.settings.model}>· ${this.stored.settings.model}</span>` : nothing}
+          <span class=${session?.busy ? 'icon-wrap busy' : 'icon-wrap'} style="display:contents">${icons.assistant}</span><span>${t('assistant.title')}</span>
+          ${!settingsView && session?.activity && this.collapsed
+            ? html`<span class="model busy">· ${this.activityText(session.activity)}</span>`
+            : !settingsView && this.stored.settings.model
+              ? html`<span class="model" title=${this.stored.settings.model}>· ${this.stored.settings.model}</span>`
+              : nothing}
         </h2>
         ${!settingsView && session?.entries.length
           ? html`<button class="icon" title=${t('assistant.newChat')} aria-label=${t('assistant.newChat')} @click=${this.newChat}>${icons.newChat}</button>`
@@ -431,7 +585,7 @@ export class MeAssistant extends EditorConsumer {
     const busy = !!session?.busy;
     return html`<div class="body" role="log" aria-live="polite">
         ${entries.length ? entries.map((e) => this.renderEntry(e, session!)) : this.renderEmpty()}
-        ${busy && !entries.some((e) => (e.kind === 'assistant' && e.streaming) || (e.kind === 'tool' && (e.status === 'running' || e.status === 'pending'))) ? html`<div class="notice"><span class="spinner" style="display:inline-block;vertical-align:middle"></span> ${t('assistant.thinking')}</div>` : nothing}
+        ${session?.activity ? this.renderActivity(session.activity, session.startedAt) : nothing}
       </div>
       <form class="input" @submit=${this.submit}>
         <textarea
@@ -485,6 +639,12 @@ export class MeAssistant extends EditorConsumer {
           <span class="status" aria-hidden="true">${status}</span>
           <span class="label">${e.label}</span>
           ${e.summary ? html`<span class="summary">${e.summary}</span>` : nothing}
+          ${e.status === 'running' && e.progress !== undefined
+            ? html`<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${Math.round(e.progress * 100)}>
+                <div class="bar"><div style="width:${Math.round(e.progress * 100)}%"></div></div>
+                <span>${Math.round(e.progress * 100)} %</span>
+              </div>`
+            : nothing}
           ${e.status === 'pending'
             ? html`<div class="confirm">
                 <span>${e.confirm}</span>

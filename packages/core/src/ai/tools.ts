@@ -49,6 +49,8 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** Ediciones de más entidades que esto piden confirmación. */
   confirmAbove: number;
+  /** Avance de una herramienta larga (procesos), de 0 a 1. */
+  onProgress?: (fraction: number) => void;
 }
 
 /** Resultado de una herramienta: datos para el modelo y un resumen para el chat. */
@@ -653,7 +655,7 @@ const tools: AssistantTool[] = [
       const n = ctx.host.getSelection().length;
       return confirmCount(n, ctx) ? tr('core.ai.confirm.eliminate', { count: n }) : null;
     },
-    run: async (a, { host, signal }) => {
+    run: async (a, { host, signal, onProgress }) => {
       const id = str(a['id']) ?? '';
       if (!getAlgorithm(id)) throw new ToolError(`Unknown process "${id}". Call list_processes.`);
       const values = processValues(host, id, a['params']);
@@ -664,7 +666,7 @@ const tools: AssistantTool[] = [
       let res: ProcessRunResult | null;
       try {
         const name = str(a['output_name'])?.trim();
-        res = await host.runProcess(id, values, { ...(signal ? { signal } : {}), ...(name ? { name } : {}) });
+        res = await host.runProcess(id, values, { ...(signal ? { signal } : {}), ...(onProgress ? { onProgress } : {}), ...(name ? { name } : {}) });
       } finally {
         off();
       }

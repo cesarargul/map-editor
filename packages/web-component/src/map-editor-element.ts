@@ -91,6 +91,8 @@ export class MapEditorElement extends LitElement {
     searchOpen: { state: true },
     assistantOpen: { state: true },
     assistantCollapsed: { state: true },
+    assistantBusy: { state: true },
+    assistantUnread: { state: true },
     issuesCollapsed: { state: true },
     busyLabel: { state: true },
     featureInfo: { state: true },
@@ -146,6 +148,10 @@ export class MapEditorElement extends LitElement {
   declare assistantOpen: boolean;
   /** Asistente plegado (móvil): solo su cabecera. */
   declare assistantCollapsed: boolean;
+  /** El asistente trabaja (su botón late con el panel cerrado). */
+  declare assistantBusy: boolean;
+  /** Ha terminado con el panel cerrado: aviso en el botón hasta abrirlo. */
+  declare assistantUnread: boolean;
   declare tableOpen: boolean;
   declare panelOpen: boolean;
   /** Pantalla estrecha (móvil): los paneles se muestran como hoja inferior. */
@@ -314,6 +320,31 @@ export class MapEditorElement extends LitElement {
         height: 40px;
         justify-content: center;
         background: var(--me-bg);
+      }
+      .assistant-toggle .badge {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--me-new);
+        box-shadow: 0 0 0 2px var(--me-bg);
+      }
+      .assistant-toggle .badge.busy {
+        background: var(--me-primary);
+        animation: me-badge 1.4s ease-in-out infinite;
+      }
+      @keyframes me-badge {
+        50% {
+          transform: scale(0.6);
+          opacity: 0.5;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .assistant-toggle .badge.busy {
+          animation-duration: 3.6s;
+        }
       }
       .assistant {
         position: absolute;
@@ -634,6 +665,8 @@ export class MapEditorElement extends LitElement {
     this.searchOpen = false;
     this.assistantOpen = false;
     this.assistantCollapsed = false;
+    this.assistantBusy = false;
+    this.assistantUnread = false;
     this.ui = ALL_UI.join(' ');
     this.snapping = undefined;
     this.validation = undefined;
@@ -880,6 +913,7 @@ export class MapEditorElement extends LitElement {
       return;
     }
     this.assistantCollapsed = false;
+    this.assistantUnread = false;
     this.geometryOpen = this.selectionOpen = this.searchOpen = false;
   }
 
@@ -979,13 +1013,25 @@ export class MapEditorElement extends LitElement {
               ${this.has('assistant')
                 ? html`${this.assistantOpen
                       ? nothing
-                      : html`<button class="panel icon assistant-toggle" title=${t('assistant.button')} aria-label=${t('assistant.button')} aria-expanded="false" @click=${() => this.toggleAssistant(true)}>${icons.assistant}</button>`}
+                      : html`<button
+                          class="panel icon assistant-toggle"
+                          title=${this.assistantBusy ? t('assistant.working') : this.assistantUnread ? t('assistant.unread') : t('assistant.button')}
+                          aria-label=${this.assistantBusy ? `${t('assistant.button')}: ${t('assistant.working')}` : this.assistantUnread ? `${t('assistant.button')}: ${t('assistant.unread')}` : t('assistant.button')}
+                          aria-expanded="false"
+                          @click=${() => this.toggleAssistant(true)}
+                        >
+                          ${icons.assistant}${this.assistantBusy ? html`<span class="badge busy"></span>` : this.assistantUnread ? html`<span class="badge"></span>` : nothing}
+                        </button>`}
                     <me-assistant
                       class="assistant panel"
                       .editor=${ed}
                       .open=${this.assistantOpen}
                       .collapsed=${this.narrow && this.assistantCollapsed}
                       @me-close-assistant=${() => this.toggleAssistant(false)}
+                      @me-assistant-busy=${(e: CustomEvent<{ busy: boolean }>) => {
+                        this.assistantBusy = e.detail.busy;
+                        if (!e.detail.busy && !this.assistantOpen) this.assistantUnread = true;
+                      }}
                       @me-toggle-assistant-collapsed=${() => this.narrow && (this.assistantCollapsed = !this.assistantCollapsed)}
                     ></me-assistant>`
                 : nothing}

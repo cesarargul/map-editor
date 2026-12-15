@@ -55,8 +55,9 @@ function fakeHost() {
       store.transact(ops.label, (tx) => ops.remove?.forEach((r) => tx.delete(r.layerId, r.featureId)));
       return [];
     },
-    runProcess: async (id, values) => {
+    runProcess: async (id, values, ctx) => {
       processes.push({ id, values });
+      for (const f of [0, 0.001, 0.25, 0.5, 1]) ctx?.onProgress?.(f);
       if (id === 'fail') return null;
       if (values['DISTANCE'] === -1) {
         listeners.forEach((l) => l({ level: 'warning', text: 'Distancia no válida' }));
@@ -197,6 +198,7 @@ function scripted(turns: Array<AssistantTurn | Error>) {
         if (!t) throw new Error('sin más turnos');
         if (t instanceof Error) throw t;
         if (t.text) opts?.onText?.(t.text);
+        for (const c of t.toolCalls) opts?.onToolCall?.(c.name);
         return t;
       },
     }),
@@ -218,6 +220,32 @@ describe('sesión del asistente', () => {
     expect(s.entries.map((e) => e.kind)).toEqual(['user', 'tool', 'tool', 'assistant']);
     expect(s.entries[1]).toMatchObject({ status: 'done', label: 'Seleccionar' });
     expect(s.busy).toBe(false);
+  });
+
+  it('informa de lo que está haciendo: pensar, escribir, preparar, ejecutar (con avance) y confirmar', async () => {
+    const { host } = fakeHost();
+    const { provider } = scripted([
+      { text: 'Voy.', stop: 'tool', toolCalls: [{ id: 'p', name: 'run_process', args: { id: 'buffer', params: { INPUT: 'parcelas', DISTANCE: 5 } } }] },
+      { text: '', stop: 'tool', toolCalls: [{ id: 'd', name: 'delete_features', args: { layer: 'parcelas', ids: ['a'] } }] },
+      { text: 'Hecho.', stop: 'end', toolCalls: [] },
+    ]);
+    const s = new AssistantSession(host, { provider, model: 'm', confirmAbove: 50 });
+    const phases: string[] = [];
+    const progress: number[] = [];
+    s.on('changed', () => {
+      const a = s.activity;
+      const label = a ? `${a.phase}${a.tool ? `:${a.tool}` : ''}` : 'idle';
+      if (phases[phases.length - 1] !== label) phases.push(label);
+      const tool = s.entries.find((e) => e.kind === 'tool' && e.name === 'run_process');
+      if (tool?.kind === 'tool' && tool.progress !== undefined && progress[progress.length - 1] !== tool.progress) progress.push(tool.progress);
+      const pending = s.entries.find((e) => e.kind === 'tool' && e.status === 'pending');
+      if (pending) setTimeout(() => s.confirm(pending.id, false));
+    });
+    await s.send('haz cosas');
+    expect(phases).toEqual(['idle', 'thinking', 'writing', 'preparing:Ejecutar proceso', 'running:Ejecutar proceso', 'thinking', 'preparing:Borrar entidades', 'running:Borrar entidades', 'confirm:Borrar entidades', 'thinking', 'writing', 'idle']);
+    expect(progress).toEqual([0, 0.25, 0.5, 1]);
+    expect(s.entries.find((e) => e.kind === 'tool' && e.name === 'run_process')).not.toHaveProperty('progress', 1);
+    expect(s.activity).toBeNull();
   });
 
   it('espera la confirmación del usuario y respeta la negativa', async () => {
@@ -297,8 +325,10 @@ describe('proveedores', () => {
     expect(requests[0]).toMatchObject({ url: 'https://x.test/v1/models', auth: 'Bearer k' });
     const conv = p.createConversation({ model: 'a-model', system: 'sys', tools: [{ name: 'get_map_state', description: 'd', parameters: { type: 'object', properties: {} } }] });
     let streamed = '';
-    const t1 = await conv.send({ kind: 'user', text: 'hola' }, { onText: (d) => (streamed += d) });
+    const started: string[] = [];
+    const t1 = await conv.send({ kind: 'user', text: 'hola' }, { onText: (d) => (streamed += d), onToolCall: (n) => started.push(n) });
     expect(streamed).toBe('Miro.');
+    expect(started).toEqual(['get_map_state']);
     expect(t1).toEqual({ text: 'Miro.', stop: 'tool', toolCalls: [{ id: 'c1', name: 'get_map_state', args: { a: 1 } }] });
     const t2 = await conv.send({ kind: 'tool-results', results: [{ id: 'c1', content: '{}' }] });
     expect(t2.stop).toBe('end');
@@ -348,8 +378,10 @@ describe('proveedores', () => {
     const p = new AnthropicProvider({ baseUrl: 'https://api.anthropic.test', apiKey: 'k', fetch: fetchImpl });
     const conv = p.createConversation({ model: 'claude-opus-5-5', system: 'sys', tools: [{ name: 'get_map_state', description: 'd', parameters: { type: 'object', properties: {} } }], modelInfo: { id: 'claude-opus-5-5', maxOutput: 128000 } });
     let streamed = '';
-    const t1 = await conv.send({ kind: 'user', text: 'hola' }, { onText: (d) => (streamed += d) });
+    const started: string[] = [];
+    const t1 = await conv.send({ kind: 'user', text: 'hola' }, { onText: (d) => (streamed += d), onToolCall: (n) => started.push(n) });
     expect(streamed).toBe('Voy.');
+    expect(started).toEqual(['get_map_state']);
     expect(t1).toEqual({ text: 'Voy.', stop: 'tool', toolCalls: [{ id: 'tu1', name: 'get_map_state', args: { x: 1 } }] });
     expect(bodies[0]).toMatchObject({ model: 'claude-opus-5-5', max_tokens: 32000, system: 'sys', fallbacks: 'default', cache_control: { type: 'ephemeral' } });
     expect(bodies[0]!['tools']).toEqual([{ name: 'get_map_state', description: 'd', input_schema: { type: 'object', properties: {} } }]);

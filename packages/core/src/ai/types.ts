@@ -60,6 +60,8 @@ export interface SendOptions {
   signal?: AbortSignal;
   /** Fragmentos de texto según llegan (streaming). */
   onText?: (delta: string) => void;
+  /** El modelo empieza a escribir la llamada a una herramienta (sus argumentos pueden tardar en llegar). */
+  onToolCall?: (name: string) => void;
 }
 
 /**

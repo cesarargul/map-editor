@@ -101,6 +101,8 @@ class AnthropicConversation implements Conversation {
         opts.signal ? { signal: opts.signal } : {},
       );
       if (opts.onText) stream.on('text', opts.onText);
+      const onToolCall = opts.onToolCall;
+      if (onToolCall) stream.on('streamEvent', (ev) => ev.type === 'content_block_start' && ev.content_block.type === 'tool_use' && onToolCall(ev.content_block.name));
       message = await stream.finalMessage();
     } catch (err) {
       throw await providerError(err);

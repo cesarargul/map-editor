@@ -88,7 +88,7 @@ class OpenAiConversation implements Conversation {
     };
     const res = await this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), Accept: 'text/event-stream' }, body: JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) });
     if (!res.ok) throw await httpError(res);
-    const turn = (res.headers.get('Content-Type') ?? '').includes('text/event-stream') || !res.headers.get('Content-Type') ? await readStream(res, opts.onText) : readJson((await res.json()) as ChatCompletion, opts.onText);
+    const turn = (res.headers.get('Content-Type') ?? '').includes('text/event-stream') || !res.headers.get('Content-Type') ? await readStream(res, opts.onText, opts.onToolCall) : readJson((await res.json()) as ChatCompletion, opts.onText);
     // Solo se guarda el turno si ha ido bien (si falla, el usuario puede repetir el mensaje)
     this.messages.push(...added, {
       role: 'assistant',
@@ -132,13 +132,20 @@ function readJson(body: ChatCompletion, onText?: (d: string) => void): Assistant
   return { text, toolCalls, stop: stopOf(choice?.finish_reason, toolCalls.length) };
 }
 
-async function readStream(res: Response, onText?: (d: string) => void): Promise<AssistantTurn> {
+async function readStream(res: Response, onText?: (d: string) => void, onToolCall?: (name: string) => void): Promise<AssistantTurn> {
   if (!res.body) throw new ProviderError('Empty response');
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
   let text = '';
   let finish: string | null = null;
   const calls = new Map<number, { id: string; name: string; args: string }>();
+  const announced = new Set<number>();
+  const announce = (i: number) => {
+    const name = calls.get(i)?.name;
+    if (!name || announced.has(i)) return;
+    announced.add(i);
+    onToolCall?.(name);
+  };
   const handle = (data: string) => {
     if (data === '[DONE]') return;
     let chunk: StreamChunk;
@@ -160,6 +167,9 @@ async function readStream(res: Response, onText?: (d: string) => void): Promise<
       const cur = calls.get(i) ?? { id: '', name: '', args: '' };
       if (tc.id) cur.id = tc.id;
       if (tc.function?.name) cur.name += tc.function.name;
+      // El nombre puede llegar en trozos: se avisa cuando llega un fragmento sin él o empieza otra llamada
+      else announce(i);
+      for (const j of calls.keys()) if (j !== i) announce(j);
       if (tc.function?.arguments) cur.args += tc.function.arguments;
       calls.set(i, cur);
     }
@@ -177,6 +187,7 @@ async function readStream(res: Response, onText?: (d: string) => void): Promise<
     if (done) break;
   }
   if (buf.startsWith('data:')) handle(buf.slice(5).trim());
+  for (const i of calls.keys()) announce(i);
   const toolCalls: ToolCall[] = [...calls.entries()]
     .sort((a, b) => a[0] - b[0])
     .filter(([, c]) => c.name)

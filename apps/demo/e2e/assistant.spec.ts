@@ -5,7 +5,8 @@ import { devices, expect, test, type Page, type Route } from '@playwright/test';
  * petición al chat recibe el siguiente turno de la lista, en streaming (SSE).
  */
 
-type Turn = { text?: string; tools?: Array<{ name: string; args: Record<string, unknown> }> };
+/** `delay`: milisegundos que «piensa» el modelo antes de responder. */
+type Turn = { text?: string; tools?: Array<{ name: string; args: Record<string, unknown> }>; delay?: number };
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 
@@ -17,6 +18,7 @@ async function mockProvider(page: Page, turns: Turn[]) {
     if (req.url().endsWith('/models')) return route.fulfill({ headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify({ data: [{ id: 'modelo-prueba', supported_parameters: ['tools'] }, { id: 'otro' }] }) });
     requests.push(req.postDataJSON() as (typeof requests)[number]);
     const turn = turns.shift() ?? { text: '¿Algo más?' };
+    if (turn.delay) await new Promise((r) => setTimeout(r, turn.delay));
     const chunks: unknown[] = [];
     if (turn.text) chunks.push({ choices: [{ delta: { content: turn.text } }] });
     turn.tools?.forEach((t, i) => chunks.push({ choices: [{ delta: { tool_calls: [{ index: i, id: `call_${requests.length}_${i}`, function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }] }));
@@ -122,7 +124,7 @@ test.describe('móvil', () => {
   test.use(pixel);
 
   test('Asistente: hoja inferior plegable que cabe en la pantalla', async ({ page }) => {
-    await mockProvider(page, [{ text: 'Hola, ¿qué hago?' }]);
+    await mockProvider(page, [{ text: 'Hola, ¿qué hago?' }, { text: 'Hecho.', delay: 2500 }]);
     await seed(page);
     const vp = page.viewportSize()!;
     // El botón queda a la izquierda del buscador, sin taparlo ni a los botones del mapa ni a la barra
@@ -154,5 +156,53 @@ test.describe('móvil', () => {
     await panel.getByRole('button', { name: 'Desplegar' }).tap();
     await expect(panel.locator('textarea')).toBeVisible();
     await expect(panel.locator('.msg.assistant')).toHaveText('Hola, ¿qué hago?');
+
+    // Plegado mientras trabaja: la cabecera dice qué hace y, al terminar, vuelve el modelo
+    await panel.locator('textarea').fill('otra');
+    await panel.getByRole('button', { name: 'Enviar' }).tap();
+    await panel.getByRole('button', { name: 'Plegar' }).tap();
+    await expect(panel.locator('header .model.busy')).toHaveText('· Pensando…');
+    const head = (await panel.locator('header').boundingBox())!;
+    expect(head.x + head.width).toBeLessThanOrEqual(vp.width);
+    await expect(panel.locator('header .model')).toHaveText('· modelo-prueba', { timeout: 10000 });
   });
+});
+
+test('Asistente: indica lo que hace mientras trabaja y avisa en el botón al terminar con el panel cerrado', async ({ page }) => {
+  await mockProvider(page, [
+    { text: 'Miro el mapa.', tools: [{ name: 'get_map_state', args: {} }], delay: 1500 },
+    { text: 'Hay una capa.', delay: 4000 },
+    { text: 'Ya está.', delay: 1500 },
+  ]);
+  await seed(page);
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  const toggle = page.locator('map-editor button.assistant-toggle');
+  await panel.locator('textarea').fill('¿Qué hay en el mapa?');
+  await panel.locator('textarea').press('Enter');
+  // Mientras espera al modelo: animación y fase, siempre visibles
+  await expect(panel.locator('.activity')).toContainText('Pensando…');
+  await expect(panel.locator('.activity .dots i')).toHaveCount(3);
+  await expect(panel.locator('header .icon-wrap.busy')).toHaveCount(1);
+  // Con el panel cerrado, el botón late mientras trabaja
+  await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
+  await expect(toggle.locator('.badge.busy')).toBeVisible();
+  await toggle.click();
+  // Tras la herramienta, vuelve a pensar; pasados unos segundos se ve el tiempo transcurrido
+  await expect(panel.locator('.tool.done')).toHaveCount(1);
+  await expect(panel.locator('.activity')).toContainText('Pensando…');
+  await expect(panel.locator('.activity .elapsed')).toContainText(/\d+ s/);
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Hay una capa.');
+  await expect(panel.locator('.activity')).toHaveCount(0);
+  await expect(panel.locator('header .icon-wrap.busy')).toHaveCount(0);
+  // Termina con el panel cerrado: aviso fijo en el botón hasta abrirlo
+  await panel.locator('textarea').fill('Gracias');
+  await panel.locator('textarea').press('Enter');
+  await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
+  await expect(toggle.locator('.badge:not(.busy)')).toBeVisible({ timeout: 10000 });
+  await expect(toggle).toHaveAttribute('title', 'El asistente ha terminado');
+  await toggle.click();
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('Ya está.');
+  await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
+  await expect(toggle.locator('.badge')).toHaveCount(0);
 });

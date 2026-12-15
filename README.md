@@ -618,6 +618,8 @@ The **Assistant** button (next to place search) opens a chat where you ask for o
 
 What it can do: describe the map, read features and attributes, select by conditions on fields, area or length (new, add, remove, within the selection), select connected networks, set attributes (fixed values, measures, copies of other fields), add fields, delete features, create, show, hide and remove layers, zoom, list and run any tool of the processing toolbox with its options, undo and redo. It does not draw or reshape geometries yet.
 
+While it works, a line at the end of the chat says what it is doing (thinking, writing, preparing or running a tool, waiting for your confirmation) with an animation and the time elapsed; long processes show a progress bar. With the panel collapsed the header shows the same, and with the panel closed the Assistant button pulses while it works and keeps a dot when it has finished.
+
 The conversation lasts while the page is open; *New chat* clears it, and *Stop* interrupts the current answer. When a provider does not allow browser requests (CORS), the request is retried through the CORS proxy (`wms-proxy`), which must allow the provider host. The assistant can be hidden by leaving `assistant` out of `ui`.
 
 From code, `AssistantSession`, `createProvider` and `assistantHost(editor)` build the same chat for your own interface.

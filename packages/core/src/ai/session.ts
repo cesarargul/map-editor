@@ -28,9 +28,23 @@ export type ChatEntry =
       summary?: string;
       /** Texto de la confirmación (estado `pending`). */
       confirm?: string;
+      /** Avance (0–1) mientras se ejecuta, si la herramienta lo informa (procesos). */
+      progress?: number;
     }
   | { id: number; kind: 'error'; text: string }
   | { id: number; kind: 'notice'; text: string };
+
+/**
+ * Qué está haciendo el asistente mientras está ocupado: esperando al modelo (`thinking`), recibiendo
+ * su texto (`writing`), recibiendo la llamada a una herramienta (`preparing`), ejecutándola
+ * (`running`) o esperando la confirmación del usuario (`confirm`). `since`: cuándo empezó la fase
+ * (`Date.now()`); `tool`: etiqueta de la herramienta.
+ */
+export interface AssistantActivity {
+  phase: 'thinking' | 'writing' | 'preparing' | 'running' | 'confirm';
+  tool?: string;
+  since: number;
+}
 
 /** Entrada nueva (sin id). */
 type NewEntry = ChatEntry extends infer E ? (E extends ChatEntry ? Omit<E, 'id'> : never) : never;
@@ -77,6 +91,8 @@ export class AssistantSession {
   private confirmations = new Map<number, (ok: boolean) => void>();
   /** Resultados que no se han podido enviar (cancelación o error): van con el siguiente mensaje. */
   private pending: ToolResult[] = [];
+  private activityState: AssistantActivity | null = null;
+  private started = 0;
 
   constructor(
     private readonly host: AssistantHost,
@@ -90,6 +106,23 @@ export class AssistantSession {
   /** Esperando al modelo o ejecutando herramientas. */
   get busy(): boolean {
     return this.controller !== null;
+  }
+
+  /** Fase actual mientras está ocupado (`null` si no). */
+  get activity(): AssistantActivity | null {
+    return this.busy ? this.activityState : null;
+  }
+
+  /** Cuándo se envió el mensaje en curso (`Date.now()`). */
+  get startedAt(): number {
+    return this.started;
+  }
+
+  private setActivity(phase: AssistantActivity['phase'], tool?: string): void {
+    const cur = this.activityState;
+    if (cur && cur.phase === phase && cur.tool === tool) return;
+    this.activityState = { phase, ...(tool !== undefined ? { tool } : {}), since: Date.now() };
+    this.changed();
   }
 
   get model(): string {
@@ -128,6 +161,7 @@ export class AssistantSession {
     this.add({ kind: 'user', text: msg });
     const controller = new AbortController();
     this.controller = controller;
+    this.started = Date.now();
     this.changed();
     const signal = controller.signal;
     this.conversation ??= this.opts.provider.createConversation({
@@ -159,7 +193,10 @@ export class AssistantSession {
         input = { kind: 'tool-results', results };
       }
     } finally {
-      if (this.controller === controller) this.controller = null;
+      if (this.controller === controller) {
+        this.controller = null;
+        this.activityState = null;
+      }
       for (const resolve of this.confirmations.values()) resolve(false);
       this.confirmations.clear();
       this.changed();
@@ -170,12 +207,19 @@ export class AssistantSession {
   private async turn(input: TurnInput, signal: AbortSignal) {
     const entry = this.add<Extract<ChatEntry, { kind: 'assistant' }>>({ kind: 'assistant', text: '', streaming: true });
     let text = '';
+    this.setActivity('thinking');
     try {
       const turn = await this.conversation!.send(input, {
         signal,
         onText: (d) => {
           text += d;
+          // Tras empezar una llamada a herramienta, el texto suelto no cambia la fase
+          if (this.activityState?.phase !== 'preparing') this.setActivity('writing');
           this.update(entry.id, { text });
+        },
+        onToolCall: (name) => {
+          if (text.trim()) this.update(entry.id, { streaming: false });
+          this.setActivity('preparing', toolLabel(name));
         },
       });
       const final = turn.text || text;
@@ -196,7 +240,6 @@ export class AssistantSession {
   /** Ejecuta las herramientas pedidas, en orden. Tras una cancelación, las que faltan se dan por canceladas. */
   private async runTools(calls: ToolCall[], signal: AbortSignal): Promise<ToolResult[]> {
     const results: ToolResult[] = [];
-    const ctx: ToolContext = { host: this.host, signal, confirmAbove: this.opts.confirmAbove };
     for (const call of calls) {
       if (signal.aborted) {
         results.push({ id: call.id, content: 'Cancelled by the user.', isError: true });
@@ -204,6 +247,20 @@ export class AssistantSession {
       }
       const tool = getAssistantTool(call.name);
       const entry = this.add<Extract<ChatEntry, { kind: 'tool' }>>({ kind: 'tool', name: call.name, label: toolLabel(call.name), args: call.args, status: 'running' });
+      this.setActivity('running', entry.label);
+      // Avance en pasos de 1 % (los procesos lo informan muy a menudo)
+      let shown = -1;
+      const ctx: ToolContext = {
+        host: this.host,
+        signal,
+        confirmAbove: this.opts.confirmAbove,
+        onProgress: (f) => {
+          const pct = Math.floor(Math.max(0, Math.min(1, f)) * 100);
+          if (pct === shown) return;
+          shown = pct;
+          this.update(entry.id, { progress: pct / 100 });
+        },
+      };
       if (!tool) {
         this.update(entry.id, { status: 'error', summary: tr('core.ai.unknownTool') });
         results.push({ id: call.id, content: `Unknown tool "${call.name}".`, isError: true });
@@ -218,6 +275,7 @@ export class AssistantSession {
         const question = tool.confirm?.(call.args, ctx) ?? null;
         if (question) {
           this.update(entry.id, { status: 'pending', confirm: question });
+          this.setActivity('confirm', entry.label);
           const ok = await new Promise<boolean>((resolve) => this.confirmations.set(entry.id, resolve));
           this.confirmations.delete(entry.id);
           if (!ok) {
@@ -226,14 +284,15 @@ export class AssistantSession {
             continue;
           }
           this.update(entry.id, { status: 'running' });
+          this.setActivity('running', entry.label);
         }
         const out = await tool.run(call.args, ctx);
-        this.update(entry.id, { status: 'done', summary: out.summary });
+        this.update(entry.id, { status: 'done', summary: out.summary, progress: undefined });
         results.push({ id: call.id, content: clip(JSON.stringify(out.data ?? null)) });
       } catch (err) {
         const message = (err as Error)?.message ?? String(err);
         if (!(err instanceof ToolError)) console.error('[map-editor] error en la herramienta del asistente', call.name, err);
-        this.update(entry.id, { status: 'error', summary: message });
+        this.update(entry.id, { status: 'error', summary: message, progress: undefined });
         results.push({ id: call.id, content: message, isError: true });
       }
     }
