@@ -25,6 +25,7 @@ import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
 import { t } from '../i18n/index.js';
 import { SpeechCapture } from './speech.js';
+import { markdown } from './markdown.js';
 import { DEFAULT_CATALOG_URL, loadCatalog } from './catalog.js';
 
 /** Dónde se guarda la configuración en el navegador (fuera de la sesión autoguardada). */
@@ -74,7 +75,6 @@ export class MeAssistant extends EditorConsumer {
   static override properties = {
     ...EditorConsumer.properties,
     open: { type: Boolean, reflect: true },
-    collapsed: { type: Boolean, reflect: true },
     view: { state: true },
     draft: { state: true },
     form: { state: true },
@@ -86,8 +86,6 @@ export class MeAssistant extends EditorConsumer {
     catalogUrl: { type: String },
   };
   declare open: boolean;
-  /** Plegado (móvil): solo la cabecera. */
-  declare collapsed: boolean;
   declare view: 'chat' | 'settings';
   declare draft: string;
   /** Configuración en edición (diálogo de ajustes). */
@@ -133,9 +131,6 @@ export class MeAssistant extends EditorConsumer {
         padding: 6px 6px 6px 12px;
         border-bottom: 1px solid var(--me-border);
       }
-      :host([collapsed]) header {
-        border-bottom: none;
-      }
       header h2 {
         font-size: 15px;
         margin: 0;
@@ -164,10 +159,6 @@ export class MeAssistant extends EditorConsumer {
         flex-direction: column;
         gap: 8px;
       }
-      :host([collapsed]) .body,
-      :host([collapsed]) form.input {
-        display: none;
-      }
       .msg {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
@@ -183,6 +174,86 @@ export class MeAssistant extends EditorConsumer {
       }
       .assistant {
         align-self: flex-start;
+        white-space: normal;
+      }
+      .assistant > :first-child {
+        margin-top: 0;
+      }
+      .assistant > :last-child {
+        margin-bottom: 0;
+      }
+      .assistant p,
+      .assistant ul,
+      .assistant ol,
+      .assistant pre,
+      .assistant blockquote,
+      .assistant .md-table {
+        margin: 0 0 8px;
+      }
+      .assistant ul,
+      .assistant ol {
+        padding-left: 20px;
+      }
+      .assistant li > ul,
+      .assistant li > ol,
+      .assistant li > p {
+        margin: 2px 0;
+      }
+      .assistant .md-h {
+        margin-top: 10px;
+      }
+      .assistant .md-h1 {
+        font-size: 1.1em;
+      }
+      .assistant code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.9em;
+        background: var(--me-bg-alt);
+        border-radius: 4px;
+        padding: 0 3px;
+      }
+      .assistant pre {
+        background: var(--me-bg-alt);
+        border: 1px solid var(--me-border);
+        border-radius: var(--me-radius);
+        padding: 6px 8px;
+        overflow-x: auto;
+        white-space: pre;
+      }
+      .assistant pre code {
+        background: none;
+        padding: 0;
+      }
+      .assistant blockquote {
+        border-left: 3px solid var(--me-border);
+        padding-left: 8px;
+        color: var(--me-fg-muted);
+      }
+      .assistant hr {
+        border: none;
+        border-top: 1px solid var(--me-border);
+        margin: 8px 0;
+      }
+      .assistant a {
+        color: var(--me-primary);
+      }
+      .assistant .md-table {
+        max-width: 100%;
+        overflow-x: auto;
+      }
+      .assistant table {
+        border-collapse: collapse;
+        font-size: 0.92em;
+      }
+      .assistant th,
+      .assistant td {
+        border: 1px solid var(--me-border);
+        padding: 3px 6px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .assistant th {
+        background: var(--me-bg-alt);
       }
       .assistant.streaming::after {
         content: '▍';
@@ -407,6 +478,30 @@ export class MeAssistant extends EditorConsumer {
         padding: 8px;
         border-top: 1px solid var(--me-border);
       }
+      .draft {
+        flex: 1;
+        min-width: 0;
+        position: relative;
+        display: flex;
+      }
+      .draft button.clear {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: var(--me-fg-muted);
+      }
+      .draft button.clear svg {
+        width: 16px;
+        height: 16px;
+      }
+      .draft textarea {
+        padding-right: 36px;
+      }
       textarea {
         flex: 1;
         resize: none;
@@ -532,7 +627,6 @@ export class MeAssistant extends EditorConsumer {
   constructor() {
     super();
     this.open = false;
-    this.collapsed = false;
     this.view = isAssistantConfigured(this.stored.settings) ? 'chat' : 'settings';
     this.draft = '';
     this.mic = 'idle';
@@ -644,11 +738,9 @@ export class MeAssistant extends EditorConsumer {
     const session = settingsView ? null : this.getSession();
     return html`
       <header>
-        <h2 @click=${() => this.fire('me-toggle-assistant-collapsed')}>
+        <h2>
           <span class=${session?.busy ? 'icon-wrap busy' : 'icon-wrap'} style="display:contents">${icons.assistant}</span><span>${t('assistant.title')}</span>
-          ${!settingsView && session?.activity && this.collapsed
-            ? html`<span class="model busy">· ${this.activityText(session.activity)}</span>`
-            : !settingsView && this.stored.settings.model
+          ${!settingsView && this.stored.settings.model
               ? html`<span class="model" title=${this.stored.settings.model}>· ${this.stored.settings.model}</span>`
               : nothing}
         </h2>
@@ -666,9 +758,6 @@ export class MeAssistant extends EditorConsumer {
               ${icons.settings}
             </button>`
           : nothing}
-        <button class="icon collapse" title=${t(this.collapsed ? 'assistant.expand' : 'assistant.collapse')} aria-label=${t(this.collapsed ? 'assistant.expand' : 'assistant.collapse')} @click=${() => this.fire('me-toggle-assistant-collapsed')}>
-          ${this.collapsed ? icons.up : icons.down}
-        </button>
         <button class="icon" title=${t('common.close')} aria-label=${t('common.close')} @click=${() => this.fire('me-close-assistant')}>${icons.close}</button>
       </header>
       ${settingsView ? html`<div class="body">${this.renderSettings()}</div>` : this.renderChat(session)}
@@ -690,6 +779,7 @@ export class MeAssistant extends EditorConsumer {
           </div>`
         : nothing}
       <form class="input" @submit=${this.submit}>
+        <div class="draft">
         <textarea
           rows="1"
           .value=${this.draft}
@@ -708,6 +798,10 @@ export class MeAssistant extends EditorConsumer {
             }
           }}
         ></textarea>
+        ${this.draft
+          ? html`<button type="button" class="clear" title=${t('assistant.clear')} aria-label=${t('assistant.clear')} @click=${this.clearDraft}>${icons.close}</button>`
+          : nothing}
+        </div>
         ${this.renderMic()}
         ${busy
           ? html`<button type="button" class="outline" title=${t('assistant.stop')} aria-label=${t('assistant.stop')} @click=${() => session?.stop()}>${icons.stop}</button>`
@@ -850,7 +944,7 @@ export class MeAssistant extends EditorConsumer {
       case 'user':
         return html`<div class="msg user">${e.text}</div>`;
       case 'assistant':
-        return html`<div class="msg assistant ${e.streaming ? 'streaming' : ''}">${e.text}</div>`;
+        return html`<div class="msg assistant ${e.streaming ? 'streaming' : ''}">${markdown(e.text)}</div>`;
       case 'error':
         return html`<div class="error-msg" role="alert">${e.text}</div>`;
       case 'notice':
@@ -895,10 +989,19 @@ export class MeAssistant extends EditorConsumer {
     const text = this.draft.trim();
     const session = this.getSession();
     if (!text || !session || session.busy) return;
+    // El dictado en curso escribiría en el mensaje ya enviado: se detiene sin añadir nada
+    if (this.mic !== 'idle') this.cancelMic();
     this.draft = '';
     const ta = this.renderRoot.querySelector<HTMLTextAreaElement>('textarea');
     if (ta) ta.style.height = 'auto';
     void session.send(text);
+  };
+
+  /** Borra el mensaje (y detiene el dictado si estaba en marcha). */
+  private clearDraft = () => {
+    if (this.mic !== 'idle') this.cancelMic();
+    this.setDraft('');
+    this.focusInput();
   };
 
   private newChat = () => {

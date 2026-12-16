@@ -8,6 +8,7 @@ import { createProvider, isAssistantConfigured, defaultAssistantSettings } from 
 import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type TurnInput } from '../src/ai/types.js';
 import { ALGORITHMS } from '../src/processing/algorithms.js';
 import { FeatureStore } from '../src/store/store.js';
+import { tr } from '../src/messages/index.js';
 import { hasMessage } from '../src/i18n.js';
 import type { FeatureRef } from '../src/types.js';
 import type { AssistantEditor } from '../src/ai/tool-kit.js';
@@ -315,6 +316,28 @@ describe('herramientas del asistente: estilo, validación, servicios y edición'
     await expect(call(host, 'style_layer', { layer: 'parcelas', style: { color: 'rojo' } })).rejects.toThrow(/colour/i);
     await expect(call(host, 'style_layer', { layer: 'parcelas', labels: { text: '{nombre}' } })).rejects.toThrow(/nombre/);
     await expect(call(host, 'style_layer', { layer: 'parcelas', thematic: { kind: 'ranges', field: 'uso' } })).rejects.toThrow(/numeric/);
+  });
+
+  it('style_layer vuelve al estilo anterior si el mapa no lo admite', async () => {
+    const { host, store } = withEditor();
+    const before = structuredClone(store.getLayer('parcelas')!.style);
+    let warn: ((m: { level: 'warning'; text: string }) => void) | null = null;
+    const onMessage = host.onMessage;
+    host.onMessage = (fn) => {
+      warn = fn as typeof warn;
+      return onMessage(fn);
+    };
+    const editor = host.editor as unknown as { updateLayer: (id: string, patch: never) => void };
+    const update = editor.updateLayer;
+    let first = true;
+    editor.updateLayer = (id, patch) => {
+      update(id, patch);
+      // el renderizador avisa al aplicar el primer cambio (no al restaurar)
+      if (first) warn?.({ level: 'warning', text: tr('core.style.invalid', { layer: 'Parcelas', error: 'expresión no válida' }) });
+      first = false;
+    };
+    await expect(call(host, 'style_layer', { layer: 'parcelas', style: { color: '#00ff00', width: 4 } })).rejects.toThrow(/previous one was kept: expresión no válida/);
+    expect(store.getLayer('parcelas')!.style).toEqual(before);
   });
 
   it('validation: ejecuta, lista, arregla las automáticas y elige opción en las manuales', async () => {

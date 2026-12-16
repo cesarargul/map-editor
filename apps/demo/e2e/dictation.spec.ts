@@ -212,6 +212,17 @@ test('Asistente: el micrófono escribe el mensaje sin enviarlo (reconocimiento d
   await panel.locator('.mic-line').getByRole('button', { name: 'Cancelar' }).click();
   await expect(textarea).toHaveValue('Hola, selecciona los árboles sanos');
   await expect(panel.locator('.mic-line')).toHaveCount(0);
+  // Enviar con el dictado en marcha: se envía lo escrito, el mensaje queda vacío y el dictado se detiene
+  await panel.getByRole('button', { name: 'Borrar el mensaje' }).click();
+  await panel.getByRole('button', { name: 'Dictar el mensaje' }).click();
+  await expect(textarea).toHaveValue('selecciona los árboles sanos');
+  await panel.getByRole('button', { name: 'Enviar' }).click();
+  await expect(panel.locator('.mic-line')).toHaveCount(0);
+  await expect(textarea).toHaveValue('');
+  await expect.poll(() => captured.chat.length).toBeGreaterThan(0);
+  expect(JSON.stringify(captured.chat[0])).toContain('selecciona los árboles sanos');
+  await page.waitForTimeout(300);
+  await expect(textarea).toHaveValue('');
 });
 
 test('Asistente: el micrófono graba y transcribe con el proveedor', async ({ page }) => {

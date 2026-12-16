@@ -53,6 +53,7 @@ export class MeAttributePanel extends EditorConsumer {
     ...EditorConsumer.properties,
     addingField: { state: true },
     dismissible: { type: Boolean },
+    collapsible: { type: Boolean },
     collapsed: { type: Boolean },
     dictation: { attribute: false },
     dictated: { state: true },
@@ -64,6 +65,8 @@ export class MeAttributePanel extends EditorConsumer {
   declare dictated: { key: string; fields: string[] } | null;
   /** Pantallas estrechas: muestra los botones para plegar y cerrar el panel. */
   declare dismissible: boolean;
+  /** Botón para plegarlo (en pantallas estrechas, donde ocupa la parte de abajo) */
+  declare collapsible: boolean;
   /** Solo se ve la cabecera (nombre de la capa y estado), para no tapar el mapa. */
   declare collapsed: boolean;
 
@@ -139,6 +142,7 @@ export class MeAttributePanel extends EditorConsumer {
     super();
     this.addingField = false;
     this.dismissible = false;
+    this.collapsible = false;
     this.collapsed = false;
     this.dictation = null;
     this.dictated = null;
@@ -194,7 +198,7 @@ export class MeAttributePanel extends EditorConsumer {
   }
 
   private toggleButton() {
-    return this.dismissible
+    return this.collapsible
       ? html`<button class="icon" title=${t(this.collapsed ? 'attrs.show' : 'attrs.hide')} aria-label=${t(this.collapsed ? 'attrs.show' : 'attrs.hide')} aria-expanded=${!this.collapsed} @click=${() => this.fire('me-toggle-attributes')}>
           ${this.collapsed ? icons.up : icons.down}
         </button>`

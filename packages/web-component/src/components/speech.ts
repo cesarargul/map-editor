@@ -67,6 +67,8 @@ export class SpeechCapture {
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (e) => {
+      // Tras cancelar (o enviar el mensaje) pueden llegar resultados tardíos: no se escriben
+      if (this.cancelled) return;
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i]!;

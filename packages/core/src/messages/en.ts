@@ -987,6 +987,7 @@ export const en: Record<keyof typeof es, Message> = {
   "core.snap.on": "Snapping on",
   "core.split.atEnd": "That point is an end of the line: tap further in to split it.",
   "core.split.tapLine": "Tap a line of an editable layer where you want to split it.",
+  "core.style.invalid": "The map does not accept the style of “{layer}”: {error}",
   "core.store.duplicateLayer": "A layer with id {id} already exists",
   "core.store.noFeature": "Feature {feature} does not exist in layer {layer}",
   "core.tool.continue-line": "Continue line",

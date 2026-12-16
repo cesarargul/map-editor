@@ -630,6 +630,39 @@ test('los paneles de capas y de atributos tienen cada uno su propio scroll', asy
   expect(m.inViewport).toBe(true);
 });
 
+test('el panel de atributos no depende del de capas: sitio propio con muchas capas, se cierra con su X', async ({ page }) => {
+  await ready(page);
+  await page.setViewportSize({ width: 1200, height: 700 });
+  const ids = await page.evaluate(() => {
+    for (let i = 1; i <= 61; i++) window.editor.createLayer(`Capa ${i}`, 'Point');
+    const layer = window.editor.createLayer('Datos', 'Point', { fields: [{ name: 'nombre', type: 'string' as const }] });
+    const a = window.editor.store.transact('x', (tx) => tx.add(layer.id, { type: 'Point', coordinates: [-3.7, 40.4] }, { nombre: 'A' }));
+    const b = window.editor.store.transact('x', (tx) => tx.add(layer.id, { type: 'Point', coordinates: [-3.71, 40.4] }, { nombre: 'B' }));
+    return { layer: layer.id, a, b };
+  });
+  // sin selección no hay panel de atributos: las capas usan todo el alto
+  await expect(page.locator('me-attribute-panel')).toHaveCount(0);
+  await page.evaluate((x) => window.editor.setSelection([{ layerId: x.layer, featureId: x.a }]), ids);
+  const attrs = page.locator('me-attribute-panel');
+  await expect(attrs.locator('input[aria-label="nombre"]')).toHaveValue('A');
+  const h = await page.evaluate(() => {
+    const root = document.querySelector('map-editor')!.shadowRoot!;
+    return { side: root.querySelector('.side')!.getBoundingClientRect().height, attrs: root.querySelector('me-attribute-panel')!.getBoundingClientRect().height };
+  });
+  expect(h.attrs).toBeGreaterThan(h.side * 0.35); // las 62 capas no lo aplastan
+
+  // cerrar las capas deja los atributos
+  await page.locator('me-layer-panel').getByRole('button', { name: 'Cerrar capas' }).click();
+  await expect(page.locator('me-layer-panel')).toHaveCount(0);
+  await expect(attrs.locator('input[aria-label="nombre"]')).toBeVisible();
+  // sin botón de plegar en escritorio; la X lo cierra y otra selección lo vuelve a abrir
+  await expect(attrs.getByRole('button', { name: 'Ocultar atributos' })).toHaveCount(0);
+  await attrs.getByRole('button', { name: 'Cerrar atributos' }).click();
+  await expect(attrs).toHaveCount(0);
+  await page.evaluate((x) => window.editor.setSelection([{ layerId: x.layer, featureId: x.b }]), ids);
+  await expect(attrs.locator('input[aria-label="nombre"]')).toHaveValue('B');
+});
+
 declare global {
   interface Window {
     editor: import('@map-editor/core').MapEditor;
@@ -2521,4 +2554,29 @@ test('Grupos de capas: se recuperan con la sesión', async ({ page }) => {
   expect(groups).toEqual([{ name: 'Mi grupo', collapsed: true, layers: ['A', 'B'] }]);
   await expect(page.locator('me-layer-panel li.group-row')).toContainText('Mi grupo');
   await expect(page.locator('me-layer-panel li.in-group')).toHaveCount(0);
+});
+
+test('un estilo que el mapa no admite avisa y la capa sigue dibujada al cambiar el mapa base', async ({ page }) => {
+  await ready(page);
+  const r = await page.evaluate(async () => {
+    const ed = window.editor;
+    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    const l = ed.createLayer('Curvas', 'LineString', { fields: [{ name: 'c', type: 'number' }] });
+    ed.store.transact('x', (tx) => {
+      for (let k = 0; k < 10; k++) tx.add(l.id, { type: 'LineString', coordinates: [[-3.7 + k * 0.001, 40], [-3.7 + k * 0.001, 40.001]] }, { c: k });
+    });
+    ed.map.jumpTo({ center: [-3.695, 40.0005], zoom: 15 });
+    await sleep(500);
+    // Rangos con cortes repetidos: la expresión «step» no es válida para MapLibre
+    ed.store.updateLayer(l.id, { style: { ...l.style, thematic: { kind: 'ranges', field: 'c', classes: [{ min: 0, max: 5, color: '#ff0000' }, { min: 5, max: 5, color: '#00ff00' }, { min: 5, max: 9, color: '#0000ff' }], otherColor: '#999999' } } as never });
+    await sleep(300);
+    const drawn = () => (ed.map.getLayer(`me-${l.id}-line`) ? ed.map.queryRenderedFeatures({ layers: [`me-${l.id}-line`] }).length : -1);
+    const before = drawn();
+    ed.setBasemap('none');
+    await sleep(1500);
+    return { before, after: drawn() };
+  });
+  await expect(page.locator('map-editor .toast', { hasText: 'El mapa no admite el estilo de «Curvas»' }).first()).toBeVisible();
+  expect(r.before).toBeGreaterThan(0);
+  expect(r.after).toBeGreaterThan(0);
 });

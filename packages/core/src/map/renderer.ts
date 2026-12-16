@@ -84,6 +84,11 @@ export function layerPaint(base: LayerStyle, dim = 1) {
   } satisfies Record<keyof ReturnType<typeof renderLayerIds>, Record<string, unknown>>;
 }
 
+/** Estilo básico con el que se dibuja una capa cuyo estilo MapLibre no admite (conserva el color si es válido). */
+function safeStyle(style: LayerStyle): LayerStyle {
+  return { color: /^#[0-9a-f]{3,8}$/i.test(style.color) ? style.color : '#3388ff', fillOpacity: 0.25, lineWidth: 2.5, lineDash: 'solid', opacity: 1, pointRadius: 5, pointStrokeColor: '#ffffff', pointStrokeWidth: 1.5 };
+}
+
 /** Quita las propiedades sin valor (MapLibre no las admite al crear la capa). */
 const hasRange = (r: ScaleRange | undefined) => !!r && (!!r.minScale || !!r.maxScale);
 
@@ -142,7 +147,14 @@ export class Renderer {
   /** Crea fuentes/capas que falten (tras cargar un estilo nuevo). */
   ensureAll(): void {
     this.ensureOverlay();
-    for (const layer of this.store.getLayers()) this.ensureLayer(layer);
+    // Cada capa por separado: un fallo en una no deja sin dibujar las siguientes
+    for (const layer of this.store.getLayers()) {
+      try {
+        this.ensureLayer(layer);
+      } catch (err) {
+        this.onStyleError?.(layer.id, err instanceof Error ? err.message : String(err));
+      }
+    }
   }
 
   ensureOverlay(): void {
@@ -310,62 +322,48 @@ export class Renderer {
       map.addSource(src, { type: 'geojson', data: this.collection(layer.id), promoteId: FID });
     }
     const ids = renderLayerIds(layer.id);
-    const before = this.firstOverlayLayer();
     const vis = layer.visible ? 'visible' : 'none';
-    const paint = layerPaint(layer.style, this.dimFor(layer.id));
-    if (!map.getLayer(ids.fill)) {
-      map.addLayer(
-        {
-          id: ids.fill,
-          type: 'fill',
-          source: src,
-          filter: POLY,
-          layout: { visibility: vis },
-          paint: paint.fill as never,
-        },
-        before,
-      );
-    }
-    if (!map.getLayer(ids.changes)) {
-      map.addLayer(
-        {
-          id: ids.changes,
-          type: 'line',
-          source: src,
-          filter: ['all', LINEISH, ['!=', ['get', STATUS], 'original']],
-          layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': STATUS_COLOR, 'line-opacity': 0.45, ...paint.changes },
-        },
-        before,
-      );
-    }
-    if (!map.getLayer(ids.line)) {
-      map.addLayer(
-        {
-          id: ids.line,
-          type: 'line',
-          source: src,
-          filter: LINEISH,
-          layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
-          paint: defined(paint.line) as never,
-        },
-        before,
-      );
-    }
-    if (!map.getLayer(ids.point)) {
-      map.addLayer(
-        {
-          id: ids.point,
-          type: 'circle',
-          source: src,
-          filter: POINT,
-          layout: { visibility: vis },
-          paint: paint.point as never,
-        },
-        before,
-      );
-    }
+    const specs = (paint: ReturnType<typeof layerPaint>) => ({
+      fill: { id: ids.fill, type: 'fill', source: src, filter: POLY, layout: { visibility: vis }, paint: defined(paint.fill) },
+      changes: {
+        id: ids.changes,
+        type: 'line',
+        source: src,
+        filter: ['all', LINEISH, ['!=', ['get', STATUS], 'original']],
+        layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': STATUS_COLOR, 'line-opacity': 0.45, ...paint.changes },
+      },
+      line: { id: ids.line, type: 'line', source: src, filter: LINEISH, layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' }, paint: defined(paint.line) },
+      point: { id: ids.point, type: 'circle', source: src, filter: POINT, layout: { visibility: vis }, paint: defined(paint.point) },
+    });
+    const add = (paint: ReturnType<typeof layerPaint>) => {
+      const before = this.firstOverlayLayer();
+      const all = specs(paint);
+      for (const key of ['fill', 'changes', 'line', 'point'] as const) if (!map.getLayer(ids[key])) map.addLayer(all[key] as Parameters<MlMap['addLayer']>[0], before);
+    };
+    const errors = this.catchErrors(() => add(layerPaint(layer.style, this.dimFor(layer.id))));
+    // Un estilo que MapLibre no admite no crea la capa: se dibuja con el estilo básico (y se avisa)
+    if (Object.values(ids).some((id) => !map.getLayer(id))) this.catchErrors(() => add(layerPaint(safeStyle(layer.style), this.dimFor(layer.id))));
+    if (errors.length) this.onStyleError?.(layer.id, errors[0]!);
     this.ensureLabels(layer);
+  }
+
+  /** Recibe los errores de estilo de una capa (valores que MapLibre no admite). */
+  onStyleError: ((layerId: string, message: string) => void) | null = null;
+
+  /** Errores que MapLibre emite (o lanza) mientras se ejecuta `fn`, p. ej. al validar un estilo. */
+  private catchErrors(fn: () => void): string[] {
+    const errors: string[] = [];
+    const onError = (e: { error?: unknown }) => void errors.push(e.error instanceof Error ? e.error.message : String(e.error));
+    this.map.on('error', onError);
+    try {
+      fn();
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.map.off('error', onError);
+    }
+    return errors;
   }
 
   removeLayer(layerId: string): void {
@@ -395,9 +393,12 @@ export class Renderer {
     const vis = layer.visible ? 'visible' : 'none';
     for (const id of Object.values(ids)) map.setLayoutProperty(id, 'visibility', vis);
     const paint = layerPaint(layer.style, this.dimFor(layer.id));
-    for (const key of Object.keys(paint) as Array<keyof typeof paint>) {
-      for (const [prop, value] of Object.entries(paint[key])) map.setPaintProperty(ids[key], prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
-    }
+    const errors = this.catchErrors(() => {
+      for (const key of Object.keys(paint) as Array<keyof typeof paint>) {
+        for (const [prop, value] of Object.entries(paint[key])) map.setPaintProperty(ids[key], prop as Parameters<MlMap['setPaintProperty']>[1], value as never);
+      }
+    });
+    if (errors.length) this.onStyleError?.(layer.id, errors[0]!);
     this.ensureLabels(layer);
   }
 

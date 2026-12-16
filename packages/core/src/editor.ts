@@ -371,6 +371,10 @@ export class MapEditor {
 
     this.coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
     this.renderer = new Renderer(this.map, this.store, this.coarse, this.labelFonts);
+    // Un estilo que MapLibre no admite (la capa se dibuja con uno básico): avisar con el motivo
+    this.renderer.onStyleError = (layerId, error) => {
+      this.message('warning', tr('core.style.invalid', { layer: this.store.getLayer(layerId)?.name ?? layerId, error }));
+    };
     this.tools = {
       select: new SelectTool('select'),
       'select-network': new SelectNetworkTool(),
