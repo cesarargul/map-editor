@@ -91,6 +91,7 @@ export class MapEditorElement extends LitElement {
     selectionOpen: { state: true },
     searchOpen: { state: true },
     assistantOpen: { state: true },
+    pickPrompt: { state: true },
     assistantBusy: { state: true },
     assistantUnread: { state: true },
     issuesCollapsed: { state: true },
@@ -146,6 +147,8 @@ export class MapEditorElement extends LitElement {
   declare searchOpen: boolean;
   /** Asistente IA abierto (la conversación se conserva al cerrarlo). */
   declare assistantOpen: boolean;
+  /** Texto mientras se espera a que el usuario toque un punto (`pickPoint`, p. ej. para el asistente). */
+  declare pickPrompt: string | null;
   /** Asistente plegado (móvil): solo su cabecera. */
   /** El asistente trabaja (su botón late con el panel cerrado). */
   declare assistantBusy: boolean;
@@ -359,6 +362,33 @@ export class MapEditorElement extends LitElement {
         height: min(600px, calc(100% - 90px));
         /* Por encima de los paneles y avisos: lo ha abierto el usuario */
         z-index: 26;
+      }
+      .assistant[hidden] {
+        display: none;
+      }
+      /* «Toca el punto»: por encima del asistente, que es quien suele pedirlo */
+      .pick {
+        position: absolute;
+        top: 64px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(420px, calc(100% - 140px));
+        z-index: 27;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 8px 8px 12px;
+        border: 2px solid var(--me-primary);
+      }
+      .pick > span {
+        flex: 1;
+        font-weight: 600;
+      }
+      .pick > svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        color: var(--me-primary);
       }
       .bottom-left {
         position: absolute;
@@ -654,6 +684,12 @@ export class MapEditorElement extends LitElement {
           top: 70px;
           bottom: auto;
         }
+        .pick {
+          left: 10px;
+          right: 58px;
+          width: auto;
+          transform: none;
+        }
       }
     `,
   ];
@@ -679,6 +715,7 @@ export class MapEditorElement extends LitElement {
     this.terrainEncoding = '';
     this.searchOpen = false;
     this.assistantOpen = false;
+    this.pickPrompt = null;
     this.assistantBusy = false;
     this.assistantUnread = false;
     this.ui = ALL_UI.join(' ');
@@ -774,6 +811,7 @@ export class MapEditorElement extends LitElement {
       ed.on('message', (m) => this.toast(m.level, m.text)),
       ed.on('session-recoverable', (s) => (this.recoverable = s)),
       ed.on('busy-changed', (b) => this.onBusy(b.busy, b.label)),
+      ed.on('pick-point-changed', ({ prompt }) => (this.pickPrompt = prompt)),
       ed.on('tool-changed', ({ tool }) => {
         // la herramienta «Vértices» abre su tabla abajo, en lugar de la validación
         if (tool === 'vertices') this.issuesOpen = false;
@@ -1044,6 +1082,7 @@ export class MapEditorElement extends LitElement {
                 ? html`${this.narrow ? nothing : this.renderAssistantToggle()}
                     <me-assistant
                       class="assistant panel"
+                      ?hidden=${this.narrow && !!this.pickPrompt}
                       .editor=${ed}
                       .catalogUrl=${this.catalogUrl || DEFAULT_CATALOG_URL}
                       .open=${this.assistantOpen}
@@ -1067,6 +1106,12 @@ export class MapEditorElement extends LitElement {
             `
           : nothing}
         ${ed && this.has('toolbar') && !this.quickFormShown(ed) ? html`<me-edit-actions class="actions" .editor=${ed}></me-edit-actions>` : nothing}
+        ${this.pickPrompt
+          ? html`<div class="pick panel" role="status" aria-live="polite">
+              ${icons.location}<span>${this.pickPrompt}</span>
+              <button class="outline" @click=${() => this._editor?.cancelPickPoint()}>${t('common.cancel')}</button>
+            </div>`
+          : nothing}
         ${this.renderRecovery()} ${this.renderToasts()}
         ${this.busyLabel
           ? html`<div class="busy" role="status" aria-live="polite" aria-busy="true">

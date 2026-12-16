@@ -10,6 +10,7 @@ import {
   lineCuts,
   mirrorGeometry,
   orthogonalize,
+  parametricShape,
   perpendicularFoot,
   pointsAlong,
   rectangleFrom,
@@ -145,5 +146,48 @@ describe('herramientas CAD', () => {
     expect(end.length).toBe(1);
     expect(haversine(end[0]![1]!, at(20, 0))).toBeLessThan(0.01);
     expect(() => trimLine(line, [], 0.5)).toThrow(CadError);
+  });
+});
+
+describe('formas paramétricas', () => {
+  const c: Position = [-3.7, 40.4, 650];
+  const near = (a: number, b: number, tol = 0.05) => expect(Math.abs(a - b)).toBeLessThan(tol);
+
+  it('rectángulo centrado: lados en metros, giro horario y la Z del ancla', () => {
+    const r = parametricShape('rectangle', c, { width: 20, height: 10 });
+    expect(r).toHaveLength(5);
+    expect(r[0]).toEqual(r[4]);
+    near(haversine(r[0]!, r[1]!), 20);
+    near(haversine(r[1]!, r[2]!), 10);
+    near(azimuth(r[0]!, r[1]!), 90, 0.01); // el ancho, este-oeste
+    expect(r.every((p) => p[2] === 650)).toBe(true);
+    // Girado 30° en sentido horario: el lado de 20 m apunta a 120°
+    const g = parametricShape('rectangle', c, { width: 20, height: 10, rotation: 30 });
+    near(azimuth(g[0]!, g[1]!), 120, 0.01);
+    near(haversine(g[0]!, g[1]!), 20);
+  });
+
+  it('círculo, cuadrado, polígono regular y línea por longitud y rumbo', () => {
+    const circle = parametricShape('circle', c, { radius: 5, segments: 32 });
+    expect(circle).toHaveLength(33);
+    for (const p of circle) near(haversine(c, p), 5);
+    const sq = parametricShape('square', c, { size: 8 });
+    near(haversine(sq[0]!, sq[1]!), 8);
+    const hex = parametricShape('regular_polygon', c, { radius: 10, sides: 6 });
+    expect(hex).toHaveLength(7);
+    near((azimuth(c, hex[0]!) + 180) % 360, 180, 0.01); // primer vértice al norte
+    near(haversine(hex[0]!, hex[1]!), 10); // en un hexágono, lado = radio
+    const line = parametricShape('line', [-3.7, 40.4], { length: 100, azimuth: 45 });
+    expect(line).toHaveLength(2);
+    near(haversine(line[0]!, line[1]!), 100, 0.2);
+    near(azimuth(line[0]!, line[1]!), 45, 0.05);
+    expect(line[1]).toHaveLength(2); // sin Z si el ancla no la tiene
+  });
+
+  it('medidas que faltan o no valen: error con su mensaje', () => {
+    expect(() => parametricShape('rectangle', c, { width: 10 })).toThrow(CadError);
+    expect(() => parametricShape('circle', c, { radius: -1 })).toThrow(CadError);
+    expect(() => parametricShape('regular_polygon', c, { radius: 3, sides: 2 })).toThrow(CadError);
+    expect(() => parametricShape('line', c, { length: 10 })).toThrow(CadError);
   });
 });

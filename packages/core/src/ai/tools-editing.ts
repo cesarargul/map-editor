@@ -1,8 +1,13 @@
+import type { Geometry, Position } from 'geojson';
 import { EXPORT_FORMATS } from '../io/index.js';
+import { acceptsGeometry } from '../edit/clipboard.js';
+import { bbox, fromMercator, toMercator } from '../geom/coords.js';
+import { transformGeometry2D } from '../tools/transform.js';
+import { parseGeometry } from './tools-drawing.js';
 import { tr, type CoreKey } from '../messages/index.js';
 import type { ToolId } from '../tools/tool.js';
 import type { FeatureRef } from '../types.js';
-import { bool, confirmCount, hasCriteria, layerParam, matchFeatures, needEditor, num, resolveLayer, str, strList, target, ToolError, withWarnings, type AssistantHost, type AssistantTool, type ToolContext } from './tool-kit.js';
+import { bool, confirmCount, hasCriteria, layerParam, matchFeatures, needEditor, num, pointArg, resolveLayer, str, strList, target, ToolError, withWarnings, type AssistantHost, type AssistantTool, type ToolContext } from './tool-kit.js';
 
 /** Herramientas de exportar, guardar en origen, geometría sobre la selección, copiar/pegar y herramientas interactivas. */
 
@@ -10,7 +15,7 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 const FORMATS = EXPORT_FORMATS.map((f) => f.id);
 
-const GEOMETRY_OPS = ['offset', 'buffer', 'orthogonalize', 'move', 'simplify', 'densify', 'points_along', 'centerline', 'reverse', 'merge'] as const;
+const GEOMETRY_OPS = ['offset', 'buffer', 'orthogonalize', 'move', 'rotate', 'scale', 'replace', 'simplify', 'densify', 'points_along', 'centerline', 'reverse', 'merge'] as const;
 type GeometryOp = (typeof GEOMETRY_OPS)[number];
 
 /** Herramientas interactivas que el asistente puede dejar activas (el usuario dibuja). */
@@ -54,6 +59,27 @@ function selectTarget(host: AssistantHost, a: Record<string, unknown>): FeatureR
 function targetCount(host: AssistantHost, a: Record<string, unknown>): number {
   if (a['layer'] !== undefined && hasCriteria(a)) return matchFeatures(host, resolveLayer(host, a['layer']), a).length;
   return host.getSelection().length;
+}
+
+/** Gira (grados en sentido horario) o escala la selección alrededor de su centro, del de cada entidad o de lng/lat. */
+function transformSelection(host: AssistantHost, a: Record<string, unknown>, op: 'rotate' | 'scale'): FeatureRef[] {
+  const value = op === 'rotate' ? needNumber(a, 'angle', 'degrees clockwise') : needNumber(a, 'factor', 'scale factor');
+  if (op === 'scale' && !(value > 0)) throw new ToolError('"factor" must be greater than zero.');
+  const feats = host.getSelection().map((r) => ({ ref: r, f: host.store.getFeature(r.layerId, r.featureId) })).filter((x) => x.f?.geometry);
+  const centre = (gs: Geometry[]): Position | null => {
+    const b = gs.map((g) => bbox(g)).filter((x): x is NonNullable<typeof x> => !!x);
+    if (!b.length) return null;
+    const lo = toMercator([Math.min(...b.map((x) => x[0])), Math.min(...b.map((x) => x[1]))]);
+    const hi = toMercator([Math.max(...b.map((x) => x[2])), Math.max(...b.map((x) => x[3]))]);
+    return fromMercator([(lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2]);
+  };
+  const fixed = a['lng'] !== undefined || a['lat'] !== undefined ? pointArg(a) : null;
+  const together = fixed ?? (str(a['pivot']) === 'each' ? null : centre(feats.map((x) => x.f!.geometry!)));
+  const update = feats.map(({ ref, f }) => {
+    const c = together ?? centre([f!.geometry!])!;
+    return { ...ref, geometry: transformGeometry2D(f!.geometry!, c, op, op === 'rotate' ? -value : value) };
+  });
+  return host.applyEdit({ label: tr(op === 'rotate' ? 'core.undo.rotate' : 'core.undo.scale', { count: update.length }), update, node: true });
 }
 
 const optLayer = (host: AssistantHost, ref: unknown) => (ref === undefined || ref === null || ref === '' ? null : resolveLayer(host, ref).id);
@@ -144,7 +170,7 @@ const tools: AssistantTool[] = [
     spec: {
       name: 'edit_geometry',
       description:
-        'Geometry operations on the selected features (or on the ones given with layer + ids/where/all, which become the selection). One undo step each. offset: parallel line at "distance" m (negative = left; keep_original). buffer: polygons at "distance" m (dissolve, target_layer). orthogonalize: square the corners of buildings (max_deviation degrees, default 20). move: shift by "distance" m towards "azimuth" degrees (copy=true keeps the original). simplify: remove vertices closer than "tolerance" m to the line. densify: add vertices so no segment is longer than "max_length" m. points_along: points every "spacing" m or "count" points (endpoints, target_layer). centerline: axis of elongated polygons (min_branch m, main_only, target_layer). reverse: reverse line direction. merge: join the selected features of a layer into one.',
+        'Geometry operations on the selected features (or on the ones given with layer + ids/where/all, which become the selection). One undo step each. offset: parallel line at "distance" m (negative = left; keep_original). buffer: polygons at "distance" m (dissolve, target_layer). orthogonalize: square the corners of buildings (max_deviation degrees, default 20). move: shift by "distance" m towards "azimuth" degrees (copy=true keeps the original). rotate: turn by "angle" degrees clockwise. scale: resize by "factor" (2 = double). Both around the centre of all the features together (pivot "together", default), of each one (pivot "each") or around lng/lat. replace: give exactly one feature a new "geometry" (attributes and photos are kept). simplify: remove vertices closer than "tolerance" m to the line. densify: add vertices so no segment is longer than "max_length" m. points_along: points every "spacing" m or "count" points (endpoints, target_layer). centerline: axis of elongated polygons (min_branch m, main_only, target_layer). reverse: reverse line direction. merge: join the selected features of a layer into one.',
       parameters: {
         type: 'object',
         properties: {
@@ -152,6 +178,12 @@ const tools: AssistantTool[] = [
           ...target(),
           distance: { type: 'number' },
           azimuth: { type: 'number', description: 'Degrees clockwise from north.' },
+          angle: { type: 'number', description: 'Degrees clockwise (rotate).' },
+          factor: { type: 'number', description: 'Scale factor (scale).' },
+          pivot: { type: 'string', enum: ['together', 'each'] },
+          lng: { type: 'number', description: 'Longitude of the rotation/scale centre.' },
+          lat: { type: 'number', description: 'Latitude of the rotation/scale centre.' },
+          geometry: { type: 'object', description: 'New GeoJSON geometry (replace), [lng, lat] or [lng, lat, z] positions.' },
           copy: { type: 'boolean' },
           keep_original: { type: 'boolean' },
           dissolve: { type: 'boolean' },
@@ -191,6 +223,17 @@ const tools: AssistantTool[] = [
             return ed.orthogonalizeSelection(num(a['max_deviation']) ?? 20);
           case 'move':
             return ed.moveSelectionBy({ distance: needNumber(a, 'distance', 'metres'), azimuth: needNumber(a, 'azimuth', 'degrees'), copy: bool(a['copy']) });
+          case 'rotate':
+          case 'scale':
+            return transformSelection(host, a, op);
+          case 'replace': {
+            const sel = host.getSelection();
+            if (sel.length !== 1) throw new ToolError(`replace changes exactly one feature; ${sel.length} are given.`);
+            const layer = host.getLayer(sel[0]!.layerId)!;
+            const geometry = parseGeometry(a['geometry'], 'geometry');
+            if (!acceptsGeometry(layer.geometryKind, geometry)) throw new ToolError(`A ${geometry.type} does not fit layer "${layer.name}".`);
+            return host.applyEdit({ label: tr('core.undo.aiReplace'), update: [{ ...sel[0]!, geometry }], node: true });
+          }
           case 'simplify':
             return ed.simplifySelection({ tolerance: needNumber(a, 'tolerance', 'metres') });
           case 'densify':
@@ -251,7 +294,7 @@ const tools: AssistantTool[] = [
     spec: {
       name: 'set_tool',
       description:
-        'Activates an interactive tool so the USER does the drawing or picking on the map (you cannot draw geometries yourself). Drawing tools work on the active layer: pass "layer" to make it active first. "gps_start" turns on the device location and "gps_center" centres the map on it. Tell the user what to do next (e.g. "tap the map to add vertices, double-tap to finish").',
+        'Activates an interactive tool so the USER draws or picks on the map (when they want to draw by hand; to draw yourself use create_features or create_shape). Drawing tools work on the active layer: pass "layer" to make it active first. "gps_start" turns on the device location and "gps_center" centres the map on it. Tell the user what to do next (e.g. "tap the map to add vertices, double-tap to finish").',
       parameters: { type: 'object', properties: { tool: { type: 'string', enum: [...Object.keys(INTERACTIVE), 'gps_start', 'gps_center'] }, layer: layerParam }, required: ['tool'] },
     },
     run: (a, { host }) => {

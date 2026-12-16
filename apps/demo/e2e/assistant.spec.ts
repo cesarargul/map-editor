@@ -174,6 +174,50 @@ test('Asistente: busca en el catálogo y añade una capa WMS', async ({ page }) 
   expect(await page.evaluate(() => window.editor.getRasterLayers().map((r) => r.title))).toContain('Carreteras');
 });
 
+/** Posición en pantalla (coordenadas de la página) de un punto del mapa. */
+async function screenOf(page: Page, lngLat: [number, number]) {
+  return page.evaluate((ll) => {
+    const p = window.editor.map.project(ll);
+    const r = window.editor.map.getCanvas().getBoundingClientRect();
+    return { x: r.left + p.x, y: r.top + p.y };
+  }, lngLat);
+}
+
+test('Asistente: pide un punto del mapa, dibuja una forma y se deshace en un paso', async ({ page }) => {
+  const requests = await mockProvider(page, [
+    { tools: [{ name: 'pick_point', args: { prompt: 'Toca la esquina de la parcela' } }] },
+    { tools: [{ name: 'create_shape', args: { layer: 'Parcelas', shape: 'circle', lng: -3.6995, lat: 40.0005, radius: 10, properties: { uso: 'pozo' } } }] },
+    { text: 'He dibujado el círculo.' },
+  ]);
+  await seed(page);
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.6995, 40.0003], zoom: 17 }));
+  await configure(page);
+  const panel = page.locator('me-assistant');
+  await panel.locator('textarea').fill('Dibuja un pozo de 10 m de radio aquí');
+  await panel.locator('textarea').press('Enter');
+  // Aviso con el texto del asistente; el toque va al punto y no a la herramienta (no selecciona)
+  const pick = page.locator('map-editor .pick');
+  await expect(pick).toContainText('Toca la esquina de la parcela');
+  const corner = await screenOf(page, [-3.6989, 40.0001]);
+  await page.mouse.click(corner.x + 3, corner.y + 2);
+  await expect(pick).toHaveCount(0);
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('He dibujado el círculo.');
+  // El modelo recibe el punto ajustado al vértice de la parcela
+  const picked = JSON.parse(requests[1]!.messages.filter((m) => m.role === 'tool').at(-1)!.content!);
+  expect(picked.lng).toBeCloseTo(-3.6989, 7);
+  expect(picked.lat).toBeCloseTo(40.0001, 7);
+  expect(picked.snapped).toMatchObject({ layer: 'Parcelas', to: 'vertex' });
+  const after = await page.evaluate(() => {
+    const id = window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id;
+    const feats = window.editor.store.getFeatures(id);
+    const sel = window.editor.getSelection();
+    return { count: feats.length, uso: feats.at(-1)!.properties['uso'], ring: (feats.at(-1)!.geometry as { coordinates: number[][][] }).coordinates[0]!.length, sel: sel.length };
+  });
+  expect(after).toEqual({ count: 4, uso: 'pozo', ring: 65, sel: 1 });
+  await page.evaluate(() => window.editor.undo());
+  expect(await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id).filter((f) => f.status !== 'deleted').length)).toBe(3);
+});
+
 test.describe('móvil', () => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
   test.use(pixel);
@@ -285,4 +329,30 @@ test('Asistente: indica lo que hace mientras trabaja y avisa en el botón al ter
   await expect(panel.locator('.msg.assistant').last()).toHaveText('Ya está.');
   await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
   await expect(toggle.locator('.badge')).toHaveCount(0);
+});
+
+test.describe('móvil: pedir un punto', () => {
+  const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
+  test.use(pixel);
+
+  test('Asistente en el móvil: el chat se aparta mientras se pide el punto y se puede cancelar', async ({ page }) => {
+    const requests = await mockProvider(page, [{ tools: [{ name: 'pick_point', args: { prompt: 'Toca el pozo' } }] }, { text: 'Vale, sin punto.' }]);
+    await seed(page);
+    await configure(page, true);
+    const panel = page.locator('me-assistant');
+    await panel.locator('textarea').fill('Un círculo aquí');
+    await panel.getByRole('button', { name: 'Enviar' }).tap();
+    const pick = page.locator('map-editor .pick');
+    await expect(pick).toContainText('Toca el pozo');
+    await expect(panel).toBeHidden();
+    // El aviso cabe en la pantalla, bajo la barra de herramientas
+    const box = (await pick.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await pick.getByRole('button', { name: 'Cancelar' }).tap();
+    await expect(pick).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.msg.assistant').last()).toHaveText('Vale, sin punto.');
+    expect(JSON.parse(requests[1]!.messages.filter((m) => m.role === 'tool').at(-1)!.content!)).toEqual({ cancelled: true });
+  });
 });

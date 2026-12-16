@@ -19,6 +19,11 @@ export interface EditOps {
    * `keep` conserva la actual.
    */
   select?: 'result' | 'keep';
+  /**
+   * Crear los nodos en los cruces con las capas conectadas (si la casilla «Nodos en cruces» está
+   * activa), como al dibujar. Las herramientas interactivas ya lo hacen; sirve para el asistente.
+   */
+  node?: boolean;
 }
 
 /** No hay nada que aplicar. */

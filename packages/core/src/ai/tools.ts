@@ -38,6 +38,7 @@ import { LAYER_TOOLS, mapStateExtras, styleSummary } from './tools-layers.js';
 import { QUALITY_TOOLS } from './tools-quality.js';
 import { SERVICE_TOOLS } from './tools-services.js';
 import { EDITING_TOOLS } from './tools-editing.js';
+import { DRAWING_TOOLS } from './tools-drawing.js';
 
 /**
  * Herramientas del asistente: lo que la IA puede consultar y hacer en el editor. Cada una tiene su
@@ -546,6 +547,6 @@ const tools: AssistantTool[] = [
 ];
 
 /** Herramientas del asistente, en el orden en que se describen al modelo. */
-export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...tools, ...LAYER_TOOLS, ...QUALITY_TOOLS, ...SERVICE_TOOLS, ...EDITING_TOOLS];
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...tools, ...LAYER_TOOLS, ...QUALITY_TOOLS, ...SERVICE_TOOLS, ...EDITING_TOOLS, ...DRAWING_TOOLS];
 
 export const getAssistantTool = (name: string): AssistantTool | undefined => ASSISTANT_TOOLS.find((t) => t.spec.name === name);
