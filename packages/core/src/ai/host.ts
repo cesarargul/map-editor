@@ -1,9 +1,15 @@
+import type { ServiceCatalog } from '../catalog.js';
 import type { MapEditor } from '../editor.js';
 import type { AssistantHost } from './tools.js';
 
-/** Las operaciones del editor que usan las herramientas del asistente. */
-export function assistantHost(ed: MapEditor): AssistantHost {
+/**
+ * Las operaciones del editor que usan las herramientas del asistente. `catalog` carga el catálogo
+ * de servicios WMS/WMTS (lo da la interfaz, que conoce su URL); sin él no se puede buscar en él.
+ */
+export function assistantHost(ed: MapEditor, opts: { catalog?: () => Promise<ServiceCatalog> } = {}): AssistantHost {
   return {
+    editor: ed,
+    ...(opts.catalog ? { catalog: opts.catalog } : {}),
     store: ed.store,
     getLayers: () => ed.getLayers(),
     getLayer: (id) => ed.getLayer(id),

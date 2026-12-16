@@ -10,7 +10,8 @@ export const DEFAULT_CATALOG_URL = 'https://raw.githubusercontent.com/cesarargul
 
 const cache = new Map<string, Promise<ServiceCatalog>>();
 
-async function loadCatalog(url: string): Promise<ServiceCatalog> {
+/** Descarga el catálogo (una vez por URL mientras dura la página). */
+export async function loadCatalog(url: string): Promise<ServiceCatalog> {
   let p = cache.get(url);
   if (!p) {
     p = fetch(url).then(async (res) => {

@@ -1036,6 +1036,7 @@ export class MapEditorElement extends LitElement {
                     <me-assistant
                       class="assistant panel"
                       .editor=${ed}
+                      .catalogUrl=${this.catalogUrl || DEFAULT_CATALOG_URL}
                       .open=${this.assistantOpen}
                       .collapsed=${this.narrow && this.assistantCollapsed}
                       @me-close-assistant=${() => this.toggleAssistant(false)}

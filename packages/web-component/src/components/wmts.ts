@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { chooseInfoFormat, layerMercatorGrid, wmtsInfoTemplate, wmtsTemplate, type WmtsCapabilities, type WmtsLayer } from '@map-editor/core';
+import { layerMercatorGrid, wmtsLayerDef, type WmtsCapabilities, type WmtsLayer } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -288,28 +288,8 @@ export class MeWmtsDialog extends EditorConsumer {
     try {
       for (const l of c.layers) {
         if (!this.selected.has(l.identifier)) continue;
-        const grid = layerMercatorGrid(c, l);
-        if (!grid) continue;
-        // Formato: el elegido si la capa lo tiene; si no, PNG (transparencia) o el primero
-        const format = (this.format && l.formats.includes(this.format) ? this.format : null) ?? l.formats.find((f) => /png/i.test(f)) ?? l.formats[0] ?? 'image/png';
-        const style = l.styles.find((s) => s.isDefault) ?? l.styles[0];
-        // Consulta de información (GetFeatureInfo), si el servicio la ofrece para la capa
-        const infoFormat = chooseInfoFormat([...l.infoFormats, ...l.infoResourceUrls.map((r) => r.format)]);
-        const infoUrl = infoFormat ? wmtsInfoTemplate(c, l, grid, infoFormat, style?.identifier) : null;
-        this.editor!.addWmtsLayer({
-          title: l.title,
-          template: wmtsTemplate(c, l, grid, { format, fallbackUrl: this.url.trim() }),
-          layer: l.identifier,
-          format,
-          tileSize: grid.tileSize,
-          minzoom: grid.minzoom,
-          maxzoom: grid.maxzoom,
-          useProxy: this.useProxy,
-          serviceTitle: c.title,
-          ...(l.bbox ? { bbox: l.bbox } : {}),
-          ...(style?.legendUrl ? { legendUrl: style.legendUrl } : {}),
-          ...(infoUrl && infoFormat ? { infoUrl, infoFormat } : {}),
-        });
+        const def = wmtsLayerDef(c, l, { url: this.url, format: this.format, useProxy: this.useProxy });
+        if (def) this.editor!.addWmtsLayer(def);
       }
       this.close();
     } catch (err) {

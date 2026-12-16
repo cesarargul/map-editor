@@ -1,5 +1,5 @@
 import { css, html, nothing } from 'lit';
-import { chooseInfoFormat, flattenWmsLayers, orderInfoFormats, webMercatorCode, type WmsCapabilities, type WmsLayer } from '@map-editor/core';
+import { flattenWmsLayers, webMercatorCode, wmsDefaultFormat, wmsLayerDef, type WmsCapabilities, type WmsLayer } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -275,8 +275,7 @@ export class MeWmsDialog extends EditorConsumer {
       const { capabilities, useProxy } = await this.editor!.connectWms(this.url);
       this.caps = capabilities;
       this.useProxy = useProxy;
-      const formats = capabilities.formats;
-      this.format = formats.find((f) => f === 'image/png') ?? formats.find((f) => /png/i.test(f)) ?? formats[0] ?? 'image/png';
+      this.format = wmsDefaultFormat(capabilities);
       if (!flattenWmsLayers(capabilities.layers).some(({ layer }) => layer.name)) this.error = t('wms.noLayers');
       // Desde el catálogo: la capa queda elegida y a la vista
       const pick = this.initialLayer;
@@ -297,29 +296,10 @@ export class MeWmsDialog extends EditorConsumer {
   private add = () => {
     const c = this.caps;
     if (!c) return;
-    const base = c.getMapUrl || this.url.trim();
     for (const { layer } of flattenWmsLayers(c.layers)) {
       if (!layer.name || !this.selected.has(layer.name)) continue;
-      const crs = webMercatorCode(layer);
-      if (!crs) continue;
-      const legend = layer.styles[0]?.legendUrl;
-      // Consulta de información (GetFeatureInfo) si la capa es consultable
-      const infoFormat = layer.queryable && c.featureInfoUrl ? chooseInfoFormat(c.featureInfoFormats) : null;
-      this.editor!.addWmsLayer({
-        title: layer.title,
-        url: base,
-        version: c.version,
-        layers: [layer.name],
-        styles: [''],
-        format: this.format,
-        transparent: !/jpe?g/i.test(this.format),
-        crs,
-        useProxy: this.useProxy,
-        serviceTitle: c.title,
-        ...(layer.bbox ? { bbox: layer.bbox } : {}),
-        ...(legend ? { legendUrl: legend } : {}),
-        ...(infoFormat ? { infoUrl: c.featureInfoUrl!, infoFormat, infoFormats: orderInfoFormats(c.featureInfoFormats) } : {}),
-      });
+      const def = wmsLayerDef(c, layer, { url: this.url, format: this.format, useProxy: this.useProxy });
+      if (def) this.editor!.addWmsLayer(def);
     }
     this.close();
   };
