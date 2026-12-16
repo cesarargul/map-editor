@@ -986,6 +986,7 @@ export const es = {
   "core.snap.on": "Snapping activado",
   "core.split.atEnd": "Ese punto es un extremo de la línea: toca más hacia dentro para dividirla.",
   "core.split.tapLine": "Toca una línea de una capa editable donde quieras dividirla.",
+  "core.style.invalid": "El mapa no admite el estilo de «{layer}»: {error}",
   "core.store.duplicateLayer": "Ya existe una capa con id {id}",
   "core.store.noFeature": "La entidad {feature} no existe en la capa {layer}",
   "core.tool.continue-line": "Continuar línea",

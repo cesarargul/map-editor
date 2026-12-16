@@ -312,7 +312,7 @@ editor.setSnapConfig({
 The small arrow next to the *Select* button opens the selection menu:
 
 - **Select** — the selection tool.
-- **Add to selection** — a mode that replaces Shift (handy on a phone): each tap adds or removes a feature and dragging draws a selection rectangle. While it is on, the *Select* button shows a cursor with a plus sign.
+- **Add to selection** — a mode that replaces Shift (handy on a phone): each tap adds or removes a feature and dragging draws a selection rectangle. While it is on, the *Select* button shows a cursor with a plus sign; tapping *Select* (or pressing V) turns it off and goes back to the normal selection, with vertex editing.
 - **Select connected network** — a tool: tap a feature to select its whole network, everything joined to it through shared vertices, and so on (a whole pipe network from one pipe), in the layers that form nodes (*Topology* tab). Hidden layers are followed in the search, but only features of visible layers are selected. Each tap replaces the selection; with Shift or *Add to selection* the network is added to it, and tapping an empty spot clears it. In 3D, two vertices at different elevations (more than the snapping Z tolerance, 1 cm) are not connected, so a crossing at different levels stops the network; points and vertices without Z connect regardless of elevation. A line passing over another one without a vertex is not connected (validation flags it as a *crossing without node*). While it is active, the *Select* button shows its icon; Esc or *Select* goes back to the normal selection.
 - **Select all** and **Invert selection** — in the active layer.
 
@@ -489,6 +489,8 @@ While recording, the screen is kept on (where the browser supports it): with the
 
 - **Automatic drawing order:** loaded layers (files, OGC API Features collections, PostGIS tables) are placed by geometry type, so nothing gets hidden under a polygon: polygons at the bottom, then mixed layers and lines, and points on top. Each new layer goes above the highest existing layer of its type (or a lower one); layers already on the map are never moved, so a manual order is kept. To keep the plain loading order (last loaded on top), use `layer-order="load"` (Angular: `layerOrder`; core: `layerOrder` option or `editor.setLayerOrderMode('load')`). The helper `orderByGeometry(layers, addedIds)` computes the order without a map.
 - The panel opens with the layers button at the top right of the map and closes with the **×** at the top right of the panel itself, like the other panels.
+- If the map cannot draw a layer's style (for example, a colour rule with repeated range limits), the layer is drawn with a basic style instead of disappearing, and a warning names the layer and the reason. When the assistant applies such a style, the previous one is kept.
+- The **attributes panel** is independent of the layers panel: it appears when you select features, whether the layers panel is open or closed, and closes with its own **×** (selecting again opens it). With both open on a computer, the layers list takes at most about half of the column, so the attributes always have room even with many layers.
 - A filter box above the list filters layers by name as you type, ignoring case and accents.
 - Under the filter, the **Show**, **Hide** and **Invert** buttons change the visibility of all layers at once, WMS/WMTS layers included.
 
@@ -610,7 +612,7 @@ From code: `await editor.runProcess('intersection', { INPUT: zones.id, OVERLAY: 
 
 ## AI assistant
 
-The **Assistant** button (next to place search) opens a chat where you ask for operations in plain language, for example *"select the parcels larger than 1 ha"*, *"fill the `use` field with 'urban' in the selected ones"* or *"buffer the pipes 5 m"*. The assistant reads the layers, fields and selection, and acts through the same operations as the interface; every change is one undo step (and it can undo itself).
+The **Assistant** button (next to place search; on a phone, under *Processing*) opens a chat where you ask for operations in plain language, for example *"select the parcels larger than 1 ha"*, *"fill the `use` field with 'urban' in the selected ones"* or *"buffer the pipes 5 m"*. The assistant reads the layers, fields and selection, and acts through the same operations as the interface; every change is one undo step (and it can undo itself).
 
 **Settings** (gear button): choose the provider, the API key and the model. Supported providers: Anthropic (Claude), OpenAI, Google Gemini, OpenRouter, OpenCode Zen, Ollama and LM Studio (local, no key) and any OpenAI-compatible API (custom URL). *See models* lists the models of the provider so you can pick any of them; models that cannot use tools are flagged, since the assistant needs them. The key is stored only in this browser (`localStorage`) and sent only to the chosen provider; *Forget key* removes it.
 
@@ -627,7 +629,7 @@ What it can do:
 - **Processing:** list and run any tool of the processing toolbox with its options.
 - **Export:** it prepares the file of a layer, a layer group or the validation report (format, CRS, only changes, photos) and the chat shows a *Download* button; nothing is saved until you tap it.
 
-While it works, a line at the end of the chat says what it is doing (thinking, writing, preparing or running a tool, waiting for your confirmation) with an animation and the time elapsed; long processes show a progress bar. With the panel collapsed the header shows the same, and with the panel closed the Assistant button pulses while it works and keeps a dot when it has finished.
+Answers are shown with their formatting (bold, lists, tables, code). The **×** in the message box clears it. While it works, a line at the end of the chat says what it is doing (thinking, writing, preparing or running a tool, waiting for your confirmation) with an animation and the time elapsed; long processes show a progress bar. With the panel closed (its conversation is kept) the Assistant button pulses while it works and keeps a dot when it has finished.
 
 The conversation lasts while the page is open; *New chat* clears it, and *Stop* interrupts the current answer. When a provider does not allow browser requests (CORS), the request is retried through the CORS proxy (`wms-proxy`), which must allow the provider host. The assistant can be hidden by leaving `assistant` out of `ui`.
 
@@ -643,7 +645,7 @@ Three ways to turn voice into values, chosen in *Settings → Voice dictation* (
 - **Provider transcription**: the recording is transcribed with the provider's speech-to-text model (`gpt-4o-mini-transcribe` for OpenAI; any model name for OpenAI-compatible APIs that offer `/audio/transcriptions`) and then interpreted by the chat model.
 - **Browser speech recognition**: the browser listens and shows the text live. It needs a connection and the browser may send the voice to Google or Apple servers.
 
-The assistant chat has a **microphone** next to *Send* that uses the same way: tap it, speak, and tap it again to finish. The text is written into the message box (after anything already typed) without sending it, so you can check it first; *Cancel* in the line above leaves the message as it was. Setting dictation to *Off* hides both microphones.
+The assistant chat has a **microphone** next to *Send* that uses the same way: tap it, speak, and tap it again to finish. The text is written into the message box (after anything already typed) without sending it, so you can check it first; *Cancel* in the line above leaves the message as it was, and sending while still dictating stops the dictation. Setting dictation to *Off* hides both microphones.
 
 Recordings stop after 60 s. When no way is available (for example Anthropic, which accepts neither audio nor transcription, in a browser without speech recognition) the button is shown greyed out and the settings say why. Without a connection, recordings made with the first two ways wait in the browser (IndexedDB) and are processed when the connection comes back; the form shows how many are pending and a message tells which fields were filled.
 
@@ -655,7 +657,7 @@ Recordings stop after 60 s. When no way is available (for example Anthropic, whi
 - Handles are larger and snapping and selection tolerances are doubled on touch screens.
 - On narrow screens the layers panel starts collapsed and the attributes of the selected feature open in a collapsible bottom sheet.
 - With the GPS on, points and vertices can be taken at your position and lines recorded while walking (see [Field capture](#field-capture-gps)).
-- The AI assistant opens as a bottom sheet that can be collapsed to its header to see the map.
+- The GPS button and the map scale sit at the bottom right, just above the attribution; the AI assistant button is under *Processing* and the assistant opens as a bottom sheet (the × closes it and keeps the conversation).
 
 ## Keyboard shortcuts
 

@@ -91,7 +91,6 @@ export class MapEditorElement extends LitElement {
     selectionOpen: { state: true },
     searchOpen: { state: true },
     assistantOpen: { state: true },
-    assistantCollapsed: { state: true },
     assistantBusy: { state: true },
     assistantUnread: { state: true },
     issuesCollapsed: { state: true },
@@ -148,7 +147,6 @@ export class MapEditorElement extends LitElement {
   /** Asistente IA abierto (la conversación se conserva al cerrarlo). */
   declare assistantOpen: boolean;
   /** Asistente plegado (móvil): solo su cabecera. */
-  declare assistantCollapsed: boolean;
   /** El asistente trabaja (su botón late con el panel cerrado). */
   declare assistantBusy: boolean;
   /** Ha terminado con el panel cerrado: aviso en el botón hasta abrirlo. */
@@ -250,6 +248,10 @@ export class MapEditorElement extends LitElement {
       me-attribute-panel {
         flex: 0 1 auto;
         min-height: 0;
+      }
+      /* Con los dos paneles, alto fijo: las capas no pasan del 55 % y los atributos tienen siempre el resto */
+      .side.both {
+        height: calc(100% - 120px);
       }
       /* Sin panel de atributos, el de capas usa todo el alto disponible */
       .side > me-layer-panel:only-child {
@@ -376,6 +378,10 @@ export class MapEditorElement extends LitElement {
       .bottom-left me-status-bar {
         flex: 0 1 auto;
         min-width: 0;
+      }
+      /* Mismo alto que el botón del mapa base, que está al lado */
+      .bottom-left > button.panel {
+        padding: 6px 10px;
       }
       .table {
         height: min(38vh, 320px);
@@ -574,6 +580,9 @@ export class MapEditorElement extends LitElement {
           /* Por encima de los botones del mapa: si no, tapan la X de los paneles */
           z-index: 5;
         }
+        .side.both {
+          height: auto;
+        }
         me-layer-panel {
           max-height: 50%;
         }
@@ -597,13 +606,19 @@ export class MapEditorElement extends LitElement {
         .map-buttons {
           top: 212px;
         }
-        /* A la izquierda del buscador: no mueve los botones del mapa (que no deben tapar las hojas inferiores) */
-        .assistant-toggle {
-          top: 160px;
+        /* En la columna de botones del mapa, bajo «Procesos» */
+        .map-buttons > .assistant-toggle {
+          position: relative;
+          top: auto;
           left: auto;
-          right: 58px;
         }
-        /* Hoja inferior (como los paneles); plegada, solo la cabecera */
+        /* Ubicación y escala: abajo a la derecha, justo encima de las atribuciones */
+        /* Con un panel abajo (atributos, capas), por encima de él para que el GPS siga a mano */
+        .map-buttons.bottom {
+          top: auto;
+          bottom: calc(44px + var(--me-side-raise, 0px));
+        }
+        /* Hoja inferior (como los paneles) */
         .assistant {
           top: auto;
           left: 10px;
@@ -612,9 +627,6 @@ export class MapEditorElement extends LitElement {
           width: auto;
           height: 55%;
           z-index: 27;
-        }
-        .assistant[collapsed] {
-          height: auto;
         }
         .search[open] {
           top: 62px;
@@ -667,7 +679,6 @@ export class MapEditorElement extends LitElement {
     this.terrainEncoding = '';
     this.searchOpen = false;
     this.assistantOpen = false;
-    this.assistantCollapsed = false;
     this.assistantBusy = false;
     this.assistantUnread = false;
     this.ui = ALL_UI.join(' ');
@@ -794,7 +805,6 @@ export class MapEditorElement extends LitElement {
         this.quickAttrs = true;
         this.attrDismissed = false;
         this.attrExpanded = true;
-        if (!this.narrow) this.panelOpen = true;
       }),
       ed.on('features-changed', (e) => this.emit('editor-change', e)),
       ed.on('selection-changed', (e) => this.emit('selection-change', e)),
@@ -872,10 +882,14 @@ export class MapEditorElement extends LitElement {
     this.sideObserver ??= new ResizeObserver(() => {
       const h = this.observedSide ? this.observedSide.getBoundingClientRect().height : 0;
       this.style.setProperty('--me-side-h', `${Math.round(h)}px`);
+      this.style.setProperty('--me-side-raise', h ? `${Math.round(h) + 20}px` : '0px');
     });
     this.sideObserver.disconnect();
     if (side) this.sideObserver.observe(side);
-    else this.style.setProperty('--me-side-h', '0px');
+    else {
+      this.style.setProperty('--me-side-h', '0px');
+      this.style.setProperty('--me-side-raise', '0px');
+    }
   }
 
   protected override updated(changed: PropertyValues<this>): void {
@@ -923,7 +937,6 @@ export class MapEditorElement extends LitElement {
       void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('.assistant-toggle')?.focus());
       return;
     }
-    this.assistantCollapsed = false;
     this.assistantUnread = false;
     this.geometryOpen = this.selectionOpen = this.searchOpen = false;
   }
@@ -1000,13 +1013,19 @@ export class MapEditorElement extends LitElement {
                 ? html`<me-selection-menu class="geo-menu panel" .editor=${ed} @me-close-selection-menu=${() => (this.selectionOpen = false)}></me-selection-menu>`
                 : nothing}
               ${this.renderSide(ed)}
-              ${this.has('view3d') || this.has('toolbar') || this.has('gps') || this.mobileScale(ed)
+              ${this.has('view3d') || this.has('toolbar') || (this.has('gps') && !this.narrow) || (this.has('assistant') && this.narrow)
                 ? html`<div class="map-buttons">
                     ${this.has('view3d') ? html`<me-view3d .editor=${ed}></me-view3d>` : nothing}
                     ${this.has('toolbar')
                       ? html`<button class="panel icon processing" title=${t('process.title')} aria-label=${t('process.title')} aria-haspopup="dialog" @click=${() => (this.dialog = { kind: 'processing' })}>${icons.toolbox}</button>`
                       : nothing}
-                    ${this.has('gps') ? html`<me-gps .editor=${ed}></me-gps>` : nothing}
+                    ${this.narrow ? this.renderAssistantToggle() : nothing}
+                    ${this.has('gps') && !this.narrow ? html`<me-gps .editor=${ed}></me-gps>` : nothing}
+                  </div>`
+                : nothing}
+              ${this.narrow && (this.has('gps') || this.mobileScale(ed))
+                ? html`<div class="map-buttons bottom">
+                    ${this.has('gps') ? html`<me-gps .editor=${ed} up></me-gps>` : nothing}
                     ${this.mobileScale(ed) ? html`<me-scale .editor=${ed}></me-scale>` : nothing}
                   </div>`
                 : nothing}
@@ -1022,29 +1041,17 @@ export class MapEditorElement extends LitElement {
                   ></me-search>`
                 : nothing}
               ${this.has('assistant')
-                ? html`${this.assistantOpen
-                      ? nothing
-                      : html`<button
-                          class="panel icon assistant-toggle"
-                          title=${this.assistantBusy ? t('assistant.working') : this.assistantUnread ? t('assistant.unread') : t('assistant.button')}
-                          aria-label=${this.assistantBusy ? `${t('assistant.button')}: ${t('assistant.working')}` : this.assistantUnread ? `${t('assistant.button')}: ${t('assistant.unread')}` : t('assistant.button')}
-                          aria-expanded="false"
-                          @click=${() => this.toggleAssistant(true)}
-                        >
-                          ${icons.assistant}${this.assistantBusy ? html`<span class="badge busy"></span>` : this.assistantUnread ? html`<span class="badge"></span>` : nothing}
-                        </button>`}
+                ? html`${this.narrow ? nothing : this.renderAssistantToggle()}
                     <me-assistant
                       class="assistant panel"
                       .editor=${ed}
                       .catalogUrl=${this.catalogUrl || DEFAULT_CATALOG_URL}
                       .open=${this.assistantOpen}
-                      .collapsed=${this.narrow && this.assistantCollapsed}
                       @me-close-assistant=${() => this.toggleAssistant(false)}
                       @me-assistant-busy=${(e: CustomEvent<{ busy: boolean }>) => {
                         this.assistantBusy = e.detail.busy;
                         if (!e.detail.busy && !this.assistantOpen) this.assistantUnread = true;
                       }}
-                      @me-toggle-assistant-collapsed=${() => this.narrow && (this.assistantCollapsed = !this.assistantCollapsed)}
                     ></me-assistant>`
                 : nothing}
               ${this.featureInfo?.lngLat ? html`<me-feature-info class="info-panel panel" .editor=${ed} .info=${this.featureInfo}></me-feature-info>` : nothing}
@@ -1145,6 +1152,20 @@ export class MapEditorElement extends LitElement {
    * solos al seleccionar una entidad (se pueden cerrar).
    */
   /** En el móvil la escala va bajo los botones de la derecha; con un panel abierto se oculta (lo taparía). */
+  /** Botón del asistente: junto al buscador en escritorio; en móvil, en la columna de botones del mapa, bajo «Procesos». */
+  private renderAssistantToggle() {
+    if (!this.has('assistant') || this.assistantOpen) return nothing;
+    return html`<button
+      class="panel icon assistant-toggle"
+      title=${this.assistantBusy ? t('assistant.working') : this.assistantUnread ? t('assistant.unread') : t('assistant.button')}
+      aria-label=${this.assistantBusy ? `${t('assistant.button')}: ${t('assistant.working')}` : this.assistantUnread ? `${t('assistant.button')}: ${t('assistant.unread')}` : t('assistant.button')}
+      aria-expanded="false"
+      @click=${() => this.toggleAssistant(true)}
+    >
+      ${icons.assistant}${this.assistantBusy ? html`<span class="badge busy"></span>` : this.assistantUnread ? html`<span class="badge"></span>` : nothing}
+    </button>`;
+  }
+
   private mobileScale(ed: MapEditor): boolean {
     return this.narrow && this.has('scale') && !this.panelOpen && !ed.getSelection().length;
   }
@@ -1156,7 +1177,8 @@ export class MapEditorElement extends LitElement {
     const tool = ed.getTool();
     const selected = ed.getSelection().length > 0;
     const showLayers = hasLayers && this.panelOpen;
-    const showAttrs = hasAttrs && (this.narrow ? selected && !this.attrDismissed && (tool === 'select' || tool === 'move' || this.quickAttrs) : this.panelOpen);
+    // El panel de atributos no depende del de capas: aparece con una selección y se cierra con su X
+    const showAttrs = hasAttrs && selected && !this.attrDismissed && (!this.narrow || tool === 'select' || tool === 'move' || this.quickAttrs);
     return html`
       <!-- Con el panel de capas abierto se cierra con su X (arriba a la derecha, como el resto de paneles) -->
       ${showLayers
@@ -1165,7 +1187,7 @@ export class MapEditorElement extends LitElement {
             ${this.panelOpen ? icons.close : icons.layers}
           </button>`}
       ${showLayers || showAttrs
-        ? html`<div class="side">
+        ? html`<div class="side ${showLayers && showAttrs ? 'both' : ''}">
             ${showLayers
               ? html`<me-layer-panel
                   class="panel"
@@ -1183,7 +1205,7 @@ export class MapEditorElement extends LitElement {
                   @me-open-catalog=${() => (this.dialog = { kind: 'catalog' })}
                 ></me-layer-panel>`
               : nothing}
-            ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dictation=${this.dictation} .dismissible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => ((this.attrDismissed = true), (this.quickAttrs = false))}></me-attribute-panel>` : nothing}
+            ${showAttrs ? html`<me-attribute-panel class="panel" .editor=${ed} .dictation=${this.dictation} .dismissible=${true} .collapsible=${this.narrow} .collapsed=${this.narrow && !this.attrExpanded} @me-toggle-attributes=${() => (this.attrExpanded = !this.attrExpanded)} @me-close-attributes=${() => ((this.attrDismissed = true), (this.quickAttrs = false))}></me-attribute-panel>` : nothing}
           </div>`
         : nothing}
     `;

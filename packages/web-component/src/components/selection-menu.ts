@@ -118,7 +118,10 @@ export class MeSelectionMenu extends EditorConsumer {
         <button class="icon" aria-label=${t('geometry.close')} @click=${() => this.close()}>${icons.close}</button>
       </header>
       <ul>
-        ${item({ id: 'select', icon: 'select', label: toolText('select', 'label'), help: t('selection.tool.help'), pressed: tool === 'select', run: () => ed.setTool('select') })}
+        ${item({ id: 'select', icon: 'select', label: toolText('select', 'label'), help: t('selection.tool.help'), pressed: tool === 'select' && !additive, run: () => {
+            ed.setAdditiveSelection(false);
+            ed.setTool('select');
+          } })}
         ${item({
           id: 'additive',
           icon: 'selectAdd',

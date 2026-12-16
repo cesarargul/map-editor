@@ -67,6 +67,11 @@ export class MeGps extends EditorConsumer {
         display: grid;
         gap: 10px;
       }
+      /* Abajo de la pantalla (móvil): se abre hacia arriba */
+      :host([up]) .settings {
+        top: auto;
+        bottom: 0;
+      }
       .status {
         font-weight: 600;
       }

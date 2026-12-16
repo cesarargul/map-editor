@@ -353,4 +353,29 @@ const tools: AssistantTool[] = [
   },
 ];
 
+/**
+ * Si el mapa no admite el estilo resultante (MapLibre lo rechaza: la capa seguiría con el anterior y
+ * desaparecería al recrearla, p. ej. al cambiar el mapa base), se vuelve al estilo de antes y el
+ * modelo recibe el motivo.
+ */
+const styleTool = tools.find((t) => t.spec.name === 'style_layer')!;
+const applyStyle = styleTool.run;
+styleTool.run = async (a, ctx) => {
+  const layer = resolveLayer(ctx.host, a['layer']);
+  const original = structuredClone(layer.style);
+  const rejected: string[] = [];
+  const prefix = tr('core.style.invalid', { layer: layer.name, error: '' });
+  const off = ctx.host.onMessage((m) => void (m.text.startsWith(prefix) && rejected.push(m.text.slice(prefix.length))));
+  try {
+    const out = await applyStyle(a, ctx);
+    if (!rejected.length) return out;
+  } finally {
+    off();
+  }
+  const now = resolveLayer(ctx.host, layer.id).style as unknown as Record<string, unknown>;
+  const restore = Object.fromEntries([...new Set([...Object.keys(now), ...Object.keys(original)])].map((k) => [k, (original as unknown as Record<string, unknown>)[k]]));
+  needEditor(ctx.host).updateLayer(layer.id, { style: restore as Partial<LayerStyle> });
+  throw new ToolError(`The map rejected that style, so the previous one was kept: ${rejected[0]}`);
+};
+
 export const LAYER_TOOLS: readonly AssistantTool[] = tools;

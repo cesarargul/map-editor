@@ -178,19 +178,24 @@ test.describe('móvil', () => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
   test.use(pixel);
 
-  test('Asistente: hoja inferior plegable que cabe en la pantalla', async ({ page }) => {
-    await mockProvider(page, [{ text: 'Hola, ¿qué hago?' }, { text: 'Hecho.', delay: 2500 }]);
+  test('Asistente: hoja inferior que cabe en la pantalla, botón bajo «Procesos», Markdown y borrar el mensaje', async ({ page }) => {
+    await mockProvider(page, [{ text: 'Hola, **puedo**:\n\n- seleccionar\n- `editar`\n\n| capa | n |\n|---|--:|\n| Parcelas | 3 |' }, { text: 'Hecho.' }]);
     await seed(page);
     const vp = page.viewportSize()!;
-    // El botón queda a la izquierda del buscador, sin taparlo ni a los botones del mapa ni a la barra
+    // El botón, en la columna de botones del mapa justo debajo de «Procesos»
     const btn = (await page.locator('map-editor button.assistant-toggle').boundingBox())!;
-    const search = (await page.locator('map-editor me-search').boundingBox())!;
-    const buttons = (await page.locator('map-editor .map-buttons').boundingBox())!;
-    const toolbar = (await page.locator('map-editor me-toolbar').boundingBox())!;
-    expect(btn.x + btn.width).toBeLessThanOrEqual(search.x);
-    expect(Math.abs(btn.y - search.y)).toBeLessThan(2);
-    expect(buttons.y).toBeGreaterThanOrEqual(btn.y + btn.height);
-    expect(btn.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
+    const proc = (await page.locator('map-editor .map-buttons button.processing').boundingBox())!;
+    expect(Math.abs(btn.x - proc.x)).toBeLessThan(2);
+    expect(btn.y).toBeGreaterThan(proc.y + proc.height);
+    expect(btn.y - (proc.y + proc.height)).toBeLessThan(20);
+    // Ubicación y escala, abajo a la derecha encima de las atribuciones
+    const gps = (await page.locator('map-editor .map-buttons.bottom me-gps').boundingBox())!;
+    const scale = (await page.locator('map-editor .map-buttons.bottom me-scale').boundingBox())!;
+    const attrib = (await page.locator('map-editor .maplibregl-ctrl-attrib').boundingBox())!;
+    expect(scale.y).toBeGreaterThan(gps.y);
+    expect(scale.y + scale.height).toBeLessThanOrEqual(attrib.y);
+    expect(attrib.y - (scale.y + scale.height)).toBeLessThan(24);
+    expect(gps.x + gps.width).toBeLessThanOrEqual(vp.width);
 
     await configure(page, true);
     const panel = page.locator('me-assistant');
@@ -198,28 +203,33 @@ test.describe('móvil', () => {
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
     expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+    // Ya no hay botón de plegar: la X cierra y conserva la conversación
+    await expect(panel.getByRole('button', { name: 'Plegar' })).toHaveCount(0);
+
+    // La X del mensaje lo borra
+    const clear = panel.getByRole('button', { name: 'Borrar el mensaje' });
+    await expect(clear).toHaveCount(0);
+    await panel.locator('textarea').fill('texto equivocado');
+    await clear.tap();
+    await expect(panel.locator('textarea')).toHaveValue('');
+    await expect(clear).toHaveCount(0);
+
     await panel.locator('textarea').fill('hola');
     await panel.getByRole('button', { name: 'Enviar' }).tap();
-    await expect(panel.locator('.msg.assistant')).toHaveText('Hola, ¿qué hago?');
+    // La respuesta en Markdown se ve con formato
+    const reply = panel.locator('.msg.assistant').last();
+    await expect(reply.locator('strong')).toHaveText('puedo');
+    await expect(reply.locator('li')).toHaveText(['seleccionar', 'editar']);
+    await expect(reply.locator('li code')).toHaveText('editar');
+    await expect(reply.locator('td')).toHaveText(['Parcelas', '3']);
+    expect((await reply.boundingBox())!.width).toBeLessThanOrEqual(box.width);
     const send = (await panel.getByRole('button', { name: 'Enviar' }).boundingBox())!;
     expect(send.x + send.width).toBeLessThanOrEqual(vp.width);
 
-    // Plegar deja solo la cabecera; desplegar la recupera
-    await panel.getByRole('button', { name: 'Plegar' }).tap();
-    await expect(panel.locator('textarea')).toBeHidden();
-    expect((await panel.boundingBox())!.height).toBeLessThan(80);
-    await panel.getByRole('button', { name: 'Desplegar' }).tap();
-    await expect(panel.locator('textarea')).toBeVisible();
-    await expect(panel.locator('.msg.assistant')).toHaveText('Hola, ¿qué hago?');
-
-    // Plegado mientras trabaja: la cabecera dice qué hace y, al terminar, vuelve el modelo
-    await panel.locator('textarea').fill('otra');
-    await panel.getByRole('button', { name: 'Enviar' }).tap();
-    await panel.getByRole('button', { name: 'Plegar' }).tap();
-    await expect(panel.locator('header .model.busy')).toHaveText('· Pensando…');
-    const head = (await panel.locator('header').boundingBox())!;
-    expect(head.x + head.width).toBeLessThanOrEqual(vp.width);
-    await expect(panel.locator('header .model')).toHaveText('· modelo-prueba', { timeout: 10000 });
+    await panel.getByRole('button', { name: 'Cerrar' }).tap();
+    await expect(panel).toBeHidden();
+    await page.locator('map-editor button.assistant-toggle').tap();
+    await expect(panel.locator('.msg.user')).toHaveText('hola');
   });
 
   test('Asistente: prepara una exportación y el usuario la descarga con el botón', async ({ page }) => {

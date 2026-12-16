@@ -371,6 +371,10 @@ export class MapEditor {
 
     this.coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
     this.renderer = new Renderer(this.map, this.store, this.coarse, this.labelFonts);
+    // Un estilo que MapLibre no admite (la capa se dibuja con uno básico): avisar con el motivo
+    this.renderer.onStyleError = (layerId, error) => {
+      this.message('warning', tr('core.style.invalid', { layer: this.store.getLayer(layerId)?.name ?? layerId, error }));
+    };
     this.tools = {
       select: new SelectTool('select'),
       'select-network': new SelectNetworkTool(),
@@ -4505,6 +4509,8 @@ export class MapEditor {
     const shortcuts: Record<string, ToolId> = { v: 'select', p: 'draw-point', l: 'draw-line', g: 'draw-polygon', m: 'move', e: 'vertices', r: 'measure', i: 'info' };
     const tool = shortcuts[e.key.toLowerCase()];
     if (tool) {
+      // «Seleccionar» vuelve a la selección normal (con edición de vértices): sale de «Añadir a la selección»
+      if (tool === 'select') this.setAdditiveSelection(false);
       this.setTool(tool);
       e.preventDefault();
     } else if (e.key.toLowerCase() === 's') {
