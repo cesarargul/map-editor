@@ -11,6 +11,7 @@ import { FeatureStore } from '../src/store/store.js';
 import { tr } from '../src/messages/index.js';
 import { hasMessage } from '../src/i18n.js';
 import type { FeatureRef } from '../src/types.js';
+import type { EditOps } from '../src/edit/ops.js';
 import type { AssistantEditor } from '../src/ai/tool-kit.js';
 import type { ValidationIssue } from '../src/quality/types.js';
 import '../src/messages/index.js';
@@ -23,6 +24,7 @@ function fakeHost() {
   let selection: FeatureRef[] = [];
   let active: string | null = null;
   const processes: Array<{ id: string; values: Record<string, unknown> }> = [];
+  const edits: EditOps[] = [];
   let rasters = [{ id: 'pnoa', title: 'Ortofoto PNOA', kind: 'wmts', visible: false, opacity: 1 }];
   const listeners = new Set<(m: { level: string; text: string }) => void>();
   const src = { format: 'memory' as const, crs: 'EPSG:4326', hasZ: false };
@@ -60,8 +62,15 @@ function fakeHost() {
     setRasterVisible: (id, visible) => (rasters = rasters.map((r) => (r.id === id ? { ...r, visible } : r))),
     setLayerFields: (id, fields) => store.transact('campos', (tx) => tx.setFields(id, fields)),
     applyEdit: (ops) => {
-      store.transact(ops.label, (tx) => ops.remove?.forEach((r) => tx.delete(r.layerId, r.featureId)));
-      return [];
+      edits.push(ops);
+      const out: FeatureRef[] = [];
+      store.transact(ops.label, (tx) => {
+        ops.remove?.forEach((r) => tx.delete(r.layerId, r.featureId));
+        ops.update?.forEach((u) => (tx.setGeometry(u.layerId, u.featureId, u.geometry), out.push({ layerId: u.layerId, featureId: u.featureId })));
+        ops.add?.forEach((a) => out.push({ layerId: a.layerId, featureId: tx.add(a.layerId, a.geometry, a.properties ?? {}) }));
+      });
+      if ((ops.select ?? 'result') === 'result' && out.length) selection = out;
+      return out;
     },
     runProcess: async (id, values, ctx) => {
       processes.push({ id, values });
@@ -88,7 +97,7 @@ function fakeHost() {
     getScale: () => 5000,
     zoomTo: () => {},
   };
-  return { host, store, processes, ids };
+  return { host, store, processes, ids, edits };
 }
 
 const ctxOf = (host: AssistantHost, confirmAbove = 50): ToolContext => ({ host, confirmAbove });
@@ -261,6 +270,7 @@ function withEditor() {
     { id: 'i3', rule: 'polygon-overlap', severity: 'error', layerId: 'parcelas', featureId: 'c', location: [0.004, 40], message: 'Solape', fixable: true },
   ];
   let tool = 'select';
+  let picked: { coord: number[]; snap: { layerId: string; featureId: string; type: string } | null } | null = null;
   const editor = {
     updateLayer: rec('updateLayer', (id: string, patch: never) => f.store.updateLayer(id, patch)),
     setLayerThematic: rec('setLayerThematic'),
@@ -287,6 +297,7 @@ function withEditor() {
     basemaps: [{ id: 'osm', name: 'OpenStreetMap', group: 'base' }, { id: 'pnoa', name: 'Ortofoto', group: 'base' }],
     getBasemap: () => 'osm',
     setBasemap: rec('setBasemap'),
+    pickPoint: rec('pickPoint', async () => picked),
   };
   f.host.editor = editor as unknown as AssistantEditor;
   f.host.catalog = async () => ({
@@ -296,7 +307,7 @@ function withEditor() {
       { id: 'cat', kind: 'wms', url: 'https://ovc.catastro.meh.es/cartografia/INSPIRE/spadgcwms.aspx', title: 'Catastro', organism: 'DG Catastro', layers: [{ name: 'CP.CadastralParcel', title: 'Parcela catastral' }] },
     ],
   });
-  return { ...f, calls, tool: () => tool };
+  return { ...f, calls, tool: () => tool, pick: (p: typeof picked) => (picked = p) };
 }
 
 describe('herramientas del asistente: estilo, validación, servicios y edición', () => {
@@ -407,6 +418,81 @@ describe('herramientas del asistente: estilo, validación, servicios y edición'
     expect(tool()).toBe('draw-line');
     expect(host.getActiveLayerId()).toBe('parcelas');
     await expect(call(host, 'set_tool', { tool: 'draw_point' })).rejects.toThrow(/no es de puntos/);
+  });
+});
+
+describe('herramientas del asistente: dibujar', () => {
+  it('create_features crea con sus atributos, cierra anillos, pide nodos y deja seleccionado el resultado', async () => {
+    const { host, store, edits } = withEditor();
+    const ring = [[0.01, 40], [0.011, 40], [0.011, 40.001], [0.01, 40.001]];
+    const out = await call(host, 'create_features', { layer: 'Parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [ring] }, properties: { uso: 'huerto', Valor: '15' } }] });
+    expect(out.data).toMatchObject({ layer: 'Parcelas', created: 1 });
+    const id = (out.data as { ids: string[] }).ids[0]!;
+    const f = store.getFeature('parcelas', id)!;
+    expect((f.geometry as Polygon).coordinates[0]).toHaveLength(5);
+    expect(f.properties).toMatchObject({ uso: 'huerto', valor: 15 });
+    expect(edits.at(-1)!.node).toBe(true);
+    expect(host.getSelection()).toEqual([{ layerId: 'parcelas', featureId: id }]);
+  });
+
+  it('create_features rechaza lo que no cabe: tipo de capa, capa bloqueada, campos y coordenadas', async () => {
+    const { host } = withEditor();
+    const pt = { type: 'Point', coordinates: [0, 40] };
+    await expect(call(host, 'create_features', { layer: 'parcelas', features: [{ geometry: pt }] })).rejects.toThrow(/polygons/);
+    await expect(call(host, 'create_features', { layer: 'bloq', features: [{ geometry: pt }] })).rejects.toThrow(/locked/);
+    await expect(call(host, 'create_features', { layer: 'parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [[[0, 40], [1, 40], [0, 40]]] } }] })).rejects.toThrow(/3 different/);
+    await expect(call(host, 'create_features', { layer: 'parcelas', features: [{ geometry: { type: 'LineString', coordinates: [[0, 95], [1, 40]] } }] })).rejects.toThrow(/degrees/);
+    const ring = [[0, 40], [0.001, 40], [0.001, 40.001]];
+    await expect(call(host, 'create_features', { layer: 'parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [ring] }, properties: { nombre: 'x' } }] })).rejects.toThrow(/nombre/);
+  });
+
+  it('create_shape: en un punto, girada, y una en cada entidad copiando campos', async () => {
+    const { host, store } = withEditor();
+    const out = await call(host, 'create_shape', { layer: 'parcelas', shape: 'circle', lng: 0.02, lat: 40, radius: 5, segments: 16, properties: { uso: 'pozo' } });
+    const f = store.getFeature('parcelas', (out.data as { ids: string[] }).ids[0]!)!;
+    expect((f.geometry as Polygon).coordinates[0]).toHaveLength(17);
+    expect(f.properties['uso']).toBe('pozo');
+    // Líneas: el contorno; una línea por rumbo no cabe en una capa de polígonos
+    host.createLayer('Ejes', 'LineString');
+    const ejes = host.getLayers().find((l) => l.name === 'Ejes')!.id;
+    const sq = await call(host, 'create_shape', { layer: 'Ejes', shape: 'square', lng: 0.02, lat: 40, size: 10, rotation: 45 });
+    expect(store.getFeature(ejes, (sq.data as { ids: string[] }).ids[0]!)!.geometry!.type).toBe('LineString');
+    await expect(call(host, 'create_shape', { layer: 'parcelas', shape: 'line', lng: 0, lat: 40, length: 10, azimuth: 0 })).rejects.toThrow(/line layer/);
+    await expect(call(host, 'create_shape', { layer: 'parcelas', shape: 'circle', radius: 3 })).rejects.toThrow(/pick_point/);
+    await expect(call(host, 'create_shape', { layer: 'parcelas', shape: 'circle', lng: 0, lat: 40 })).rejects.toThrow(/radio/);
+    // Un rectángulo sobre cada parcela «rústica», con su uso
+    const each = await call(host, 'create_shape', { layer: 'parcelas', shape: 'rectangle', width: 4, height: 2, source_layer: 'parcelas', where: [{ field: 'valor', op: '>=', value: 10 }], copy_fields: ['uso'] });
+    expect(each.data).toMatchObject({ created: 2 });
+    const usos = (each.data as { ids: string[] }).ids.map((id) => store.getFeature('parcelas', id)!.properties['uso']);
+    expect(usos.sort()).toEqual(['Rústico', 'urbano']);
+  });
+
+  it('edit_geometry: girar, escalar y sustituir la geometría de una entidad', async () => {
+    const { host, store } = withEditor();
+    const before = structuredClone(store.getFeature('parcelas', 'a')!.geometry as Polygon);
+    await call(host, 'edit_geometry', { operation: 'rotate', layer: 'parcelas', ids: ['a'], angle: 90 });
+    const rot = store.getFeature('parcelas', 'a')!.geometry as Polygon;
+    expect(rot.coordinates[0]).toHaveLength(5);
+    expect(rot.coordinates[0]![0]).not.toEqual(before.coordinates[0]![0]);
+    await call(host, 'edit_geometry', { operation: 'scale', layer: 'parcelas', ids: ['b'], factor: 2 });
+    const b = store.getFeature('parcelas', 'b')!.geometry as Polygon;
+    const w = (p: Polygon) => Math.max(...p.coordinates[0]!.map((c) => c[0]!)) - Math.min(...p.coordinates[0]!.map((c) => c[0]!));
+    expect(w(b)).toBeCloseTo(0.002, 6);
+    await expect(call(host, 'edit_geometry', { operation: 'scale', layer: 'parcelas', ids: ['b'], factor: 0 })).rejects.toThrow(/greater/);
+    const g = { type: 'Polygon', coordinates: [[[0, 40], [0.0005, 40], [0.0005, 40.0005], [0, 40.0005]]] };
+    await call(host, 'edit_geometry', { operation: 'replace', layer: 'parcelas', ids: ['c'], geometry: g });
+    expect((store.getFeature('parcelas', 'c')!.geometry as Polygon).coordinates[0]).toHaveLength(5);
+    expect(store.getFeature('parcelas', 'c')!.properties['uso']).toBe('rustico');
+    await expect(call(host, 'edit_geometry', { operation: 'replace', layer: 'parcelas', all: true, geometry: g })).rejects.toThrow(/exactly one/);
+  });
+
+  it('pick_point devuelve el punto tocado (ajustado) o que se canceló', async () => {
+    const { host, pick } = withEditor();
+    pick({ coord: [-3.70000012, 40.4, 655.2], snap: { layerId: 'parcelas', featureId: 'a', type: 'vertex' } });
+    const out = await call(host, 'pick_point', { prompt: 'Toca el pozo' });
+    expect(out.data).toEqual({ lng: -3.7000001, lat: 40.4, z: 655.2, snapped: { layer: 'Parcelas', feature_id: 'a', to: 'vertex' } });
+    pick(null);
+    expect((await call(host, 'pick_point', {})).data).toEqual({ cancelled: true });
   });
 });
 

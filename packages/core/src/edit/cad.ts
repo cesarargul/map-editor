@@ -423,6 +423,79 @@ export function circleRing(center: Position, radius: number, segments = 64): Pos
   return out;
 }
 
+// --- Formas paramétricas --------------------------------------------------------------------------
+
+export type ShapeKind = 'rectangle' | 'square' | 'circle' | 'regular_polygon' | 'line';
+
+export interface ShapeOptions {
+  /** Rectángulo: ancho (este-oeste antes de girar) y alto (norte-sur), en metros. */
+  width?: number;
+  height?: number;
+  /** Cuadrado: lado en metros. */
+  size?: number;
+  /** Círculo y polígono regular: radio (al vértice) en metros. */
+  radius?: number;
+  /** Polígono regular: número de lados (3 o más). */
+  sides?: number;
+  /** Círculo: número de lados de la aproximación (64 por defecto). */
+  segments?: number;
+  /** Giro en grados, en sentido horario (rectángulo, cuadrado, polígono regular). */
+  rotation?: number;
+  /** Línea: longitud en metros y rumbo en grados desde el norte (horario). */
+  length?: number;
+  azimuth?: number;
+}
+
+/**
+ * Forma paramétrica alrededor de `anchor` (o desde él, la línea): anillo cerrado para las superficies
+ * y dos vértices para la línea. Todos los vértices llevan la Z del ancla, si la tiene.
+ */
+export function parametricShape(kind: ShapeKind, anchor: Position, o: ShapeOptions): Position[] {
+  const positive = (v: number | undefined, key: CoreKey) => {
+    if (v === undefined || !Number.isFinite(v) || v <= 0) throw new CadError(key);
+    return v;
+  };
+  const k = mercatorScale(anchor[1]!);
+  const c = m(anchor);
+  const z = anchor[2];
+  const at = (dx: number, dy: number): Position => {
+    const p = g([c[0]! + dx * k, c[1]! + dy * k]);
+    return z !== undefined ? [p[0]!, p[1]!, z] : p;
+  };
+  const rot = ((o.rotation ?? 0) * RAD) || 0;
+  // Giro horario de un vector (este, norte) en metros
+  const turn = (x: number, y: number): XY => [x * Math.cos(rot) + y * Math.sin(rot), -x * Math.sin(rot) + y * Math.cos(rot)];
+  const closed = (pts: XY[]) => {
+    const ring = pts.map(([x, y]) => at(x, y));
+    return [...ring, [...ring[0]!]];
+  };
+  switch (kind) {
+    case 'rectangle':
+    case 'square': {
+      const w = kind === 'square' ? positive(o.size, 'core.cad.shape.size') : positive(o.width, 'core.cad.shape.size');
+      const h = kind === 'square' ? w : positive(o.height, 'core.cad.shape.size');
+      return closed(([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]] as XY[]).map(([x, y]) => turn(x, y)));
+    }
+    case 'circle': {
+      const r = positive(o.radius, 'core.cad.shape.radius');
+      const n = Math.max(8, Math.min(256, Math.round(o.segments ?? 64)));
+      return closed(Array.from({ length: n }, (_, i): XY => [r * Math.sin((2 * Math.PI * i) / n), r * Math.cos((2 * Math.PI * i) / n)]));
+    }
+    case 'regular_polygon': {
+      const r = positive(o.radius, 'core.cad.shape.radius');
+      const n = Math.round(o.sides ?? 0);
+      if (!(n >= 3 && n <= 256)) throw new CadError('core.cad.shape.sides');
+      // El primer vértice, al norte (y girado)
+      return closed(Array.from({ length: n }, (_, i): XY => turn(r * Math.sin((2 * Math.PI * i) / n), r * Math.cos((2 * Math.PI * i) / n))));
+    }
+    case 'line': {
+      const l = positive(o.length, 'core.cad.shape.length');
+      if (o.azimuth === undefined || !Number.isFinite(o.azimuth)) throw new CadError('core.cad.shape.azimuth');
+      return [at(0, 0), at(l * Math.sin(o.azimuth * RAD), l * Math.cos(o.azimuth * RAD))];
+    }
+  }
+}
+
 // --- Puntos sobre una línea ---------------------------------------------------------------------
 
 export interface PointsAlongOptions {

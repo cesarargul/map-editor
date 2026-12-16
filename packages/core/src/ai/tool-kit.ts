@@ -134,6 +134,7 @@ export type AssistantEditor = Pick<
   | 'startGps'
   | 'centerOnGps'
   | 'getGpsState'
+  | 'pickPoint'
 >;
 
 export interface ToolContext {

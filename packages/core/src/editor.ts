@@ -178,6 +178,12 @@ export function setMapLibreWorkerUrl(url: string): void {
 
 export type MessageLevel = 'info' | 'warning' | 'error';
 
+/** Punto tocado por el usuario (`pickPoint`): posición (ajustada si tocó un vértice o una arista) y a qué se ajustó. */
+export interface PickedPoint {
+  coord: Position;
+  snap: { layerId: string; featureId: string; type: string } | null;
+}
+
 export interface SearchOptions {
   /** Servicios que consulta el buscador (por defecto `cartociudad`, `ngbe` y `nominatim`). */
   providers?: SearchProvider[];
@@ -208,6 +214,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'basemap-changed': { id: string };
   'snap-config-changed': { config: SnapConfig };
   'selection-mode-changed': { additive: boolean };
+  /** Se espera (o ya no) a que el usuario toque un punto del mapa (`pickPoint`). */
+  'pick-point-changed': { active: boolean; prompt: string | null };
   'pointer-move': { lngLat: Position | null; snap: SnapResult | null };
   message: { level: MessageLevel; text: string };
   'session-recoverable': SessionSummary;
@@ -316,6 +324,8 @@ export class MapEditor {
   private basemapId: string;
   private hover: FeatureRef | null = null;
   private lastSnap: SnapResult | null = null;
+  /** Punto que se espera que toque el usuario (`pickPoint`). */
+  private picking: { prompt: string; resolve: (p: PickedPoint | null) => void } | null = null;
   private pointerDown = false;
   private autosaver: Autosaver | null = null;
   private recoverable: SavedSession | null = null;
@@ -1146,13 +1156,14 @@ export class MapEditor {
   }
 
   /** El almacén tal cual, pero sus transacciones crean los nodos en los cruces (si está activado). */
-  private nodingStore(): FeatureStore {
+  private nodingStore(layers?: string[]): FeatureStore {
     const store = this.store;
+    const applies = () => (layers ? this.snapper.config.topology.enabled && layers.some((id) => this.isEditable(id) && this.topologyLayers(id).length > 0) : this.nodingApplies());
     const transact = <T>(label: string, fn: (tx: Transaction) => T): T => {
       let points: Position[] = [];
       const result = store.transact(label, (tx) => {
         const r = fn(tx);
-        if (this.nodeCrossingsOn && this.nodingApplies()) points = this.nodeTransaction(tx);
+        if (this.nodeCrossingsOn && applies()) points = this.nodeTransaction(tx);
         return r;
       });
       if (points.length) this.renderer.flashNodes(points);
@@ -3428,7 +3439,7 @@ export class MapEditor {
     const removed = ops.remove ?? [];
     if (removed.length) this.setSelection(this.selection.filter((r) => !removed.some((x) => sameRef(x, r))));
     const result: FeatureRef[] = updates.map((u) => ({ layerId: u.layerId, featureId: u.featureId }));
-    const store = node ? this.nodingStore() : this.store;
+    const store = node ? this.nodingStore() : ops.node ? this.nodingStore([...layers]) : this.store;
     store.transact(ops.label, (tx) => {
       for (const u of updates) tx.setGeometry(u.layerId, u.featureId, u.geometry);
       for (const a of adds) result.push({ layerId: a.layerId, featureId: tx.add(a.layerId, a.geometry, a.properties ?? {}) });
@@ -4385,7 +4396,7 @@ export class MapEditor {
       const point = { x: e.point.x, y: e.point.y };
       const lngLat = e.lngLat.toArray();
       const touch = this.coarse || (typeof TouchEvent !== 'undefined' && oe instanceof TouchEvent) || Date.now() - this.lastTouchAt < 1000;
-      const req = this.tool.snapRequest();
+      const req = this.picking ? {} : this.tool.snapRequest();
       const snap = req
         ? this.snapper.snap({
             point,
@@ -4419,12 +4430,13 @@ export class MapEditor {
       if ('button' in e.originalEvent && (e.originalEvent as MouseEvent).button !== 0) return;
       this.pointerDown = true;
       this.map.getCanvas().focus({ preventScroll: true });
+      if (this.picking) return; // el mapa se puede mover; el toque se recoge en «click»
       this.tool.onPointerDown?.(toEvent(e));
     };
     const onMove = (e: MapMouseEvent | MapTouchEvent) => {
       const ev = toEvent(e);
       this.lastSnap = ev.snap;
-      this.tool.onPointerMove?.(ev);
+      if (!this.picking) this.tool.onPointerMove?.(ev);
       if (!this.pointerDown) this.updateHover(ev.point);
       this.redraw();
       this.events.emit('pointer-move', { lngLat: ev.coord, snap: ev.snap });
@@ -4432,7 +4444,7 @@ export class MapEditor {
     const onUp = (e: MapMouseEvent | MapTouchEvent) => {
       if (!this.pointerDown) return;
       this.pointerDown = false;
-      this.tool.onPointerUp?.(toEvent(e));
+      if (!this.picking) this.tool.onPointerUp?.(toEvent(e));
     };
 
     map.on('mousedown', onDown);
@@ -4446,8 +4458,14 @@ export class MapEditor {
       if (e.points.length === 1) onMove(e);
     });
     map.on('touchend', onUp);
-    map.on('click', (e) => this.tool.onClick?.(toEvent(e)));
-    map.on('dblclick', (e) => this.tool.onDoubleClick?.(toEvent(e)));
+    map.on('click', (e) => {
+      const ev = toEvent(e);
+      if (this.picking) this.finishPick({ coord: ev.coord, snap: ev.snap ? { layerId: ev.snap.layerId, featureId: ev.snap.featureId, type: ev.snap.type } : null });
+      else this.tool.onClick?.(ev);
+    });
+    map.on('dblclick', (e) => {
+      if (!this.picking) this.tool.onDoubleClick?.(toEvent(e));
+    });
     map.on('mouseout', () => {
       this.lastSnap = null;
       this.updateHover(null);
@@ -4472,12 +4490,60 @@ export class MapEditor {
     }
   }
 
+  /**
+   * Espera a que el usuario toque un punto del mapa (con ajuste a vértices y aristas), por ejemplo
+   * para que el asistente sepa dónde es «aquí». Mientras tanto la herramienta activa no recibe los
+   * toques y la interfaz muestra `prompt` con un botón para cancelar. Devuelve `null` si se cancela
+   * (Esc, `cancelPickPoint`, otra petición o `signal`).
+   */
+  pickPoint(opts: { prompt?: string; signal?: AbortSignal } = {}): Promise<PickedPoint | null> {
+    this.finishPick(null);
+    if (opts.signal?.aborted) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const prompt = opts.prompt?.trim() || tr('core.pick.prompt');
+      const onAbort = () => this.picking?.resolve === done && this.finishPick(null);
+      const done = (p: PickedPoint | null) => {
+        opts.signal?.removeEventListener('abort', onAbort);
+        resolve(p);
+      };
+      this.picking = { prompt, resolve: done };
+      opts.signal?.addEventListener('abort', onAbort);
+      this.updateCursor();
+      this.events.emit('pick-point-changed', { active: true, prompt });
+    });
+  }
+
+  /** Cancela la espera de `pickPoint` (que devuelve `null`). */
+  cancelPickPoint(): void {
+    this.finishPick(null);
+  }
+
+  /** Texto de la petición de `pickPoint` en curso, o `null`. */
+  getPickPointPrompt(): string | null {
+    return this.picking?.prompt ?? null;
+  }
+
+  private finishPick(p: PickedPoint | null): void {
+    const pick = this.picking;
+    if (!pick) return;
+    this.picking = null;
+    this.updateCursor();
+    this.redraw();
+    this.events.emit('pick-point-changed', { active: false, prompt: null });
+    pick.resolve(p);
+  }
+
   /** Atajos de teclado. Público para que una interfaz externa pueda reenviar teclas. */
   handleKey(e: KeyboardEvent): void {
     const t = (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName ?? ''))) {
       // En botones solo se ignoran las teclas que el propio botón usa
       if (t.tagName !== 'BUTTON' || e.key === 'Enter' || e.key === ' ') return;
+    }
+    if (this.picking && e.key === 'Escape') {
+      e.preventDefault();
+      this.finishPick(null);
+      return;
     }
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') {
@@ -4541,7 +4607,7 @@ export class MapEditor {
         features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [from, beyond] }, properties: { kind: 'guide' } });
       }
       const s = this.lastSnap;
-      if (s && this.tool.snapRequest()) {
+      if (s && (this.picking || this.tool.snapRequest())) {
         features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: s.coord }, properties: { kind: 'snap', snapType: s.type, zConflict: !!s.zConflict } });
       }
       this.renderer.setOverlay(features);
@@ -4550,7 +4616,7 @@ export class MapEditor {
   }
 
   private updateCursor(): void {
-    const c = this.tool.cursor() || (this.hover && this.tool.id === 'select' ? 'pointer' : '');
+    const c = this.picking ? 'crosshair' : this.tool.cursor() || (this.hover && this.tool.id === 'select' ? 'pointer' : '');
     this.map.getCanvas().style.cursor = c;
   }
 
