@@ -913,6 +913,7 @@ export const en: Record<keyof typeof es, Message> = {
   "assistant.send": "Send",
   "assistant.stop": "Stop",
   "assistant.apply": "Apply",
+  "assistant.capture": "View captured by the assistant (tap to enlarge)",
   "assistant.intro": "Ask in plain language what you want to do with your data. For example:",
   "assistant.example1": "Which layers are there and how many features does each one have?",
   "assistant.example2": "Select the parcels larger than 500 m²",

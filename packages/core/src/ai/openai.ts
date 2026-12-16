@@ -6,7 +6,8 @@ import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation
  * OpenRouter, OpenCode Zen, Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
  */
 
-type OaContent = string | null | Array<{ type: 'text'; text: string } | { type: 'input_audio'; input_audio: { data: string; format: string } }>;
+type OaPart = { type: 'text'; text: string } | { type: 'input_audio'; input_audio: { data: string; format: string } } | { type: 'image_url'; image_url: { url: string } };
+type OaContent = string | null | OaPart[];
 
 interface OaMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -100,6 +101,12 @@ class OpenAiConversation implements Conversation {
 
   async send(input: TurnInput, opts: SendOptions = {}): Promise<AssistantTurn> {
     const added: OaMessage[] = (input.results ?? []).map((r) => ({ role: 'tool' as const, tool_call_id: r.id, content: r.isError ? `ERROR: ${r.content}` : r.content }));
+    // Los mensajes de herramienta solo admiten texto: las imágenes van en un mensaje de usuario a continuación
+    const images = (input.results ?? []).flatMap((r) => (r.images ?? []).map((im) => ({ id: r.id, im })));
+    if (images.length) {
+      dropImages(this.messages);
+      added.push({ role: 'user', content: [{ type: 'text', text: `Image(s) returned by the tool call ${[...new Set(images.map((x) => x.id))].join(', ')}.` }, ...images.map(({ im }) => ({ type: 'image_url' as const, image_url: { url: `data:${im.mediaType};base64,${im.data}` } }))] });
+    }
     if (input.kind === 'user') {
       added.push({
         role: 'user',
@@ -220,4 +227,12 @@ async function readStream(res: Response, onText?: (d: string) => void, onToolCal
     .filter(([, c]) => c.name)
     .map(([, c]) => ({ id: c.id || `call_${++callSeq}`, name: c.name, args: parseArgs(c.args) }));
   return { text, toolCalls, stop: stopOf(finish, toolCalls.length) };
+}
+
+/** Quita las imágenes de los mensajes anteriores (solo viaja la última captura). */
+function dropImages(messages: OaMessage[]): void {
+  for (const m of messages) {
+    if (!Array.isArray(m.content) || !m.content.some((p) => p.type === 'image_url')) continue;
+    m.content = [...m.content.filter((p) => p.type !== 'image_url'), { type: 'text', text: '[image omitted: an older capture]' }];
+  }
 }

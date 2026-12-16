@@ -218,6 +218,61 @@ test('Asistente: pide un punto del mapa, dibuja una forma y se deshace en un pas
   expect(await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id).filter((f) => f.status !== 'deleted').length)).toBe(3);
 });
 
+/** Píxel de la captura del asistente donde cae un punto (la imagen es la vista a escala `width / ancho del lienzo`). */
+async function pixelOf(page: Page, lngLat: [number, number], scale = 1) {
+  return page.evaluate(
+    ([ll, k]) => {
+      const p = window.editor.map.project(ll);
+      return [Math.round(p.x * k * 10) / 10, Math.round(p.y * k * 10) / 10];
+    },
+    [lngLat, scale] as const,
+  );
+}
+
+test('Asistente: mira el mapa y dibuja lo que ve, escuadrado y pegado a los vértices cercanos', async ({ page }) => {
+  const turns: Turn[] = [{ tools: [{ name: 'look_at_map', args: {} }] }];
+  const requests = await mockProvider(page, turns);
+  await seed(page);
+  await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.6988, 40.0002], zoom: 19 }));
+  await configure(page);
+  // Un edificio junto a la segunda parcela: una esquina a medio metro de su vértice superior derecho
+  const corners: Array<[number, number]> = [[-3.698895, 40.000104], [-3.6987, 40.0001], [-3.6987, 40.0003], [-3.6989, 40.0003]];
+  const px = [];
+  for (const c of corners) px.push(await pixelOf(page, c));
+  turns.push({ tools: [{ name: 'draw_from_image', args: { layer: 'Parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [[...px, px[0]]] }, properties: { uso: 'edificio' } }] } }] }, { text: 'He dibujado el edificio.' });
+  const panel = page.locator('me-assistant');
+  await panel.locator('textarea').fill('Dibuja el edificio que se ve');
+  await panel.locator('textarea').press('Enter');
+  await expect(panel.locator('.msg.assistant').last()).toHaveText('He dibujado el edificio.');
+  // El modelo recibió la imagen detrás del resultado de la captura
+  const sent = requests[1]!.messages as unknown as Array<{ role: string; content: unknown }>;
+  const img = sent.find((m) => m.role === 'user' && Array.isArray(m.content) && JSON.stringify(m.content).includes('image_url'));
+  expect(JSON.stringify(img!.content)).toContain('data:image/jpeg;base64,');
+  const captured = JSON.parse(sent.filter((m) => m.role === 'tool').at(-1)!.content as string);
+  expect(captured).toMatchObject({ capture_id: expect.any(Number), grid_step_px: expect.any(Number) });
+  expect(captured.metres_per_pixel).toBeLessThan(0.5);
+  // Miniatura en la tarjeta de la herramienta; al tocarla se amplía
+  const thumb = panel.locator('.tool[data-tool="look_at_map"] button.capture');
+  await expect(thumb).toBeVisible();
+  const small = (await thumb.boundingBox())!;
+  await thumb.click();
+  await expect(thumb).toHaveClass(/big/);
+  expect((await thumb.boundingBox())!.width).toBeGreaterThan(small.width);
+  const after = await page.evaluate(() => {
+    const id = window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id;
+    const feats = window.editor.store.getFeatures(id);
+    return { count: feats.length, uso: feats.at(-1)!.properties['uso'], ring: (feats.at(-1)!.geometry as { coordinates: number[][][] }).coordinates[0]!, sel: window.editor.getSelection().length };
+  });
+  expect(after).toMatchObject({ count: 4, uso: 'edificio', sel: 1 });
+  // La esquina cercana queda en el vértice de la parcela; las demás, donde estaban
+  expect(after.ring[0]![0]).toBeCloseTo(-3.6989, 9);
+  expect(after.ring[0]![1]).toBeCloseTo(40.0001, 9);
+  expect(after.ring[2]![0]).toBeCloseTo(-3.6987, 6);
+  expect(after.ring[2]![1]).toBeCloseTo(40.0003, 6);
+  await page.evaluate(() => window.editor.undo());
+  expect(await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name === 'Parcelas')!.id).filter((f) => f.status !== 'deleted').length)).toBe(3);
+});
+
 test.describe('móvil', () => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
   test.use(pixel);
@@ -329,6 +384,30 @@ test('Asistente: indica lo que hace mientras trabaja y avisa en el botón al ter
   await expect(panel.locator('.msg.assistant').last()).toHaveText('Ya está.');
   await page.locator('map-editor').evaluate((el: HTMLElement & { toggleAssistant(o: boolean): void }) => el.toggleAssistant(false));
   await expect(toggle.locator('.badge')).toHaveCount(0);
+});
+
+test.describe('móvil: mirar el mapa', () => {
+  const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7']!;
+  test.use(pixel);
+
+  test('Asistente en el móvil: la miniatura de la captura cabe y se amplía al tocarla', async ({ page }) => {
+    await mockProvider(page, [{ tools: [{ name: 'look_at_map', args: {} }] }, { text: 'Veo tres parcelas.' }]);
+    await seed(page);
+    await page.evaluate(() => window.editor.map.jumpTo({ center: [-3.6988, 40.0002], zoom: 18 }));
+    await configure(page, true);
+    const panel = page.locator('me-assistant');
+    await panel.locator('textarea').fill('¿Qué ves?');
+    await panel.getByRole('button', { name: 'Enviar' }).tap();
+    await expect(panel.locator('.msg.assistant').last()).toHaveText('Veo tres parcelas.');
+    const thumb = panel.locator('.tool[data-tool="look_at_map"] button.capture');
+    await thumb.scrollIntoViewIfNeeded();
+    await thumb.tap();
+    await expect(thumb).toHaveClass(/big/);
+    const box = (await thumb.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(box.width).toBeGreaterThan(200);
+  });
 });
 
 test.describe('móvil: pedir un punto', () => {

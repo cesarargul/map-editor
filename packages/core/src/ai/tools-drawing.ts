@@ -81,7 +81,7 @@ export function parseGeometry(raw: unknown, where = 'geometry'): Geometry {
 }
 
 /** Atributos de una entidad nueva, convertidos al tipo de cada campo. */
-function properties(layer: LayerInfo, raw: unknown): Record<string, unknown> {
+export function properties(layer: LayerInfo, raw: unknown): Record<string, unknown> {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new ToolError('"properties" must be an object {field: value}.');
   const out: Record<string, unknown> = {};
@@ -95,7 +95,7 @@ function properties(layer: LayerInfo, raw: unknown): Record<string, unknown> {
 
 const KIND_TEXT: Record<string, string> = { Point: 'points', LineString: 'lines', Polygon: 'polygons', Mixed: 'any geometry' };
 
-function checkKind(layer: LayerInfo, g: Geometry): void {
+export function checkKind(layer: LayerInfo, g: Geometry): void {
   if (!acceptsGeometry(layer.geometryKind, g)) throw new ToolError(`Layer "${layer.name}" holds ${KIND_TEXT[layer.geometryKind] ?? layer.geometryKind}; a ${g.type} does not fit. Use another layer or create one.`);
 }
 
@@ -110,7 +110,7 @@ function anchorOf(g: Geometry | null): Position | null {
 }
 
 /** Crea las entidades en un solo paso de deshacer (con nodos en los cruces, como al dibujar). */
-async function create(host: AssistantHost, layer: LayerInfo, items: Array<{ geometry: Geometry; properties: Record<string, unknown> }>) {
+export async function create(host: AssistantHost, layer: LayerInfo, items: Array<{ geometry: Geometry; properties: Record<string, unknown> }>) {
   const { value: refs, warning } = await withWarnings(host, () =>
     host.applyEdit({ label: tr('core.undo.aiCreate', { count: items.length }), add: items.map((i) => ({ layerId: layer.id, geometry: i.geometry, properties: i.properties })), node: true }),
   );
@@ -118,7 +118,7 @@ async function create(host: AssistantHost, layer: LayerInfo, items: Array<{ geom
   return { data: { layer: layer.name, created: refs.length, ids: refs.slice(0, 50).map((r) => r.featureId) }, summary: tr('core.ai.sum.created', { count: refs.length, layer: layer.name }) };
 }
 
-const createTarget = (host: AssistantHost, ref: unknown) => {
+export const createTarget = (host: AssistantHost, ref: unknown) => {
   const layer = resolveLayer(host, ref ?? host.getActiveLayerId());
   requireEditable(layer);
   return layer;

@@ -84,7 +84,16 @@ class AnthropicConversation implements Conversation {
   async send(input: TurnInput, opts: SendOptions = {}): Promise<AssistantTurn> {
     if (input.kind === 'user' && input.audio) throw new ProviderError(tr('core.ai.noAudio'));
     const client = await this.provider.getClient();
-    const blocks: Anthropic.Beta.BetaContentBlockParam[] = (input.results ?? []).map((r) => ({ type: 'tool_result' as const, tool_use_id: r.id, content: r.content, ...(r.isError ? { is_error: true } : {}) }));
+    const blocks: Anthropic.Beta.BetaContentBlockParam[] = (input.results ?? []).map((r) => ({
+      type: 'tool_result' as const,
+      tool_use_id: r.id,
+      content: r.images?.length
+        ? [{ type: 'text' as const, text: r.content }, ...r.images.map((im) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: im.mediaType, data: im.data } }))]
+        : r.content,
+      ...(r.isError ? { is_error: true } : {}),
+    }));
+    // Solo la última captura viaja con su imagen: las anteriores ocupan mucho y ya no sirven
+    if (input.results?.some((r) => r.images?.length)) dropImages(this.messages);
     if (input.kind === 'user') blocks.push({ type: 'text', text: input.text });
     const added: Anthropic.Beta.BetaMessageParam = { role: 'user', content: blocks };
     const fallback = FALLBACK_MODELS.has(this.model);
@@ -121,6 +130,18 @@ class AnthropicConversation implements Conversation {
     const stop: StopReason = message.stop_reason === 'refusal' ? 'refusal' : message.stop_reason === 'max_tokens' ? 'max-tokens' : toolCalls.length ? 'tool' : message.stop_reason === 'end_turn' ? 'end' : 'other';
     // Una llamada cortada por un rechazo o por el límite de tokens no se ejecuta
     return { text, toolCalls: stop === 'tool' ? toolCalls : [], stop };
+  }
+}
+
+/** Quita las imágenes de los resultados de herramientas anteriores (se cambian por un aviso). */
+function dropImages(messages: Anthropic.Beta.BetaMessageParam[]): void {
+  for (const m of messages) {
+    if (m.role !== 'user' || typeof m.content === 'string') continue;
+    for (const b of m.content) {
+      if (b.type !== 'tool_result' || !Array.isArray(b.content)) continue;
+      if (!b.content.some((c) => c.type === 'image')) continue;
+      b.content = [...b.content.filter((c) => c.type !== 'image'), { type: 'text', text: '[image omitted: an older capture]' }];
+    }
   }
 }
 

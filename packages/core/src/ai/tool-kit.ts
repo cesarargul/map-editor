@@ -10,7 +10,7 @@ import type { ProcessContext } from '../processing/core.js';
 import type { FeatureStore } from '../store/store.js';
 import { coerceValue, computeFieldValue, normalizeText, type FieldCalcSource } from '../table.js';
 import type { EditorFeature, FeatureRef, FieldDef, FieldType, GeometryKind, LayerInfo } from '../types.js';
-import type { JsonSchema, ToolSpec } from './types.js';
+import type { JsonSchema, ToolImage, ToolSpec } from './types.js';
 
 /**
  * Piezas comunes de las herramientas del asistente: lo que necesitan del editor, los tipos, los
@@ -135,6 +135,8 @@ export type AssistantEditor = Pick<
   | 'centerOnGps'
   | 'getGpsState'
   | 'pickPoint'
+  | 'captureView'
+  | 'snapToVertices'
 >;
 
 export interface ToolContext {
@@ -158,10 +160,14 @@ export interface ToolOutcome {
   data: unknown;
   summary: string;
   download?: ToolDownload;
+  /** Imagen para el modelo (captura del mapa); el chat muestra una miniatura. */
+  image?: ToolImage;
 }
 
 export interface AssistantTool {
   spec: ToolSpec;
+  /** Necesita un modelo que vea imágenes (no se ofrece a los que no). */
+  vision?: boolean;
   /** Texto de la confirmación que se pide al usuario antes de ejecutarla, o `null` si no hace falta. */
   confirm?(args: Record<string, unknown>, ctx: ToolContext): string | null;
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> | ToolOutcome;

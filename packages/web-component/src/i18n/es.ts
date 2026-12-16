@@ -912,6 +912,7 @@ export const es = {
   "assistant.send": "Enviar",
   "assistant.stop": "Detener",
   "assistant.apply": "Aplicar",
+  "assistant.capture": "Vista capturada por el asistente (toca para ampliar)",
   "assistant.intro": "Pide en lenguaje natural lo que quieras hacer con tus datos. Por ejemplo:",
   "assistant.example1": "¿Qué capas hay y cuántas entidades tiene cada una?",
   "assistant.example2": "Selecciona las parcelas de más de 500 m²",

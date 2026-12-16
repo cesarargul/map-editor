@@ -32,6 +32,8 @@ export type ChatEntry =
       progress?: number;
       /** Fichero preparado (exportar): el chat muestra un botón para que el usuario lo descargue. */
       download?: ToolDownload;
+      /** Imagen que ha visto el modelo (captura del mapa, como `data:` URL): el chat muestra una miniatura. */
+      image?: string;
     }
   | { id: number; kind: 'error'; text: string }
   | { id: number; kind: 'notice'; text: string };
@@ -80,6 +82,7 @@ export function assistantSystemPrompt(locale = getLocale()): string {
     '- Distances and areas are in metres and square metres; coordinates are longitude/latitude in degrees (WGS84).',
     '- If a tool returns an error, fix the call when you can; otherwise explain the problem briefly.',
     '- Beyond editing data you can style layers (colours, categories, ranges, labels, visible scales), organise layers and groups, validate data and fix topology issues, configure topology and snapping, find and add WMS/WMTS services from the catalogue or OGC API Features, query a point (features, image layers, Spanish cadastre), change the basemap and scale, find places, run geometry operations on the selection (offset, buffer, orthogonalize, move, simplify, centerline…), copy and paste, and prepare exports.',
+    '- If you can see images, look_at_map shows you the map (orthophoto, layers) and draw_from_image traces what you see on it; zoom in enough first (about 0.3 m/pixel or less for buildings).',
     '- You can draw: create_features (from coordinates), create_shape (rectangles, circles, regular polygons, lines by length and bearing, also one on each selected feature) and edit_geometry (move, rotate, scale, replace…). When the user means a place on the map ("here", "this manhole"), ask them to tap it with pick_point instead of guessing. If they want to draw by hand, activate the tool with set_tool and tell them what to tap.',
     '- Exports are not saved by you: the chat shows a download button that the user taps.',
     `- Answer briefly, in the language of the user's interface (${lang}) unless the user writes in another language. Use plain text and short lists.`,
@@ -171,7 +174,8 @@ export class AssistantSession {
     this.conversation ??= this.opts.provider.createConversation({
       model: this.opts.model,
       system: assistantSystemPrompt(),
-      tools: ASSISTANT_TOOLS.map((t) => t.spec),
+      // Sin visión (si se sabe), no se ofrecen las herramientas que devuelven imágenes
+      tools: ASSISTANT_TOOLS.filter((t) => !t.vision || this.opts.modelInfo?.images !== false).map((t) => t.spec),
       ...(this.opts.modelInfo ? { modelInfo: this.opts.modelInfo } : {}),
     });
     let input: TurnInput = { kind: 'user', text: msg, ...(this.pending.length ? { results: this.pending } : {}) };
@@ -291,8 +295,8 @@ export class AssistantSession {
           this.setActivity('running', entry.label);
         }
         const out = await tool.run(call.args, ctx);
-        this.update(entry.id, { status: 'done', summary: out.summary, progress: undefined, ...(out.download ? { download: out.download } : {}) });
-        results.push({ id: call.id, content: clip(JSON.stringify(out.data ?? null)) });
+        this.update(entry.id, { status: 'done', summary: out.summary, progress: undefined, ...(out.download ? { download: out.download } : {}), ...(out.image ? { image: `data:${out.image.mediaType};base64,${out.image.data}` } : {}) });
+        results.push({ id: call.id, content: clip(JSON.stringify(out.data ?? null)), ...(out.image ? { images: [out.image] } : {}) });
       } catch (err) {
         const message = (err as Error)?.message ?? String(err);
         if (!(err instanceof ToolError)) console.error('[map-editor] error en la herramienta del asistente', call.name, err);

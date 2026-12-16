@@ -422,6 +422,32 @@ export class MeAssistant extends EditorConsumer {
         background: var(--me-primary);
         transition: width 0.2s;
       }
+      /* Miniatura de lo que capturó el asistente; al tocarla ocupa todo el ancho */
+      .tool .capture {
+        grid-column: 2;
+        justify-self: start;
+        padding: 0;
+        border: 1px solid var(--me-border);
+        border-radius: 6px;
+        background: none;
+        overflow: hidden;
+        cursor: zoom-in;
+        line-height: 0;
+      }
+      .tool .capture img {
+        display: block;
+        max-width: 160px;
+        max-height: 100px;
+      }
+      .tool .capture.big {
+        justify-self: stretch;
+        cursor: zoom-out;
+      }
+      .tool .capture.big img {
+        max-width: 100%;
+        max-height: none;
+        width: 100%;
+      }
       /* Icono de la cabecera: late mientras trabaja (se ve también con el panel plegado) */
       header h2 .icon-wrap.busy svg {
         color: var(--me-primary);
@@ -960,6 +986,11 @@ export class MeAssistant extends EditorConsumer {
                 <div class="bar"><div style="width:${Math.round(e.progress * 100)}%"></div></div>
                 <span>${Math.round(e.progress * 100)} %</span>
               </div>`
+            : nothing}
+          ${e.status === 'done' && e.image
+            ? html`<button class="capture" title=${t('assistant.capture')} aria-label=${t('assistant.capture')} @click=${(ev: Event) => (ev.currentTarget as HTMLElement).classList.toggle('big')}>
+                <img src=${e.image} alt="" />
+              </button>`
             : nothing}
           ${e.status === 'done' && e.download
             ? html`<div class="download">
