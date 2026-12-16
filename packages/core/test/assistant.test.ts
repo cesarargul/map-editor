@@ -3,7 +3,7 @@ import { AssistantSession, assistantSystemPrompt } from '../src/ai/session.js';
 import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type ToolContext } from '../src/ai/tools.js';
 import { providerFetch } from '../src/ai/fetch.js';
 import { OpenAiProvider } from '../src/ai/openai.js';
-import { AnthropicProvider } from '../src/ai/anthropic.js';
+import { AnthropicProvider, dropImages as dropAnthropicImages } from '../src/ai/anthropic.js';
 import { createProvider, isAssistantConfigured, defaultAssistantSettings } from '../src/ai/providers.js';
 import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type TurnInput } from '../src/ai/types.js';
 import { ALGORITHMS } from '../src/processing/algorithms.js';
@@ -14,6 +14,8 @@ import type { FeatureRef } from '../src/types.js';
 import type { EditOps } from '../src/edit/ops.js';
 import type { AssistantEditor } from '../src/ai/tool-kit.js';
 import type { ValidationIssue } from '../src/quality/types.js';
+import { toMercator } from '../src/geom/coords.js';
+import { gridStepFor, lngLatToPixel, pixelToLngLat } from '../src/map/capture.js';
 import '../src/messages/index.js';
 
 const sq = (x: number, y: number, s: number): Polygon => ({ type: 'Polygon', coordinates: [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]] });
@@ -270,6 +272,8 @@ function withEditor() {
     { id: 'i3', rule: 'polygon-overlap', severity: 'error', layerId: 'parcelas', featureId: 'c', location: [0.004, 40], message: 'Solape', fixable: true },
   ];
   let tool = 'select';
+  // 1000×500 px sobre 0,02° × 0,01° a 40° N (unos 1,7 m/píxel)
+  const capture = { data: 'QUJD', mediaType: 'image/jpeg', width: 1000, height: 500, gridStep: 100, metresPerPixel: 1.7, extent: [0, 40, 0.02, 40.01], corners: [toMercator([0, 40.01]), toMercator([0.02, 40.01]), toMercator([0, 40])] };
   let picked: { coord: number[]; snap: { layerId: string; featureId: string; type: string } | null } | null = null;
   const editor = {
     updateLayer: rec('updateLayer', (id: string, patch: never) => f.store.updateLayer(id, patch)),
@@ -298,6 +302,19 @@ function withEditor() {
     getBasemap: () => 'osm',
     setBasemap: rec('setBasemap'),
     pickPoint: rec('pickPoint', async () => picked),
+    getSnapConfig: () => ({ tolerancePx: 10 }),
+    captureView: rec('captureView', async () => capture),
+    // Pega a 0,01 / 40,005 lo que quede a menos de `tol` metros (aprox.)
+    snapToVertices: (coords: number[][], tol: number) => {
+      let snapped = 0;
+      const out = coords.map((c) => {
+        const d = Math.hypot((c[0]! - 0.01) * 85000, (c[1]! - 40.005) * 111000);
+        if (d > tol) return c;
+        snapped++;
+        return [0.01, 40.005];
+      });
+      return { coords: out, snapped };
+    },
   };
   f.host.editor = editor as unknown as AssistantEditor;
   f.host.catalog = async () => ({
@@ -496,6 +513,77 @@ describe('herramientas del asistente: dibujar', () => {
   });
 });
 
+describe('herramientas del asistente: ver el mapa', () => {
+  it('captura: píxel ↔ lon/lat ida y vuelta, y cuadrícula redonda', () => {
+    const cap = { width: 1000, height: 500, corners: [toMercator([0, 40.01]), toMercator([0.02, 40.01]), toMercator([0, 40])] as [number[], number[], number[]] };
+    const p = pixelToLngLat(cap, 500, 250);
+    expect(p[0]).toBeCloseTo(0.01, 9);
+    const back = lngLatToPixel(cap, p);
+    expect(back[0]).toBeCloseTo(500, 6);
+    expect(back[1]).toBeCloseTo(250, 6);
+    expect(pixelToLngLat(cap, 0, 500)[1]).toBeCloseTo(40, 9);
+    expect(gridStepFor(1536)).toBe(200);
+    expect(gridStepFor(1000)).toBe(100);
+    expect(gridStepFor(400)).toBe(50);
+  });
+
+  it('look_at_map devuelve la imagen y su escala, y avisa si hay que acercarse', async () => {
+    const { host } = withEditor();
+    const out = await call(host, 'look_at_map', {});
+    expect(out.image).toEqual({ data: 'QUJD', mediaType: 'image/jpeg' });
+    expect(out.data).toMatchObject({ width: 1000, height: 500, grid_step_px: 100, metres_per_pixel: 1.7 });
+    expect((out.data as { warning?: string }).warning).toMatch(/zoom in/);
+  });
+
+  it('draw_from_image convierte píxeles en coordenadas, escuadra polígonos y pega a vértices cercanos', async () => {
+    const { host, store, edits } = withEditor();
+    await expect(call(host, 'draw_from_image', { layer: 'parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [] } }] })).rejects.toThrow(/look_at_map/);
+    const cap = (await call(host, 'look_at_map', {})).data as { capture_id: number };
+    // Un cuadrilátero casi rectangular con una esquina en el centro de la imagen (0,01 / 40,005)
+    const ring = [[500, 250], [600, 251], [601, 350], [499, 349], [500, 250]];
+    const out = await call(host, 'draw_from_image', { layer: 'parcelas', capture_id: cap.capture_id, features: [{ geometry: { type: 'Polygon', coordinates: [ring] }, properties: { uso: 'casa' } }] });
+    expect(out.data).toMatchObject({ created: 1, squared: true });
+    expect((out.data as { vertices_snapped: number }).vertices_snapped).toBeGreaterThan(0);
+    const f = store.getFeature('parcelas', (out.data as { ids: string[] }).ids[0]!)!;
+    const pts = (f.geometry as Polygon).coordinates[0]!;
+    expect(pts[0]).toEqual([0.01, 40.005]);
+    // Esquinas en ángulo recto tras escuadrar (en metros locales)
+    const m = pts.map((p) => [p[0]! * 85000, p[1]! * 111000]);
+    const d1 = [m[1]![0]! - m[0]![0]!, m[1]![1]! - m[0]![1]!];
+    const d2 = [m[2]![0]! - m[1]![0]!, m[2]![1]! - m[1]![1]!];
+    expect(Math.abs(d1[0]! * d2[0]! + d1[1]! * d2[1]!) / (Math.hypot(d1[0]!, d1[1]!) * Math.hypot(d2[0]!, d2[1]!))).toBeLessThan(0.02);
+    expect(f.properties).toMatchObject({ uso: 'casa' });
+    expect(edits.at(-1)!.node).toBe(true);
+    // Sin escuadrar ni pegar: la esquina queda donde cae el píxel
+    const raw = await call(host, 'draw_from_image', { layer: 'parcelas', square_corners: false, snap: false, features: [{ geometry: { type: 'Polygon', coordinates: [[[100, 100], [200, 100], [150, 200], [100, 100]]] } }] });
+    const g = store.getFeature('parcelas', (raw.data as { ids: string[] }).ids[0]!)!.geometry as Polygon;
+    expect(g.coordinates[0]![0]![0]).toBeCloseTo(0.002, 9);
+    expect(raw.data).toMatchObject({ vertices_snapped: 0, squared: false });
+    // Una forma irregular (un triángulo) no se puede escuadrar: se crea tal cual y se avisa
+    const tri = await call(host, 'draw_from_image', { layer: 'parcelas', snap: false, features: [{ geometry: { type: 'Polygon', coordinates: [[[100, 300], [300, 300], [200, 450], [100, 300]]] } }] });
+    expect(tri.data).toMatchObject({ created: 1, squared: true, not_squared: [0] });
+    await expect(call(host, 'draw_from_image', { layer: 'parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [[[0, 0], [2000, 0], [0, 100], [0, 0]]] } }] })).rejects.toThrow(/outside/);
+    await expect(call(host, 'draw_from_image', { layer: 'parcelas', capture_id: 9999, features: [{ geometry: { type: 'Polygon', coordinates: [ring] } }] })).rejects.toThrow(/not available/);
+  });
+
+  it('sin visión en el modelo no se ofrecen las herramientas de imagen', async () => {
+    const { host } = fakeHost();
+    const specs: string[][] = [];
+    const provider: ChatProvider = {
+      id: 'p',
+      listModels: async () => [],
+      createConversation: (o: { tools: Array<{ name: string }> }) => {
+        specs.push(o.tools.map((t) => t.name));
+        return { send: async () => ({ text: 'ok', stop: 'end', toolCalls: [] }) } as unknown as Conversation;
+      },
+    } as unknown as ChatProvider;
+    await new AssistantSession(host, { provider, model: 'm', modelInfo: { id: 'm', images: false } } as never).send('hola');
+    await new AssistantSession(host, { provider, model: 'm', confirmAbove: 50 }).send('hola');
+    expect(specs[0]).not.toContain('look_at_map');
+    expect(specs[1]).toContain('draw_from_image');
+  });
+});
+
 describe('sesión del asistente', () => {
   it('ejecuta las herramientas y devuelve sus resultados hasta la respuesta final', async () => {
     const { host } = fakeHost();
@@ -684,6 +772,64 @@ describe('proveedores', () => {
     await p.createConversation({ model: 'claude-haiku-4-5', system: 's', tools: [] }).send({ kind: 'user', text: 'x' });
     expect(bodies[2]!['fallbacks']).toBeUndefined();
     expect(bodies[2]!['max_tokens']).toBe(8192);
+  });
+
+  it('imágenes en los resultados: en OpenAI, en un mensaje de usuario detrás; solo viaja la última', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const turn = () => sse([{ data: { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] } }]);
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(init!.body as string) as Record<string, unknown>);
+      return turn();
+    }) as typeof fetch;
+    const conv = new OpenAiProvider({ baseUrl: 'https://x.test/v1', apiKey: 'k', fetch: fetchImpl }).createConversation({ model: 'm', system: 's', tools: [] });
+    const img = { data: 'QUJD', mediaType: 'image/jpeg' as const };
+    await conv.send({ kind: 'tool-results', results: [{ id: 'c1', content: '{"capture_id":1}', images: [img] }] });
+    type Msg = { role: string; content: unknown };
+    const first = bodies[0]!['messages'] as Msg[];
+    expect(first.map((m) => m.role)).toEqual(['system', 'tool', 'user']);
+    expect(first[2]!.content).toEqual([{ type: 'text', text: 'Image(s) returned by the tool call c1.' }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QUJD' } }]);
+    await conv.send({ kind: 'tool-results', results: [{ id: 'c2', content: '{}', images: [img] }] });
+    const second = bodies[1]!['messages'] as Msg[];
+    const withImage = second.filter((m) => Array.isArray(m.content) && (m.content as Array<{ type: string }>).some((c) => c.type === 'image_url'));
+    expect(withImage).toHaveLength(1);
+    expect(JSON.stringify(second[2]!.content)).toContain('image omitted');
+  });
+
+  it('imágenes en los resultados: en Anthropic, dentro del resultado de la herramienta; solo viaja la última', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const end = () =>
+      sse([
+        { event: 'message_start', data: { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } } },
+        { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+        { event: 'content_block_delta', data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } } },
+        { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+        { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } } },
+        { event: 'message_stop', data: { type: 'message_stop' } },
+      ]);
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(init!.body as string) as Record<string, unknown>);
+      return end();
+    }) as typeof fetch;
+    const conv = new AnthropicProvider({ baseUrl: 'https://api.anthropic.test', apiKey: 'k', fetch: fetchImpl }).createConversation({ model: 'claude-haiku-4-5', system: 's', tools: [] });
+    const img = { data: 'QUJD', mediaType: 'image/jpeg' as const };
+    await conv.send({ kind: 'tool-results', results: [{ id: 'tu1', content: '{"capture_id":1}', images: [img] }] });
+    const first = bodies[0]!['messages'] as Array<{ content: unknown }>;
+    expect(first[0]!.content).toEqual([{ type: 'tool_result', tool_use_id: 'tu1', content: [{ type: 'text', text: '{"capture_id":1}' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } }] }]);
+    await conv.send({ kind: 'tool-results', results: [{ id: 'tu2', content: '{}', images: [img] }] });
+    const json = JSON.stringify(bodies[1]!['messages']);
+    expect(json.match(/"type":"image"/g)).toHaveLength(1);
+    expect(json).toContain('image omitted');
+  });
+
+  it('Anthropic: no cambia nada anterior a un bloque de razonamiento firmado (la API lo rechazaría)', () => {
+    const img = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } };
+    const result = (id: string) => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: '{}' }, img] }] });
+    const messages = [result('a'), { role: 'assistant', content: [{ type: 'thinking', thinking: '…', signature: 'sig' }, { type: 'tool_use', id: 'b', name: 'x', input: {} }] }, result('b'), { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, result('c')];
+    dropAnthropicImages(messages as never);
+    const json = messages.map((m) => JSON.stringify(m));
+    expect(json[0]).toContain('"type":"image"');
+    expect(json[2]).toContain('image omitted');
+    expect(json[4]).toContain('image omitted');
   });
 
   it('usa el proxy solo si la petición directa no llega', async () => {

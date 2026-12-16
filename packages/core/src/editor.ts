@@ -66,6 +66,7 @@ import { tr, type CoreKey } from './messages/index.js';
 import { formatNumber, getLocale, i18nEvents } from './i18n.js';
 import { computeFieldValue, type FieldCalcSource } from './table.js';
 import { buildDrops, buildLayerMesh, buildScene, layersWith3D, minZ, type BinaryDrops, type LayerMesh3D } from './view3d/scene.js';
+import { captureMap, waitIdle, type MapCapture } from './map/capture.js';
 import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
 import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
 
@@ -4511,6 +4512,43 @@ export class MapEditor {
       this.updateCursor();
       this.events.emit('pick-point-changed', { active: true, prompt });
     });
+  }
+
+  /**
+   * Captura la vista del mapa (fondo, capas de imagen y vectoriales) para el asistente, con una
+   * cuadrícula en píxeles: ver `MapCapture`. Pone el mapa en planta si estaba inclinado y espera a
+   * que terminen de cargar las teselas (como mucho unos segundos). No funciona en la vista 3D.
+   */
+  async captureView(opts: { maxSize?: number } = {}): Promise<MapCapture> {
+    if (this.is3DView()) throw new Error(tr('core.capture.view3d'));
+    if (this.map.getPitch() > 0.1) this.map.jumpTo({ pitch: 0 });
+    await waitIdle(this.map);
+    return captureMap(this.map, opts);
+  }
+
+  /**
+   * Pega cada posición al vértice más cercano de las capas a las que se ajusta (las visibles, si el
+   * ajuste es solo a lo visible) a menos de `tolerance` metros; el vértice pegado toma su Z.
+   * Devuelve las posiciones y cuántas se han pegado.
+   */
+  snapToVertices(coords: Position[], tolerance: number): { coords: Position[]; snapped: number } {
+    const layers = this.snapLayerIds();
+    let snapped = 0;
+    const out = coords.map((c) => {
+      let best: Position | null = null;
+      let bestD = tolerance;
+      for (const v of this.snapper.verticesIn(layers, this.metreBox(c, tolerance))) {
+        const d = this.metres(c, v.coord);
+        if (d <= bestD) {
+          bestD = d;
+          best = v.coord;
+        }
+      }
+      if (!best) return c;
+      snapped++;
+      return [...best];
+    });
+    return { coords: out, snapped };
   }
 
   /** Cancela la espera de `pickPoint` (que devuelve `null`). */

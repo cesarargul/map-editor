@@ -32,12 +32,20 @@ export interface ToolCall {
   args: Record<string, unknown>;
 }
 
+/** Imagen que acompaña al resultado de una herramienta (captura del mapa), en base64. */
+export interface ToolImage {
+  data: string;
+  mediaType: 'image/jpeg' | 'image/png';
+}
+
 /** Resultado de una herramienta que se devuelve al modelo. */
 export interface ToolResult {
   id: string;
   /** Texto (normalmente JSON) para el modelo. */
   content: string;
   isError?: boolean;
+  /** Imágenes para los modelos que ven (solo se conservan las del último resultado que las tenga). */
+  images?: ToolImage[];
 }
 
 /** Cómo ha terminado un turno del modelo. */
