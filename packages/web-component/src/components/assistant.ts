@@ -4,6 +4,7 @@ import {
   assistantHost,
   createProvider,
   defaultAssistantSettings,
+  upgradeAssistantSettings,
   downloadBlob,
   detectDictationEnv,
   getPreset,
@@ -48,7 +49,7 @@ export const ASSISTANT_SETTINGS_EVENT = 'map-editor-assistant-settings';
 function loadStored(): Stored {
   try {
     const v = JSON.parse(localStorage.getItem(ASSISTANT_STORAGE_KEY) ?? 'null') as Partial<Stored> | null;
-    if (v?.settings && typeof v.settings === 'object') return { settings: { ...defaultAssistantSettings(), ...v.settings }, ...(v.modelInfo ? { modelInfo: v.modelInfo } : {}) };
+    if (v?.settings && typeof v.settings === 'object') return { settings: upgradeAssistantSettings({ ...defaultAssistantSettings(), ...v.settings }), ...(v.modelInfo ? { modelInfo: v.modelInfo } : {}) };
   } catch {
     /* almacenamiento no disponible */
   }

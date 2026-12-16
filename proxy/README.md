@@ -21,6 +21,8 @@ npx wrangler login
 npx wrangler deploy
 ```
 
+Sin Node en el equipo también se puede crear desde el panel de Cloudflare (*Workers & Pages* → *Create Worker*): pega el código empaquetado en un solo fichero (`npx esbuild src/index.ts --bundle --format=esm --outfile=worker.js`) y añade `ALLOWED_HOSTS` y `ALLOWED_ORIGINS` en *Settings* → *Variables and Secrets* (sin ellas atiende a cualquier web y llama a cualquier servidor).
+
 Wrangler muestra la URL del Worker, p. ej. `https://map-editor-proxy.<tu-cuenta>.workers.dev/`. El plan gratuito de Cloudflare permite 100.000 peticiones al día. Cada tesela es una petición, así que conviene usarlo solo con los servicios que lo necesitan; es el comportamiento por defecto (`auto`).
 
 ## Uso en el editor

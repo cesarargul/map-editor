@@ -21,11 +21,28 @@ function demoPr(pr: string | undefined): Plugin {
   };
 }
 
+/**
+ * Proxy CORS de las demos publicadas (`DEMO_WMS_PROXY`, ver pages.yml y demo-pr.yml): WMS sin CORS y
+ * proveedores de IA que no aceptan peticiones del navegador (OpenCode). Las pruebas e2e no lo llevan.
+ */
+function demoProxy(url: string | undefined): Plugin {
+  return {
+    name: 'demo-proxy',
+    transformIndexHtml(html) {
+      if (!url) return html;
+      if (!/^https:\/\/[\w.-]+\/?$/.test(url)) throw new Error(`DEMO_WMS_PROXY no válido: ${url}`);
+      const out = html.replace('<map-editor id="editor"', `<map-editor id="editor" wms-proxy="${url}"`);
+      if (out === html) throw new Error('index.html: no se encuentra <map-editor id="editor"');
+      return out;
+    },
+  };
+}
+
 // En desarrollo se usan las fuentes de los paquetes (HMR sin compilar).
 export default defineConfig({
   // Rutas relativas: la demo funciona igual en la raíz de un dominio que en GitHub Pages (/map-editor/)
   base: './',
-  plugins: [demoPr(process.env['DEMO_PR'])],
+  plugins: [demoPr(process.env['DEMO_PR']), demoProxy(process.env['DEMO_WMS_PROXY'])],
   resolve: {
     alias: {
       '@map-editor/web-component': fileURLToPath(new URL('../../packages/web-component/src/index.ts', import.meta.url)),

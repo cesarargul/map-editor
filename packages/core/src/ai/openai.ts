@@ -3,7 +3,7 @@ import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation
 
 /**
  * Proveedor con la API de chat de OpenAI (`/chat/completions`), que siguen OpenAI, Gemini,
- * OpenRouter, OpenCode Zen, Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
+ * OpenRouter, OpenCode (Go y Console), Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
  */
 
 type OaPart = { type: 'text'; text: string } | { type: 'input_audio'; input_audio: { data: string; format: string } } | { type: 'image_url'; image_url: { url: string } };

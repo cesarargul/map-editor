@@ -59,6 +59,8 @@ jobs:
           cache: pnpm
       - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: pnpm install --frozen-lockfile && pnpm --filter demo build && mv apps/demo/dist "$RUNNER_TEMP/dist"
+        env:
+          DEMO_WMS_PROXY: https://map-editor-proxy.cesarargul.workers.dev/
 
       # Demo de un PR: se descarga la ya compilada
       - if: github.event_name == 'workflow_run'
