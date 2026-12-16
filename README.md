@@ -312,7 +312,7 @@ editor.setSnapConfig({
 The small arrow next to the *Select* button opens the selection menu:
 
 - **Select** — the selection tool.
-- **Add to selection** — a mode that replaces Shift (handy on a phone): each tap adds or removes a feature and dragging draws a selection rectangle. While it is on, the *Select* button shows a cursor with a plus sign.
+- **Add to selection** — a mode that replaces Shift (handy on a phone): each tap adds or removes a feature and dragging draws a selection rectangle. While it is on, the *Select* button shows a cursor with a plus sign; tapping *Select* (or pressing V) turns it off and goes back to the normal selection, with vertex editing.
 - **Select connected network** — a tool: tap a feature to select its whole network, everything joined to it through shared vertices, and so on (a whole pipe network from one pipe), in the layers that form nodes (*Topology* tab). Hidden layers are followed in the search, but only features of visible layers are selected. Each tap replaces the selection; with Shift or *Add to selection* the network is added to it, and tapping an empty spot clears it. In 3D, two vertices at different elevations (more than the snapping Z tolerance, 1 cm) are not connected, so a crossing at different levels stops the network; points and vertices without Z connect regardless of elevation. A line passing over another one without a vertex is not connected (validation flags it as a *crossing without node*). While it is active, the *Select* button shows its icon; Esc or *Select* goes back to the normal selection.
 - **Select all** and **Invert selection** — in the active layer.
 

@@ -148,7 +148,11 @@ export class MeToolbar extends EditorConsumer {
           title="${toolText(network ? 'select-network' : 'select', 'label')} (${tl.key})"
           aria-label=${toolText('select', 'label')}
           aria-pressed=${tool === 'select' || network}
-          @click=${() => ed.setTool('select')}
+          @click=${() => {
+            // vuelve a la selección normal, con edición de vértices: sale de «Añadir a la selección»
+            ed.setAdditiveSelection(false);
+            ed.setTool('select');
+          }}
         >
           ${network ? icons.network : additive ? icons.selectAdd : icons.select}
         </button>`;

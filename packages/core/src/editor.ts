@@ -4509,6 +4509,8 @@ export class MapEditor {
     const shortcuts: Record<string, ToolId> = { v: 'select', p: 'draw-point', l: 'draw-line', g: 'draw-polygon', m: 'move', e: 'vertices', r: 'measure', i: 'info' };
     const tool = shortcuts[e.key.toLowerCase()];
     if (tool) {
+      // «Seleccionar» vuelve a la selección normal (con edición de vértices): sale de «Añadir a la selección»
+      if (tool === 'select') this.setAdditiveSelection(false);
       this.setTool(tool);
       e.preventDefault();
     } else if (e.key.toLowerCase() === 's') {

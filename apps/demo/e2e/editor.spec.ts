@@ -2275,6 +2275,23 @@ test('«Añadir a la selección» (menú de selección): toques que añaden y qu
   await page.mouse.click(a!.x, a!.y);
   await expect.poll(count).toBe(1);
 
+  // «Seleccionar» (botón o tecla V) sale del modo añadir: vuelve la selección normal, con edición de vértices
+  const isAdditive = () => page.evaluate(() => window.editor.isAdditiveSelection());
+  await toggle(true);
+  await page.locator('me-toolbar button[aria-label="Seleccionar y editar vértices"]').click();
+  await expect.poll(isAdditive).toBe(false);
+  await toggle(true);
+  await page.locator('map-editor .maplibregl-canvas').focus();
+  await page.keyboard.press('v');
+  await expect.poll(isAdditive).toBe(false);
+  await toggle(true);
+  await caret.click();
+  await expect(page.locator('me-selection-menu button[data-action="select"]')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('me-selection-menu button[data-action="select"]').click();
+  await expect.poll(isAdditive).toBe(false);
+  await page.mouse.click(b!.x, b!.y);
+  await expect.poll(count).toBe(1);
+
   // Seleccionar todo e invertir, en la capa activa
   await caret.click();
   await page.locator('me-selection-menu button[data-action="invert"]').click();
