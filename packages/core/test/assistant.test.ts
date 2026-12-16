@@ -559,6 +559,9 @@ describe('herramientas del asistente: ver el mapa', () => {
     const g = store.getFeature('parcelas', (raw.data as { ids: string[] }).ids[0]!)!.geometry as Polygon;
     expect(g.coordinates[0]![0]![0]).toBeCloseTo(0.002, 9);
     expect(raw.data).toMatchObject({ vertices_snapped: 0, squared: false });
+    // Una forma irregular (un triángulo) no se puede escuadrar: se crea tal cual y se avisa
+    const tri = await call(host, 'draw_from_image', { layer: 'parcelas', snap: false, features: [{ geometry: { type: 'Polygon', coordinates: [[[100, 300], [300, 300], [200, 450], [100, 300]]] } }] });
+    expect(tri.data).toMatchObject({ created: 1, squared: true, not_squared: [0] });
     await expect(call(host, 'draw_from_image', { layer: 'parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [[[0, 0], [2000, 0], [0, 100], [0, 0]]] } }] })).rejects.toThrow(/outside/);
     await expect(call(host, 'draw_from_image', { layer: 'parcelas', capture_id: 9999, features: [{ geometry: { type: 'Polygon', coordinates: [ring] } }] })).rejects.toThrow(/not available/);
   });

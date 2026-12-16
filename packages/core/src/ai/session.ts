@@ -2,6 +2,7 @@ import { getLocale, LOCALE_NAMES } from '../i18n.js';
 import { tr, type CoreKey } from '../messages/index.js';
 import { hasMessage } from '../i18n.js';
 import { Emitter } from '../util/emitter.js';
+import { CadError } from '../edit/cad.js';
 import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type ToolContext, type ToolDownload } from './tools.js';
 import { ProviderError, type ChatProvider, type Conversation, type ModelInfo, type ToolCall, type ToolResult, type TurnInput } from './types.js';
 
@@ -298,8 +299,8 @@ export class AssistantSession {
         this.update(entry.id, { status: 'done', summary: out.summary, progress: undefined, ...(out.download ? { download: out.download } : {}), ...(out.image ? { image: `data:${out.image.mediaType};base64,${out.image.data}` } : {}) });
         results.push({ id: call.id, content: clip(JSON.stringify(out.data ?? null)), ...(out.image ? { images: [out.image] } : {}) });
       } catch (err) {
-        const message = (err as Error)?.message ?? String(err);
-        if (!(err instanceof ToolError)) console.error('[map-editor] error en la herramienta del asistente', call.name, err);
+        const message = err instanceof CadError ? tr(err.key) : ((err as Error)?.message ?? String(err));
+        if (!(err instanceof ToolError) && !(err instanceof CadError)) console.error('[map-editor] error en la herramienta del asistente', call.name, err);
         this.update(entry.id, { status: 'error', summary: message, progress: undefined });
         results.push({ id: call.id, content: message, isError: true });
       }

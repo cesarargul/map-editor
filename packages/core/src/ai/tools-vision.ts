@@ -1,5 +1,5 @@
 import type { Geometry, Position } from 'geojson';
-import { orthogonalize } from '../edit/cad.js';
+import { CadError, orthogonalize } from '../edit/cad.js';
 import { mapCoords } from '../geom/coords.js';
 import { pixelToLngLat, type MapCapture } from '../map/capture.js';
 import { tr } from '../messages/index.js';
@@ -138,11 +138,20 @@ const tools: AssistantTool[] = [
       // La tolerancia del ajuste (píxeles de pantalla) en metros; al menos un píxel de la captura
       const tolerance = Math.max(cap.metresPerPixel * 1.5, ed.getSnapConfig().tolerancePx * cap.metresPerPixel * 0.5);
       let joined = 0;
+      const notSquared: number[] = [];
       const items = raw.map((f, i) => {
         const where = `features[${i}].geometry`;
         let geometry: Geometry = parseGeometry(fromPixels(f?.['geometry'], cap, where), where);
         checkKind(layer, geometry);
-        if (square && (geometry.type === 'Polygon' || geometry.type === 'MultiPolygon')) geometry = orthogonalize(geometry);
+        if (square && (geometry.type === 'Polygon' || geometry.type === 'MultiPolygon')) {
+          // Si tiene ángulos lejos de 90° (una forma irregular) se deja tal cual se trazó
+          try {
+            geometry = orthogonalize(geometry);
+          } catch (err) {
+            if (!(err instanceof CadError)) throw err;
+            notSquared.push(i);
+          }
+        }
         if (snap) {
           geometry = mapCoords(geometry, (p: Position) => {
             const r = ed.snapToVertices([p], tolerance);
@@ -152,7 +161,7 @@ const tools: AssistantTool[] = [
         }
         return { geometry, properties: properties(layer, f?.['properties']) };
       });
-      return create(host, layer, items).then((out) => ({ ...out, data: { ...(out.data as object), capture_id: cap.id, vertices_snapped: joined, squared: square } }));
+      return create(host, layer, items).then((out) => ({ ...out, data: { ...(out.data as object), capture_id: cap.id, vertices_snapped: joined, squared: square, ...(notSquared.length ? { not_squared: notSquared, not_squared_reason: 'Some angles are far from 90°: those features were kept as traced.' } : {}) } }));
     },
   },
 ];
