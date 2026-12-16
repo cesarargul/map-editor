@@ -3,7 +3,7 @@ import { AssistantSession, assistantSystemPrompt } from '../src/ai/session.js';
 import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type ToolContext } from '../src/ai/tools.js';
 import { providerFetch } from '../src/ai/fetch.js';
 import { OpenAiProvider } from '../src/ai/openai.js';
-import { AnthropicProvider } from '../src/ai/anthropic.js';
+import { AnthropicProvider, dropImages as dropAnthropicImages } from '../src/ai/anthropic.js';
 import { createProvider, isAssistantConfigured, defaultAssistantSettings } from '../src/ai/providers.js';
 import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type TurnInput } from '../src/ai/types.js';
 import { ALGORITHMS } from '../src/processing/algorithms.js';
@@ -816,6 +816,17 @@ describe('proveedores', () => {
     const json = JSON.stringify(bodies[1]!['messages']);
     expect(json.match(/"type":"image"/g)).toHaveLength(1);
     expect(json).toContain('image omitted');
+  });
+
+  it('Anthropic: no cambia nada anterior a un bloque de razonamiento firmado (la API lo rechazaría)', () => {
+    const img = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } };
+    const result = (id: string) => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: '{}' }, img] }] });
+    const messages = [result('a'), { role: 'assistant', content: [{ type: 'thinking', thinking: '…', signature: 'sig' }, { type: 'tool_use', id: 'b', name: 'x', input: {} }] }, result('b'), { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, result('c')];
+    dropAnthropicImages(messages as never);
+    const json = messages.map((m) => JSON.stringify(m));
+    expect(json[0]).toContain('"type":"image"');
+    expect(json[2]).toContain('image omitted');
+    expect(json[4]).toContain('image omitted');
   });
 
   it('usa el proxy solo si la petición directa no llega', async () => {

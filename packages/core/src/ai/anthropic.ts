@@ -133,9 +133,18 @@ class AnthropicConversation implements Conversation {
   }
 }
 
-/** Quita las imágenes de los resultados de herramientas anteriores (se cambian por un aviso). */
-function dropImages(messages: Anthropic.Beta.BetaMessageParam[]): void {
-  for (const m of messages) {
+/**
+ * Quita las imágenes de los resultados de herramientas anteriores (se cambian por un aviso). Los bloques
+ * de razonamiento (`thinking`) van firmados con todo lo anterior a ellos: cambiar un mensaje previo a uno
+ * hace que la API rechace la petición, así que solo se tocan los mensajes posteriores al último que los
+ * tenga (con razonamiento, las imágenes se quedan y la caché del prefijo abarata repetirlas).
+ */
+export function dropImages(messages: Anthropic.Beta.BetaMessageParam[]): void {
+  let from = 0;
+  messages.forEach((m, i) => {
+    if (m.role === 'assistant' && Array.isArray(m.content) && m.content.some((b) => b.type === 'thinking' || b.type === 'redacted_thinking')) from = i + 1;
+  });
+  for (const m of messages.slice(from)) {
     if (m.role !== 'user' || typeof m.content === 'string') continue;
     for (const b of m.content) {
       if (b.type !== 'tool_result' || !Array.isArray(b.content)) continue;
