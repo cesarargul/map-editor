@@ -70,7 +70,8 @@ const OPENCODE_SKIP = /(^|-)free$|^big-pickle$|transcribe|whisper|tts|kokoro|son
 export function createProvider(s: AssistantSettings, opts: { proxy?: string | null; fetch?: typeof fetch } = {}): ChatProvider {
   const f = providerFetch(opts.proxy ?? null, opts.fetch);
   const base = { baseUrl: s.baseUrl.trim(), apiKey: s.apiKey.trim(), fetch: f };
-  const provider = getPreset(s.provider).kind === 'anthropic' ? new AnthropicProvider(base) : new OpenAiProvider(base);
+  const opencodeGo = s.provider === 'opencode-go' || /^https:\/\/opencode\.ai\/(inference|zen)\/go\//.test(base.baseUrl);
+  const provider = getPreset(s.provider).kind === 'anthropic' ? new AnthropicProvider(base) : new OpenAiProvider({ ...base, ...(opencodeGo ? { sessionHeader: 'x-opencode-session' } : {}) });
   if (s.provider === 'opencode' || s.provider === 'opencode-go') {
     const list = provider.listModels.bind(provider);
     provider.listModels = async (signal) => (await list(signal)).filter((m) => !OPENCODE_SKIP.test(m.id));

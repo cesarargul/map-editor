@@ -10,7 +10,7 @@ Muchos servicios WMS no envían las cabeceras CORS, y el navegador no deja que e
 - **`ALLOWED_ORIGINS`:** solo atiende a las webs de esta lista (cabecera `Origin`).
 - **Direcciones internas:** nunca pide direcciones privadas (`localhost`, `10.x`, `192.168.x`…).
 - **Redirecciones:** sigue como máximo 3 y comprueba cada destino.
-- **Métodos:** `GET` y `HEAD`; `POST` para el asistente IA, que reenvía el cuerpo y solo las cabeceras de tipo y clave (`Authorization`, `x-api-key`, `anthropic-*`…), sin caché y sin seguir redirecciones.
+- **Métodos:** `GET` y `HEAD`; `POST` para el asistente IA, que reenvía el cuerpo y solo las cabeceras de tipo y clave (`Authorization`, `x-api-key`, `anthropic-*`, `x-opencode-*`…), sin caché y sin seguir redirecciones.
 
 ## Despliegue
 

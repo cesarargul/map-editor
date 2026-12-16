@@ -849,6 +849,25 @@ describe('proveedores', () => {
     expect(url).toBe('https://opencode.ai/inference/go/openai/v1/models');
   });
 
+  it('OpenCode Go: cada conversación manda su x-opencode-session (los demás proveedores no)', async () => {
+    const sessions: Array<string | null> = [];
+    const fetchImpl = (async (_u: string, init?: RequestInit) => {
+      sessions.push(new Headers(init?.headers).get('x-opencode-session'));
+      return sse([{ data: { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] } }]);
+    }) as typeof fetch;
+    const go = createProvider({ ...defaultAssistantSettings(), provider: 'opencode-go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', apiKey: 'k', model: 'glm-5.3' }, { fetch: fetchImpl });
+    const a = go.createConversation({ model: 'glm-5.3', system: 's', tools: [] });
+    await a.send({ kind: 'user', text: 'hola' });
+    await a.send({ kind: 'user', text: 'otra' });
+    await go.createConversation({ model: 'glm-5.3', system: 's', tools: [] }).send({ kind: 'user', text: 'hola' });
+    expect(sessions[0]).toBeTruthy();
+    expect(sessions[1]).toBe(sessions[0]);
+    expect(sessions[2]).not.toBe(sessions[0]);
+    const other = createProvider({ ...defaultAssistantSettings(), provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'k', model: 'm' }, { fetch: fetchImpl });
+    await other.createConversation({ model: 'm', system: 's', tools: [] }).send({ kind: 'user', text: 'hola' });
+    expect(sessions[3]).toBeNull();
+  });
+
   it('usa el proxy solo si la petición directa no llega', async () => {
     const urls: string[] = [];
     const base = (async (url: string) => {

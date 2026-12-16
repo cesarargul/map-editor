@@ -64,7 +64,7 @@ const error = (status: number, message: string, origin: string | null) =>
   new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...corsHeaders(origin) } });
 
 /** Cabeceras que se reenvían en un POST: tipo de contenido y claves de los proveedores de IA. */
-const FORWARD = /^(accept|content-type|authorization|x-api-key|x-goog-api-key|anthropic-[a-z-]+|openai-[a-z-]+|http-referer|x-title)$/;
+const FORWARD = /^(accept|content-type|authorization|x-api-key|x-goog-api-key|anthropic-[a-z-]+|openai-[a-z-]+|x-opencode-[a-z-]+|http-referer|x-title)$/;
 
 function forwardHeaders(request: Request): Headers {
   const out = new Headers();

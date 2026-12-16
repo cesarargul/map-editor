@@ -54,7 +54,7 @@ describe('proxy', () => {
       new Request('https://p.test/?url=' + encodeURIComponent('https://api.anthropic.com/v1/messages'), {
         method: 'POST',
         body: '{"a":1}',
-        headers: { Origin: 'https://app.test', 'Content-Type': 'application/json', 'x-api-key': 'k', 'anthropic-version': '2023-06-01', Cookie: 'no' },
+        headers: { Origin: 'https://app.test', 'Content-Type': 'application/json', 'x-api-key': 'k', 'anthropic-version': '2023-06-01', 'x-opencode-session': 'ses-1', Cookie: 'no' },
       }),
       aiEnv,
       fetchImpl,
@@ -70,6 +70,7 @@ describe('proxy', () => {
     const h = sent.init.headers as Headers;
     expect(h.get('x-api-key')).toBe('k');
     expect(h.get('anthropic-version')).toBe('2023-06-01');
+    expect(h.get('x-opencode-session')).toBe('ses-1');
     expect(h.get('content-type')).toBe('application/json');
     expect(h.get('cookie')).toBeNull();
     const redirect = (async () => new Response(null, { status: 307, headers: { Location: 'https://api.anthropic.com/otra' } })) as unknown as typeof fetch;
