@@ -31,6 +31,7 @@ jobs:
       - run: pnpm --filter demo build
         env:
           DEMO_PR: ${{ github.event.pull_request.number }}
+          DEMO_WMS_PROXY: https://map-editor-proxy.cesarargul.workers.dev/
       - uses: actions/upload-artifact@v4
         with:
           name: demo

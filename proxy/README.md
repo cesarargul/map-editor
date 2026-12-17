@@ -10,7 +10,7 @@ Muchos servicios WMS no envían las cabeceras CORS, y el navegador no deja que e
 - **`ALLOWED_ORIGINS`:** solo atiende a las webs de esta lista (cabecera `Origin`).
 - **Direcciones internas:** nunca pide direcciones privadas (`localhost`, `10.x`, `192.168.x`…).
 - **Redirecciones:** sigue como máximo 3 y comprueba cada destino.
-- **Métodos:** `GET` y `HEAD`; `POST` para el asistente IA, que reenvía el cuerpo y solo las cabeceras de tipo y clave (`Authorization`, `x-api-key`, `anthropic-*`…), sin caché y sin seguir redirecciones.
+- **Métodos:** `GET` y `HEAD`; `POST` para el asistente IA, que reenvía el cuerpo y solo las cabeceras de tipo y clave (`Authorization`, `x-api-key`, `anthropic-*`, `x-opencode-*`…), sin caché y sin seguir redirecciones.
 
 ## Despliegue
 
@@ -20,6 +20,8 @@ npx wrangler login
 # Edita ALLOWED_ORIGINS (y si quieres ALLOWED_HOSTS) en wrangler.toml
 npx wrangler deploy
 ```
+
+Sin Node en el equipo también se puede crear desde el panel de Cloudflare (*Workers & Pages* → *Create Worker*): pega el código empaquetado en un solo fichero (`npx esbuild src/index.ts --bundle --format=esm --outfile=worker.js`) y añade `ALLOWED_HOSTS` y `ALLOWED_ORIGINS` en *Settings* → *Variables and Secrets* (sin ellas atiende a cualquier web y llama a cualquier servidor).
 
 Wrangler muestra la URL del Worker, p. ej. `https://map-editor-proxy.<tu-cuenta>.workers.dev/`. El plan gratuito de Cloudflare permite 100.000 peticiones al día. Cada tesela es una petición, así que conviene usarlo solo con los servicios que lo necesitan; es el comportamiento por defecto (`auto`).
 

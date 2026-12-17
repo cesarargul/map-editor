@@ -3,7 +3,7 @@ import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation
 
 /**
  * Proveedor con la API de chat de OpenAI (`/chat/completions`), que siguen OpenAI, Gemini,
- * OpenRouter, OpenCode Zen, Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
+ * OpenRouter, OpenCode (Go y Console), Mistral, Ollama, LM Studio… Las respuestas llegan en streaming (SSE).
  */
 
 type OaPart = { type: 'text'; text: string } | { type: 'input_audio'; input_audio: { data: string; format: string } } | { type: 'image_url'; image_url: { url: string } };
@@ -30,6 +30,11 @@ export interface OpenAiOptions {
   baseUrl: string;
   apiKey: string;
   fetch: typeof fetch;
+  /**
+   * Cabecera con un identificador por conversación (OpenCode Go exige `x-opencode-session` para
+   * encaminar las peticiones y aprovechar la caché; sin ella responde 400 MissingSessionID).
+   */
+  sessionHeader?: string;
 }
 
 export class OpenAiProvider implements ChatProvider {
@@ -37,6 +42,10 @@ export class OpenAiProvider implements ChatProvider {
 
   private url(path: string): string {
     return `${this.opts.baseUrl.replace(/\/+$/, '')}${path}`;
+  }
+
+  get sessionHeader(): string | undefined {
+    return this.opts.sessionHeader;
   }
 
   headers(): Record<string, string> {
@@ -86,6 +95,8 @@ export class OpenAiProvider implements ChatProvider {
 
 class OpenAiConversation implements Conversation {
   private readonly messages: OaMessage[];
+  /** Identificador de la conversación para `sessionHeader`. */
+  private readonly sessionId = newSessionId();
 
   constructor(
     private readonly provider: OpenAiProvider,
@@ -120,7 +131,7 @@ class OpenAiConversation implements Conversation {
       ...(this.tools.length ? { tools: this.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
       ...(this.forceTool ? { tool_choice: { type: 'function', function: { name: this.forceTool } } } : {}),
     };
-    const res = await this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), Accept: 'text/event-stream' }, body: JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) });
+    const res = await this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), ...(this.provider.sessionHeader ? { [this.provider.sessionHeader]: this.sessionId } : {}), Accept: 'text/event-stream' }, body: JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) });
     if (!res.ok) throw await httpError(res);
     const turn = (res.headers.get('Content-Type') ?? '').includes('text/event-stream') || !res.headers.get('Content-Type') ? await readStream(res, opts.onText, opts.onToolCall) : readJson((await res.json()) as ChatCompletion, opts.onText);
     // Solo se guarda el turno si ha ido bien (si falla, el usuario puede repetir el mensaje)
@@ -235,4 +246,10 @@ function dropImages(messages: OaMessage[]): void {
     if (!Array.isArray(m.content) || !m.content.some((p) => p.type === 'image_url')) continue;
     m.content = [...m.content.filter((p) => p.type !== 'image_url'), { type: 'text', text: '[image omitted: an older capture]' }];
   }
+}
+
+function newSessionId(): string {
+  const c = globalThis.crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }

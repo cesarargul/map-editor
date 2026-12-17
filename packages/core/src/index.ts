@@ -246,6 +246,6 @@ export { AssistantSession, assistantSystemPrompt, toolLabel, type AssistantActiv
 export { ASSISTANT_TOOLS, getAssistantTool, resolveLayer, ToolError, type AssistantHost, type AssistantTool, type ToolContext as AssistantToolContext, type ToolOutcome, type ToolDownload, type AssistantEditor } from './ai/tools.js';
 export { assistantHost } from './ai/host.js';
 export { audioToWav, detectDictationEnv, dictatedValues, fieldExamples, IndexedDbDictationQueue, MemoryDictationQueue, modelHearsAudio, planDictation, runDictation, transcribeModelFor, transcribeSpeech, type DictationContext, type DictationEnv, type DictationMethod, type DictationPlan, type DictationQueue, type DictationResult, type DictationTarget, type PendingDictation } from './ai/dictation.js';
-export { DEFAULT_CONFIRM_ABOVE, PROVIDER_PRESETS, createProvider, defaultAssistantSettings, getPreset, isAssistantConfigured, type ProviderPreset } from './ai/providers.js';
+export { DEFAULT_CONFIRM_ABOVE, PROVIDER_PRESETS, createProvider, defaultAssistantSettings, getPreset, isAssistantConfigured, upgradeAssistantSettings, type ProviderPreset } from './ai/providers.js';
 export { ProviderError, type AssistantSettings, type AssistantTurn, type ChatProvider, type Conversation, type ConversationOptions, type DictationMode, type JsonSchema, type ModelInfo, type ProviderKind, type SendOptions, type StopReason, type ToolCall, type ToolResult, type ToolSpec, type TurnInput } from './ai/types.js';
 export { pixelToLngLat, lngLatToPixel, type MapCapture } from './map/capture.js';

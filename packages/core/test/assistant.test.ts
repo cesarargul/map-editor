@@ -4,7 +4,7 @@ import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type 
 import { providerFetch } from '../src/ai/fetch.js';
 import { OpenAiProvider } from '../src/ai/openai.js';
 import { AnthropicProvider, dropImages as dropAnthropicImages } from '../src/ai/anthropic.js';
-import { createProvider, isAssistantConfigured, defaultAssistantSettings } from '../src/ai/providers.js';
+import { createProvider, isAssistantConfigured, defaultAssistantSettings, upgradeAssistantSettings } from '../src/ai/providers.js';
 import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type TurnInput } from '../src/ai/types.js';
 import { ALGORITHMS } from '../src/processing/algorithms.js';
 import { FeatureStore } from '../src/store/store.js';
@@ -830,6 +830,42 @@ describe('proveedores', () => {
     expect(json[0]).toContain('"type":"image"');
     expect(json[2]).toContain('image omitted');
     expect(json[4]).toContain('image omitted');
+  });
+
+  it('OpenCode: actualiza las direcciones antiguas y oculta los modelos que no sirven para el chat', async () => {
+    const old = { ...defaultAssistantSettings(), provider: 'opencode', baseUrl: 'https://opencode.ai/zen/go/v1/' };
+    expect(upgradeAssistantSettings(old)).toMatchObject({ provider: 'opencode-go', baseUrl: 'https://opencode.ai/inference/go/openai/v1' });
+    expect(upgradeAssistantSettings({ ...old, baseUrl: 'https://opencode.ai/zen/v1' })).toMatchObject({ provider: 'opencode', baseUrl: 'https://opencode.ai/inference/openai/v1' });
+    const other = { ...defaultAssistantSettings(), provider: 'custom', baseUrl: 'https://x.test/v1' };
+    expect(upgradeAssistantSettings(other)).toBe(other);
+    const ids = ['glm-5.3', 'kimi-k3', 'big-pickle', 'deepseek-v4.1-flash-free', 'whisper-large-v3', 'gemini-3.8-flash-tts', 'voyage-4', 'gpt-image-2.5-sunburst', 'jev-1.14', 'gemini-decision-1', 'qwen3.6-plus'];
+    let url = '';
+    const fetchImpl = (async (u: string) => {
+      url = u;
+      return new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }), { headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const p = createProvider({ ...defaultAssistantSettings(), provider: 'opencode-go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', apiKey: 'k' }, { fetch: fetchImpl });
+    expect((await p.listModels()).map((m) => m.id)).toEqual(['glm-5.3', 'kimi-k3', 'qwen3.6-plus']);
+    expect(url).toBe('https://opencode.ai/inference/go/openai/v1/models');
+  });
+
+  it('OpenCode Go: cada conversación manda su x-opencode-session (los demás proveedores no)', async () => {
+    const sessions: Array<string | null> = [];
+    const fetchImpl = (async (_u: string, init?: RequestInit) => {
+      sessions.push(new Headers(init?.headers).get('x-opencode-session'));
+      return sse([{ data: { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] } }]);
+    }) as typeof fetch;
+    const go = createProvider({ ...defaultAssistantSettings(), provider: 'opencode-go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', apiKey: 'k', model: 'glm-5.3' }, { fetch: fetchImpl });
+    const a = go.createConversation({ model: 'glm-5.3', system: 's', tools: [] });
+    await a.send({ kind: 'user', text: 'hola' });
+    await a.send({ kind: 'user', text: 'otra' });
+    await go.createConversation({ model: 'glm-5.3', system: 's', tools: [] }).send({ kind: 'user', text: 'hola' });
+    expect(sessions[0]).toBeTruthy();
+    expect(sessions[1]).toBe(sessions[0]);
+    expect(sessions[2]).not.toBe(sessions[0]);
+    const other = createProvider({ ...defaultAssistantSettings(), provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'k', model: 'm' }, { fetch: fetchImpl });
+    await other.createConversation({ model: 'm', system: 's', tools: [] }).send({ kind: 'user', text: 'hola' });
+    expect(sessions[3]).toBeNull();
   });
 
   it('usa el proxy solo si la petición directa no llega', async () => {
