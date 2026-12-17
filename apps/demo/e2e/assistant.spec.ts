@@ -253,7 +253,7 @@ test('Asistente: mira el mapa y dibuja lo que ve, escuadrado y pegado a los vér
   const img = sent.find((m) => m.role === 'user' && Array.isArray(m.content) && JSON.stringify(m.content).includes('image_url'));
   expect(JSON.stringify(img!.content)).toContain('data:image/jpeg;base64,');
   const captured = JSON.parse(sent.filter((m) => m.role === 'tool').at(-1)!.content as string);
-  expect(captured).toMatchObject({ capture_id: expect.any(Number), grid_step_px: expect.any(Number) });
+  expect(captured).toMatchObject({ capture_id: expect.any(Number), grid_step: expect.any(Number), coordinates: { units: 'pixels' } });
   expect(captured.metres_per_pixel).toBeLessThan(0.5);
   // Miniatura en la tarjeta de la herramienta; al tocarla se amplía
   const thumb = panel.locator('.tool[data-tool="look_at_map"] button.capture');

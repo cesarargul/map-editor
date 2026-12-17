@@ -1,4 +1,4 @@
-import type { Polygon } from 'geojson';
+import type { Point, Polygon } from 'geojson';
 import { AssistantSession, assistantSystemPrompt } from '../src/ai/session.js';
 import { ASSISTANT_TOOLS, getAssistantTool, ToolError, type AssistantHost, type ToolContext } from '../src/ai/tools.js';
 import { providerFetch } from '../src/ai/fetch.js';
@@ -16,6 +16,7 @@ import type { AssistantEditor } from '../src/ai/tool-kit.js';
 import type { ValidationIssue } from '../src/quality/types.js';
 import { toMercator } from '../src/geom/coords.js';
 import { gridStepFor, lngLatToPixel, pixelToLngLat } from '../src/map/capture.js';
+import { imageCoordsFor } from '../src/ai/tools-vision.js';
 import '../src/messages/index.js';
 
 const sq = (x: number, y: number, s: number): Polygon => ({ type: 'Polygon', coordinates: [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]] });
@@ -273,7 +274,7 @@ function withEditor() {
   ];
   let tool = 'select';
   // 1000×500 px sobre 0,02° × 0,01° a 40° N (unos 1,7 m/píxel)
-  const capture = { data: 'QUJD', mediaType: 'image/jpeg', width: 1000, height: 500, gridStep: 100, metresPerPixel: 1.7, extent: [0, 40, 0.02, 40.01], corners: [toMercator([0, 40.01]), toMercator([0.02, 40.01]), toMercator([0, 40])] };
+  const capture = { data: 'QUJD', mediaType: 'image/jpeg', grid: 'pixels' as const, width: 1000, height: 500, gridStep: 100, metresPerPixel: 1.7, extent: [0, 40, 0.02, 40.01], corners: [toMercator([0, 40.01]), toMercator([0.02, 40.01]), toMercator([0, 40])] };
   let picked: { coord: number[]; snap: { layerId: string; featureId: string; type: string } | null } | null = null;
   const editor = {
     updateLayer: rec('updateLayer', (id: string, patch: never) => f.store.updateLayer(id, patch)),
@@ -531,7 +532,7 @@ describe('herramientas del asistente: ver el mapa', () => {
     const { host } = withEditor();
     const out = await call(host, 'look_at_map', {});
     expect(out.image).toEqual({ data: 'QUJD', mediaType: 'image/jpeg' });
-    expect(out.data).toMatchObject({ width: 1000, height: 500, grid_step_px: 100, metres_per_pixel: 1.7 });
+    expect(out.data).toMatchObject({ width: 1000, height: 500, grid_step: 100, metres_per_pixel: 1.7, coordinates: { units: 'pixels', order: '[x, y]' } });
     expect((out.data as { warning?: string }).warning).toMatch(/zoom in/);
   });
 
@@ -564,6 +565,34 @@ describe('herramientas del asistente: ver el mapa', () => {
     expect(tri.data).toMatchObject({ created: 1, squared: true, not_squared: [0] });
     await expect(call(host, 'draw_from_image', { layer: 'parcelas', features: [{ geometry: { type: 'Polygon', coordinates: [[[0, 0], [2000, 0], [0, 100], [0, 0]]] } }] })).rejects.toThrow(/outside/);
     await expect(call(host, 'draw_from_image', { layer: 'parcelas', capture_id: 9999, features: [{ geometry: { type: 'Polygon', coordinates: [ring] } }] })).rejects.toThrow(/not available/);
+  });
+
+  it('Gemini y Qwen dan posiciones en su escala 0–1000: el mismo punto cae en el mismo sitio en cualquier escala y orden', async () => {
+    expect(imageCoordsFor('gemini-3.8-flash')).toEqual({ units: 'normalized', order: 'yx' });
+    expect(imageCoordsFor('google/gemma-4')).toEqual({ units: 'normalized', order: 'yx' });
+    expect(imageCoordsFor('qwen3.6-plus')).toEqual({ units: 'normalized', order: 'xy' });
+    expect(imageCoordsFor('claude-fable-5-2')).toEqual({ units: 'pixels', order: 'xy' });
+    expect(imageCoordsFor(undefined)).toEqual({ units: 'pixels', order: 'xy' });
+    const { host, store, calls } = withEditor();
+    store.addLayer({ id: 'pozos', name: 'Pozos', source: { format: 'memory', crs: 'EPSG:4326', hasZ: false }, geometryKind: 'Point', fields: [], features: [] });
+    const gemini = { host, confirmAbove: 50, model: 'gemini-3.8-pro' };
+    const look = await getAssistantTool('look_at_map')!.run({}, gemini);
+    expect(calls.find(([n]) => n === 'captureView')![1]).toEqual([{ grid: 'normalized' }]);
+    expect(look.data).toMatchObject({ coordinates: { units: '0-1000', order: '[y, x]' } });
+    expect((look.data as { coordinates: { how: string } }).coordinates.how).toMatch(/\[y, x\]/);
+    // La imagen mide 1000×500: el píxel [500, 250] es [y=500, x=500] en 0–1000 con el orden de Gemini
+    const point = async (args: Record<string, unknown>, xy: number[]) => {
+      const out = await getAssistantTool('draw_from_image')!.run({ layer: 'pozos', snap: false, ...args, features: [{ geometry: { type: 'Point', coordinates: xy } }] }, gemini);
+      return store.getFeature('pozos', (out.data as { ids: string[] }).ids[0]!)!.geometry as Point;
+    };
+    const ref = await point({ units: 'pixels', order: 'xy' }, [500, 250]);
+    expect(ref.coordinates[0]).toBeCloseTo(0.01, 9);
+    for (const [args, xy] of [[{}, [500, 500]], [{ units: 'normalized', order: 'xy' }, [500, 500]], [{ units: 'pixels', order: 'yx' }, [250, 500]]] as const) {
+      const g = await point(args, [...xy]);
+      expect(g.coordinates[0]).toBeCloseTo(ref.coordinates[0]!, 9);
+      expect(g.coordinates[1]).toBeCloseTo(ref.coordinates[1]!, 9);
+    }
+    await expect(point({}, [500, 1200])).rejects.toThrow(/0–1000/);
   });
 
   it('sin visión en el modelo no se ofrecen las herramientas de imagen', async () => {

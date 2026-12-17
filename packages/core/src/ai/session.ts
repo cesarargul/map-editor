@@ -89,7 +89,7 @@ export function assistantSystemPrompt(locale = getLocale()): string {
     '- Distances and areas are in metres and square metres; coordinates are longitude/latitude in degrees (WGS84).',
     '- If a tool returns an error, fix the call when you can; otherwise explain the problem briefly.',
     '- Beyond editing data you can style layers (colours, categories, ranges, labels, visible scales), organise layers and groups, validate data and fix topology issues, configure topology and snapping, find and add WMS/WMTS services from the catalogue or OGC API Features, query a point (features, image layers, Spanish cadastre), change the basemap and scale, find places, run geometry operations on the selection (offset, buffer, orthogonalize, move, simplify, centerline…), copy and paste, and prepare exports.',
-    '- If you can see images, look_at_map shows you the map (orthophoto, layers) and draw_from_image traces what you see on it; zoom in enough first (about 0.3 m/pixel or less for buildings).',
+    '- If you can see images, look_at_map shows you the map (orthophoto, layers) and draw_from_image traces what you see on it, with positions in the units and order look_at_map says; zoom in enough first (about 0.3 m/pixel or less for buildings).',
     '- You can draw: create_features (from coordinates), create_shape (rectangles, circles, regular polygons, lines by length and bearing, also one on each selected feature) and edit_geometry (move, rotate, scale, replace…). When the user means a place on the map ("here", "this manhole"), ask them to tap it with pick_point instead of guessing. If they want to draw by hand, activate the tool with set_tool and tell them what to tap.',
     '- Exports are not saved by you: the chat shows a download button that the user taps.',
     `- Answer briefly, in the language of the user's interface (${lang}) unless the user writes in another language. Use plain text and short lists.`,
@@ -290,6 +290,7 @@ export class AssistantSession {
         host: this.host,
         signal,
         confirmAbove: this.opts.confirmAbove,
+        model: this.opts.model,
         onProgress: (f) => {
           const pct = Math.floor(Math.max(0, Math.min(1, f)) * 100);
           if (pct === shown) return;

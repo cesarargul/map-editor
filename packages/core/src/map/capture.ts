@@ -13,8 +13,10 @@ export interface MapCapture {
   mediaType: 'image/jpeg';
   width: number;
   height: number;
-  /** Separación de la cuadrícula, en píxeles de la imagen. */
+  /** Separación de la cuadrícula, en las unidades de `grid` (píxeles, o 100 en la escala 0–1000). */
   gridStep: number;
+  /** Unidades de los rótulos de la cuadrícula: píxeles de la imagen o la escala 0–1000 de cada lado. */
+  grid: CaptureGrid;
   /** Metros sobre el terreno por píxel de la imagen (en el centro). */
   metresPerPixel: number;
   /** Extensión [oeste, sur, este, norte] en grados. */
@@ -22,6 +24,12 @@ export interface MapCapture {
   /** Esquinas en Web Mercator: arriba-izquierda, arriba-derecha y abajo-izquierda de la imagen. */
   corners: [Position, Position, Position];
 }
+
+/**
+ * Unidades en que el modelo da las posiciones: píxeles de la imagen o la escala 0–1000 de cada lado
+ * (con la que se entrenan Gemini y Qwen para señalar cosas en una imagen).
+ */
+export type CaptureGrid = 'pixels' | 'normalized';
 
 /** Lado mayor de la imagen por defecto (los modelos reducen las imágenes más grandes). */
 export const CAPTURE_SIZE = 1536;
@@ -75,7 +83,7 @@ export function waitIdle(map: MlMap, timeout = 8000): Promise<boolean> {
  * Captura la vista: copia el lienzo de WebGL justo después de pintar (no hace falta
  * `preserveDrawingBuffer`), la reduce a `maxSize` px de lado mayor, dibuja la cuadrícula y codifica en JPEG.
  */
-export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?: number } = {}): Promise<MapCapture> {
+export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?: number; grid?: CaptureGrid } = {}): Promise<MapCapture> {
   const canvas = map.getCanvas();
   const cssW = canvas.clientWidth || canvas.width;
   const cssH = canvas.clientHeight || canvas.height;
@@ -96,8 +104,10 @@ export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?:
     });
     map.triggerRepaint();
   });
-  const gridStep = gridStepFor(Math.max(width, height));
-  drawGrid(ctx, width, height, gridStep);
+  const grid = opts.grid ?? 'pixels';
+  const gridStep = grid === 'normalized' ? 100 : gridStepFor(Math.max(width, height));
+  if (grid === 'normalized') drawNormalizedGrid(ctx, width, height);
+  else drawGrid(ctx, width, height, gridStep);
   const corners = [map.unproject([0, 0]), map.unproject([cssW, 0]), map.unproject([0, cssH])].map((p) => toMercator([p.lng, p.lat])) as [Position, Position, Position];
   const b = map.getBounds();
   const centre = map.getCenter();
@@ -111,10 +121,42 @@ export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?:
     width,
     height,
     gridStep,
+    grid,
     metresPerPixel,
     extent: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
     corners,
   };
+}
+
+/** Cuadrícula de la escala 0–1000: una línea cada 100 en cada lado, con su valor en los bordes. */
+function drawNormalizedGrid(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 0, 255, 0.45)';
+  ctx.beginPath();
+  for (let v = 100; v < 1000; v += 100) {
+    const x = Math.round((v / 1000) * w) + 0.5;
+    const y = Math.round((v / 1000) * h) + 0.5;
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textBaseline = 'top';
+  const label = (text: string, x: number, y: number) => {
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillRect(x, y, tw + 4, 14);
+    ctx.fillStyle = '#a0007a';
+    ctx.fillText(text, x + 2, y + 1);
+  };
+  for (let v = 100; v < 1000; v += 100) {
+    label(String(v), Math.round((v / 1000) * w) + 2, 2);
+    label(String(v), 2, Math.round((v / 1000) * h) + 2);
+  }
+  ctx.restore();
 }
 
 /** Cuadrícula fina con las coordenadas de píxel en los bordes (para que el modelo se oriente). */
