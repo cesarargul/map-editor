@@ -1,5 +1,6 @@
 import { getLocale, LOCALE_NAMES } from '../i18n.js';
 import { tr, type CoreKey } from '../messages/index.js';
+import type { TokenUsage } from './types.js';
 import { hasMessage } from '../i18n.js';
 import { Emitter } from '../util/emitter.js';
 import { CadError } from '../edit/cad.js';
@@ -36,6 +37,11 @@ export type ChatEntry =
       /** Imagen que ha visto el modelo (captura del mapa, como `data:` URL): el chat muestra una miniatura. */
       image?: string;
     }
+  /**
+   * Al terminar cada petición del usuario: tiempo total (`ms`), llamadas al modelo (`requests`) y tokens
+   * sumados, si el proveedor los informa (`usage`; falta si ninguna respuesta los trajo).
+   */
+  | { id: number; kind: 'usage'; ms: number; requests: number; usage?: TokenUsage }
   | { id: number; kind: 'error'; text: string }
   | { id: number; kind: 'notice'; text: string };
 
@@ -101,6 +107,9 @@ export class AssistantSession {
   private pending: ToolResult[] = [];
   private activityState: AssistantActivity | null = null;
   private started = 0;
+  /** Llamadas al modelo y tokens de la petición en curso. */
+  private task: { requests: number; usage?: TokenUsage } = { requests: 0 };
+  private totalUsage: TokenUsage | undefined;
 
   constructor(
     private readonly host: AssistantHost,
@@ -179,6 +188,7 @@ export class AssistantSession {
       tools: ASSISTANT_TOOLS.filter((t) => !t.vision || this.opts.modelInfo?.images !== false).map((t) => t.spec),
       ...(this.opts.modelInfo ? { modelInfo: this.opts.modelInfo } : {}),
     });
+    this.task = { requests: 0 };
     let input: TurnInput = { kind: 'user', text: msg, ...(this.pending.length ? { results: this.pending } : {}) };
     this.pending = [];
     try {
@@ -202,6 +212,8 @@ export class AssistantSession {
         input = { kind: 'tool-results', results };
       }
     } finally {
+      const task = this.task;
+      if (task.requests) this.add({ kind: 'usage', ms: Date.now() - this.started, requests: task.requests, ...(task.usage ? { usage: task.usage } : {}) });
       if (this.controller === controller) {
         this.controller = null;
         this.activityState = null;
@@ -210,6 +222,19 @@ export class AssistantSession {
       this.confirmations.clear();
       this.changed();
     }
+  }
+
+  /** Suma una llamada al modelo a la tarea en curso y al total de la conversación. */
+  private count(u: TokenUsage | undefined): void {
+    this.task.requests++;
+    if (!u) return;
+    this.task.usage = addUsage(this.task.usage, u);
+    this.totalUsage = addUsage(this.totalUsage, u);
+  }
+
+  /** Tokens de toda la conversación (los que han informado las respuestas). */
+  get usage(): TokenUsage | undefined {
+    return this.totalUsage;
   }
 
   /** Un turno del modelo, con su texto en streaming. `null` si se ha cancelado o ha fallado. */
@@ -231,11 +256,13 @@ export class AssistantSession {
           this.setActivity('preparing', toolLabel(name));
         },
       });
+      this.count(turn.usage);
       const final = turn.text || text;
       if (final.trim()) this.update(entry.id, { text: final, streaming: false });
       else this.remove(entry.id);
       return turn;
     } catch (err) {
+      this.count(undefined);
       if (text.trim()) this.update(entry.id, { streaming: false });
       else this.remove(entry.id);
       // Los resultados de herramientas que no han llegado al modelo se envían con el siguiente mensaje
@@ -341,4 +368,9 @@ function errorText(err: unknown): string {
     return tr('core.ai.providerError', { detail: err.message });
   }
   return tr('core.ai.providerError', { detail: (err as Error)?.message ?? String(err) });
+}
+
+function addUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
+  const cached = (a?.cached ?? 0) + (b.cached ?? 0);
+  return { input: (a?.input ?? 0) + b.input, output: (a?.output ?? 0) + b.output, ...(cached ? { cached } : {}) };
 }

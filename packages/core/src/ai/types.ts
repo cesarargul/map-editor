@@ -52,10 +52,18 @@ export interface ToolResult {
 export type StopReason = 'end' | 'tool' | 'max-tokens' | 'refusal' | 'other';
 
 /** Turno del asistente: texto y llamadas a herramientas. */
+/** Tokens de una petición, si el proveedor los informa. `input` incluye los leídos de la caché (`cached`). */
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cached?: number;
+}
+
 export interface AssistantTurn {
   text: string;
   toolCalls: ToolCall[];
   stop: StopReason;
+  usage?: TokenUsage;
 }
 
 /** Lo que se envía al modelo en cada turno: un mensaje del usuario o los resultados de las herramientas. */
