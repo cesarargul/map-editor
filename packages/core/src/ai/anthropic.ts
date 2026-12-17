@@ -129,7 +129,10 @@ class AnthropicConversation implements Conversation {
     }
     const stop: StopReason = message.stop_reason === 'refusal' ? 'refusal' : message.stop_reason === 'max_tokens' ? 'max-tokens' : toolCalls.length ? 'tool' : message.stop_reason === 'end_turn' ? 'end' : 'other';
     // Una llamada cortada por un rechazo o por el límite de tokens no se ejecuta
-    return { text, toolCalls: stop === 'tool' ? toolCalls : [], stop };
+    const u = message.usage;
+    const cached = u?.cache_read_input_tokens ?? 0;
+    const usage = u ? { input: (u.input_tokens ?? 0) + cached + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens ?? 0, ...(cached ? { cached } : {}) } : undefined;
+    return { text, toolCalls: stop === 'tool' ? toolCalls : [], stop, ...(usage ? { usage } : {}) };
   }
 }
 

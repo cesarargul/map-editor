@@ -585,6 +585,22 @@ describe('herramientas del asistente: ver el mapa', () => {
 });
 
 describe('sesión del asistente', () => {
+  it('al terminar suma el tiempo y los tokens de todas las llamadas de la petición, y el total de la conversación', async () => {
+    const { host } = fakeHost();
+    const { provider } = scripted([
+      { text: '', stop: 'tool', toolCalls: [{ id: 't1', name: 'get_map_state', args: {} }], usage: { input: 1000, output: 50, cached: 800 } },
+      { text: 'Hecho.', stop: 'end', toolCalls: [], usage: { input: 1200, output: 30 } },
+      { text: 'Otra.', stop: 'end', toolCalls: [], usage: { input: 300, output: 10 } },
+    ]);
+    const s = new AssistantSession(host, { provider, model: 'm', confirmAbove: 50 });
+    await s.send('hola');
+    expect(s.entries.at(-1)).toMatchObject({ kind: 'usage', requests: 2, usage: { input: 2200, output: 80, cached: 800 } });
+    expect((s.entries.at(-1) as { ms: number }).ms).toBeGreaterThanOrEqual(0);
+    await s.send('otra');
+    expect(s.entries.at(-1)).toMatchObject({ kind: 'usage', requests: 1, usage: { input: 300, output: 10 } });
+    expect(s.usage).toEqual({ input: 2500, output: 90, cached: 800 });
+  });
+
   it('ejecuta las herramientas y devuelve sus resultados hasta la respuesta final', async () => {
     const { host } = fakeHost();
     const { provider, inputs } = scripted([
@@ -595,7 +611,10 @@ describe('sesión del asistente', () => {
     await s.send('selecciona a');
     expect(host.getSelection()).toHaveLength(1);
     expect(inputs[1]).toMatchObject({ kind: 'tool-results', results: [{ id: 't1' }, { id: 't2', isError: true }] });
-    expect(s.entries.map((e) => e.kind)).toEqual(['user', 'tool', 'tool', 'assistant']);
+    expect(s.entries.map((e) => e.kind)).toEqual(['user', 'tool', 'tool', 'assistant', 'usage']);
+    // Sin tokens del proveedor: solo el tiempo y las llamadas al modelo
+    expect(s.entries.at(-1)).toMatchObject({ kind: 'usage', requests: 2 });
+    expect(s.entries.at(-1)).not.toHaveProperty('usage');
     expect(s.entries[1]).toMatchObject({ status: 'done', label: 'Seleccionar' });
     expect(s.busy).toBe(false);
   });
@@ -666,7 +685,7 @@ describe('sesión del asistente', () => {
     ]);
     const s = new AssistantSession(host, { provider, model: 'm', confirmAbove: 50 });
     await s.send('hola');
-    const err = s.entries.at(-1)!;
+    const err = s.entries.at(-2)!;
     expect(err.kind).toBe('error');
     expect((err as { text: string }).text).toMatch(/clave/);
     await s.send('repite');
@@ -760,11 +779,11 @@ describe('proveedores', () => {
     const t1 = await conv.send({ kind: 'user', text: 'hola' }, { onText: (d) => (streamed += d), onToolCall: (n) => started.push(n) });
     expect(streamed).toBe('Voy.');
     expect(started).toEqual(['get_map_state']);
-    expect(t1).toEqual({ text: 'Voy.', stop: 'tool', toolCalls: [{ id: 'tu1', name: 'get_map_state', args: { x: 1 } }] });
+    expect(t1).toEqual({ text: 'Voy.', stop: 'tool', toolCalls: [{ id: 'tu1', name: 'get_map_state', args: { x: 1 } }], usage: { input: 1, output: 5 } });
     expect(bodies[0]).toMatchObject({ model: 'claude-opus-5-5', max_tokens: 32000, system: 'sys', fallbacks: 'default', cache_control: { type: 'ephemeral' } });
     expect(bodies[0]!['tools']).toEqual([{ name: 'get_map_state', description: 'd', input_schema: { type: 'object', properties: {} } }]);
     const t2 = await conv.send({ kind: 'tool-results', results: [{ id: 'tu1', content: '{"ok":true}', isError: true }] });
-    expect(t2).toEqual({ text: 'Fin', stop: 'end', toolCalls: [] });
+    expect(t2).toEqual({ text: 'Fin', stop: 'end', toolCalls: [], usage: { input: 1, output: 5 } });
     const msgs = bodies[1]!['messages'] as Array<{ role: string; content: unknown }>;
     expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
     expect(msgs[2]!.content).toEqual([{ type: 'tool_result', tool_use_id: 'tu1', content: '{"ok":true}', is_error: true }]);
@@ -866,6 +885,29 @@ describe('proveedores', () => {
     const other = createProvider({ ...defaultAssistantSettings(), provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'k', model: 'm' }, { fetch: fetchImpl });
     await other.createConversation({ model: 'm', system: 's', tools: [] }).send({ kind: 'user', text: 'hola' });
     expect(sessions[3]).toBeNull();
+  });
+
+  it('OpenAI: pide los tokens al final del streaming y, si el servidor no admite la opción, repite sin ella', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let reject = true;
+    const fetchImpl = (async (_u: string, init?: RequestInit) => {
+      const b = JSON.parse(init!.body as string) as Record<string, unknown>;
+      bodies.push(b);
+      if (reject && b['stream_options']) return new Response(JSON.stringify({ error: { message: 'Unknown parameter: stream_options' } }), { status: 400 });
+      return sse([{ data: { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] } }, { data: { choices: [], usage: { prompt_tokens: 120, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 100 } } } }]);
+    }) as typeof fetch;
+    const p = new OpenAiProvider({ baseUrl: 'https://x.test/v1', apiKey: 'k', fetch: fetchImpl });
+    reject = false;
+    const t = await p.createConversation({ model: 'm', system: 's', tools: [] }).send({ kind: 'user', text: 'hola' });
+    expect(bodies[0]).toMatchObject({ stream_options: { include_usage: true } });
+    expect(t.usage).toEqual({ input: 120, output: 7, cached: 100 });
+    const q = new OpenAiProvider({ baseUrl: 'https://x.test/v1', apiKey: 'k', fetch: fetchImpl });
+    reject = true;
+    const conv = q.createConversation({ model: 'm', system: 's', tools: [] });
+    expect((await conv.send({ kind: 'user', text: 'hola' })).text).toBe('ok');
+    expect(bodies.slice(1).map((b) => 'stream_options' in b)).toEqual([true, false]);
+    await conv.send({ kind: 'user', text: 'otra' });
+    expect('stream_options' in bodies.at(-1)!).toBe(false);
   });
 
   it('usa el proxy solo si la petición directa no llega', async () => {

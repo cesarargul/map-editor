@@ -1,5 +1,5 @@
 import { httpError } from './fetch.js';
-import { ProviderError, type AssistantTurn, type ChatProvider, type Conversation, type ConversationOptions, type ModelInfo, type SendOptions, type StopReason, type ToolCall, type ToolSpec, type TurnInput } from './types.js';
+import { ProviderError, type AssistantTurn, type TokenUsage, type ChatProvider, type Conversation, type ConversationOptions, type ModelInfo, type SendOptions, type StopReason, type ToolCall, type ToolSpec, type TurnInput } from './types.js';
 
 /**
  * Proveedor con la API de chat de OpenAI (`/chat/completions`), que siguen OpenAI, Gemini,
@@ -43,6 +43,9 @@ export class OpenAiProvider implements ChatProvider {
   private url(path: string): string {
     return `${this.opts.baseUrl.replace(/\/+$/, '')}${path}`;
   }
+
+  /** Pide los tokens usados al final del streaming (se desactiva si el servidor rechaza la opción). */
+  streamUsage = true;
 
   get sessionHeader(): string | undefined {
     return this.opts.sessionHeader;
@@ -127,11 +130,22 @@ class OpenAiConversation implements Conversation {
     const body = {
       model: this.model,
       stream: true,
+      // Tokens usados al final del streaming; si el servidor no admite la opción, se repite sin ella
+      ...(this.provider.streamUsage ? { stream_options: { include_usage: true } } : {}),
       messages: [...this.messages, ...added],
       ...(this.tools.length ? { tools: this.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
       ...(this.forceTool ? { tool_choice: { type: 'function', function: { name: this.forceTool } } } : {}),
     };
-    const res = await this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), ...(this.provider.sessionHeader ? { [this.provider.sessionHeader]: this.sessionId } : {}), Accept: 'text/event-stream' }, body: JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) });
+    const post = (b: object) =>
+      this.fetchImpl(this.endpoint, { method: 'POST', headers: { ...this.provider.headers(), ...(this.provider.sessionHeader ? { [this.provider.sessionHeader]: this.sessionId } : {}), Accept: 'text/event-stream' }, body: JSON.stringify(b), ...(opts.signal ? { signal: opts.signal } : {}) });
+    let res = await post(body);
+    if (!res.ok && res.status === 400 && 'stream_options' in body) {
+      const err = await httpError(res);
+      if (!/stream_options|include_usage/i.test(err.message)) throw err;
+      this.provider.streamUsage = false;
+      const { stream_options: _omit, ...plain } = body;
+      res = await post(plain);
+    }
     if (!res.ok) throw await httpError(res);
     const turn = (res.headers.get('Content-Type') ?? '').includes('text/event-stream') || !res.headers.get('Content-Type') ? await readStream(res, opts.onText, opts.onToolCall) : readJson((await res.json()) as ChatCompletion, opts.onText);
     // Solo se guarda el turno si ha ido bien (si falla, el usuario puede repetir el mensaje)
@@ -145,10 +159,24 @@ class OpenAiConversation implements Conversation {
 }
 
 interface ChatCompletion {
+  usage?: OaUsage;
   choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
 }
 
+interface OaUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number } | null;
+}
+
+function usageOf(u: OaUsage | null | undefined): TokenUsage | undefined {
+  if (!u || (u.prompt_tokens === undefined && u.completion_tokens === undefined)) return undefined;
+  const cached = u.prompt_tokens_details?.cached_tokens ?? 0;
+  return { input: u.prompt_tokens ?? 0, output: u.completion_tokens ?? 0, ...(cached ? { cached } : {}) };
+}
+
 interface StreamChunk {
+  usage?: OaUsage | null;
   choices?: Array<{ delta?: { content?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
   error?: { message?: string };
 }
@@ -174,7 +202,8 @@ function readJson(body: ChatCompletion, onText?: (d: string) => void): Assistant
   const text = choice?.message?.content ?? '';
   if (text) onText?.(text);
   const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? []).map((c) => ({ id: c.id || `call_${++callSeq}`, name: c.function?.name ?? '', args: parseArgs(c.function?.arguments ?? '') }));
-  return { text, toolCalls, stop: stopOf(choice?.finish_reason, toolCalls.length) };
+  const usage = usageOf(body.usage);
+  return { text, toolCalls, stop: stopOf(choice?.finish_reason, toolCalls.length), ...(usage ? { usage } : {}) };
 }
 
 async function readStream(res: Response, onText?: (d: string) => void, onToolCall?: (name: string) => void): Promise<AssistantTurn> {
@@ -183,6 +212,7 @@ async function readStream(res: Response, onText?: (d: string) => void, onToolCal
   let buf = '';
   let text = '';
   let finish: string | null = null;
+  let usage: TokenUsage | undefined;
   const calls = new Map<number, { id: string; name: string; args: string }>();
   const announced = new Set<number>();
   const announce = (i: number) => {
@@ -200,6 +230,8 @@ async function readStream(res: Response, onText?: (d: string) => void, onToolCal
       return;
     }
     if (chunk.error) throw new ProviderError(chunk.error.message ?? 'Error');
+    // Con `include_usage` el último fragmento trae los tokens (sin `choices`)
+    usage = usageOf(chunk.usage) ?? usage;
     const choice = chunk.choices?.[0];
     if (!choice) return;
     const d = choice.delta;
@@ -237,7 +269,7 @@ async function readStream(res: Response, onText?: (d: string) => void, onToolCal
     .sort((a, b) => a[0] - b[0])
     .filter(([, c]) => c.name)
     .map(([, c]) => ({ id: c.id || `call_${++callSeq}`, name: c.name, args: parseArgs(c.args) }));
-  return { text, toolCalls, stop: stopOf(finish, toolCalls.length) };
+  return { text, toolCalls, stop: stopOf(finish, toolCalls.length), ...(usage ? { usage } : {}) };
 }
 
 /** Quita las imágenes de los mensajes anteriores (solo viaja la última captura). */

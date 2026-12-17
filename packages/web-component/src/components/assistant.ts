@@ -12,6 +12,7 @@ import {
   transcribeModelFor,
   transcribeSpeech,
   t as coreT,
+  formatNumber,
   isAssistantConfigured,
   PROVIDER_PRESETS,
   ProviderError,
@@ -20,6 +21,7 @@ import {
   type ChatEntry,
   type DictationMode,
   type ModelInfo,
+  type TokenUsage,
 } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
@@ -45,6 +47,26 @@ export function loadAssistantSettings(): Stored {
 
 /** Aviso en la ventana cuando cambia la configuración guardada (el micrófono se actualiza). */
 export const ASSISTANT_SETTINGS_EVENT = 'map-editor-assistant-settings';
+
+/** Duración legible: «0,4 s», «8 s», «1 min 05 s». */
+export function durationText(ms: number): string {
+  if (ms < 9950) return `${formatNumber(Math.max(0, ms) / 1000, { maximumFractionDigits: 1 })} s`;
+  const secs = Math.round(ms / 1000);
+  return secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s`;
+}
+
+/** «12 s · 3.412 tokens (3.100 de entrada, 2.800 de ellos en caché; 312 de salida) · 3 llamadas». */
+function usageText(e: { ms: number; requests: number; usage?: TokenUsage }): string {
+  const parts = [durationText(e.ms)];
+  const u = e.usage;
+  if (u) {
+    const n = (v: number) => formatNumber(v, { maximumFractionDigits: 0 });
+    const detail = u.cached ? t('assistant.usage.detailCached', { input: n(u.input), cached: n(u.cached), output: n(u.output) }) : t('assistant.usage.detail', { input: n(u.input), output: n(u.output) });
+    parts.push(`${t('assistant.usage.tokens', { count: n(u.input + u.output) })} (${detail})`);
+  } else parts.push(t('assistant.usage.noTokens'));
+  if (e.requests > 1) parts.push(t('assistant.usage.requests', { count: e.requests }));
+  return parts.join(' · ');
+}
 
 function loadStored(): Stored {
   try {
@@ -477,6 +499,15 @@ export class MeAssistant extends EditorConsumer {
         font-size: 13px;
         overflow-wrap: anywhere;
       }
+      /* Tiempo y tokens de cada petición, discreto al pie de la respuesta */
+      .usage {
+        align-self: flex-end;
+        color: var(--me-fg-muted);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        margin-top: -4px;
+      }
       .notice {
         color: var(--me-fg-muted);
         font-size: 13px;
@@ -716,7 +747,7 @@ export class MeAssistant extends EditorConsumer {
     return html`<div class="activity ${a.phase}" role="status">
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="what">${this.activityText(a)}</span>
-      ${secs >= 3 ? html`<span class="elapsed" aria-hidden="true">· ${secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s`}</span>` : nothing}
+      ${secs >= 3 ? html`<span class="elapsed" aria-hidden="true">· ${durationText(secs * 1000)}</span>` : nothing}
     </div>`;
   }
 
@@ -976,6 +1007,8 @@ export class MeAssistant extends EditorConsumer {
         return html`<div class="error-msg" role="alert">${e.text}</div>`;
       case 'notice':
         return html`<div class="notice">${e.text}</div>`;
+      case 'usage':
+        return html`<div class="usage">${usageText(e)}</div>`;
       case 'tool': {
         const status = e.status === 'running' ? html`<span class="spinner"></span>` : e.status === 'done' ? icons.check : e.status === 'pending' ? icons.info : icons.close;
         return html`<div class="tool ${e.status}" data-tool=${e.name}>

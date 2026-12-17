@@ -7,7 +7,7 @@ import { devices, expect, test, type Page, type Route } from '@playwright/test';
  */
 
 /** `delay`: milisegundos que «piensa» el modelo antes de responder. */
-type Turn = { text?: string; tools?: Array<{ name: string; args: Record<string, unknown> }>; delay?: number };
+type Turn = { text?: string; tools?: Array<{ name: string; args: Record<string, unknown> }>; delay?: number; usage?: { prompt_tokens: number; completion_tokens: number } };
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 
@@ -24,6 +24,7 @@ async function mockProvider(page: Page, turns: Turn[]) {
     if (turn.text) chunks.push({ choices: [{ delta: { content: turn.text } }] });
     turn.tools?.forEach((t, i) => chunks.push({ choices: [{ delta: { tool_calls: [{ index: i, id: `call_${requests.length}_${i}`, function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }] }));
     chunks.push({ choices: [{ delta: {}, finish_reason: turn.tools ? 'tool_calls' : 'stop' }] });
+    if (turn.usage) chunks.push({ choices: [], usage: turn.usage });
     const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
     return route.fulfill({ headers: { ...cors, 'Content-Type': 'text/event-stream' }, body });
   });
@@ -64,9 +65,9 @@ async function configure(page: Page, tap = false) {
 
 test('Asistente: configura un proveedor, ejecuta herramientas y responde', async ({ page }) => {
   const requests = await mockProvider(page, [
-    { tools: [{ name: 'get_map_state', args: {} }] },
-    { text: 'Selecciono las grandes.', tools: [{ name: 'select_features', args: { layer: 'Parcelas', where: [{ field: '$area', op: '>', value: '5000' }] } }] },
-    { text: 'He seleccionado 1 parcela.' },
+    { tools: [{ name: 'get_map_state', args: {} }], usage: { prompt_tokens: 3000, completion_tokens: 20 } },
+    { text: 'Selecciono las grandes.', tools: [{ name: 'select_features', args: { layer: 'Parcelas', where: [{ field: '$area', op: '>', value: '5000' }] } }], usage: { prompt_tokens: 3400, completion_tokens: 60 } },
+    { text: 'He seleccionado 1 parcela.', usage: { prompt_tokens: 3500, completion_tokens: 12 } },
   ]);
   await seed(page);
   await configure(page);
@@ -77,6 +78,9 @@ test('Asistente: configura un proveedor, ejecuta herramientas y responde', async
   await expect(panel.locator('.tool.done')).toHaveCount(2);
   await expect(panel.locator('.tool[data-tool=select_features] .summary')).toContainText('1 seleccionada');
   expect(await page.evaluate(() => window.editor.getSelection().length)).toBe(1);
+  // Al terminar: tiempo, tokens sumados de las tres llamadas y número de llamadas
+  await expect(panel.locator('.usage')).toHaveText(/^\d+(,\d)? s · 9992 tokens \(9900 de entrada, 92 de salida\) · 3 llamadas al modelo$/);
+  expect((requests[0] as unknown as { stream_options?: unknown }).stream_options).toEqual({ include_usage: true });
   // El modelo recibe el resultado de cada herramienta y su clave
   expect(requests).toHaveLength(3);
   const toolMsg = requests[1]!.messages.find((m) => m.role === 'tool')!;
