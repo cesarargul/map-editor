@@ -305,3 +305,78 @@ test('Guías al dibujar: pie de la perpendicular sobre una arista y dirección p
   expect(c[1]).toEqual([30, 0]);
   expect(c[2]![1]).toBe(0);
 });
+
+/**
+ * Recortador falso: un cuadrado de `r` píxeles alrededor del primer punto de dentro; cada punto de
+ * fuera quita lo que queda a su derecha. Cuenta los análisis de la vista en `window.__segPrepared`.
+ */
+async function fakeSegmenter(page: Page, r = 40) {
+  await page.evaluate((r) => {
+    const w = window as unknown as { __segPrepared: number };
+    w.__segPrepared = 0;
+    window.editor.setSegmenter({
+      prepare: async (img) => {
+        w.__segPrepared++;
+        return {
+          segment: async (pts) => {
+            const data = new Uint8Array(img.width * img.height);
+            const c = pts.find((p) => p.positive)!;
+            const cut = Math.min(...pts.filter((p) => !p.positive).map((p) => p.x), Infinity);
+            for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (Math.abs(x - c.x) <= r && Math.abs(y - c.y) <= r && x < cut) data[y * img.width + x] = 1;
+            return { width: img.width, height: img.height, data };
+          },
+        };
+      },
+    });
+  }, r);
+}
+
+test('Recortar de la imagen: un toque propone el contorno, Alt quita zona y Aplicar crea el polígono en un paso', async ({ page }) => {
+  await setup(page, [{ name: 'Edificios', kind: 'Polygon', features: [] }]);
+  await fakeSegmenter(page);
+  await openTool(page, 'segment');
+  const bar = page.locator('me-edit-actions');
+  await expect(bar).toContainText('Toca un objeto de la imagen');
+  await expect(bar.locator('input[data-input="square"]')).toBeChecked();
+  await clickAt(page, 50, 50);
+  await expect(bar).toContainText('Toca más para ajustar');
+  await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible();
+  // Un punto de fuera (con Alt) recorta la parte derecha; la vista no se vuelve a analizar
+  const p = await screen(page, 58, 50);
+  await page.keyboard.down('Alt');
+  await page.mouse.click(p.x, p.y);
+  await page.keyboard.up('Alt');
+  await expect.poll(() => page.evaluate(() => window.editor.getEditState().sketchVertices)).toBe(2);
+  await bar.locator('button:has-text("Aplicar")').click();
+  await expect.poll(async () => (await local(page, 'Edificios')).length).toBe(1);
+  const ring = ((await local(page, 'Edificios'))[0]!.coords as number[][][])[0]!;
+  const xs = ring.map((q) => q[0]!);
+  const ys = ring.map((q) => q[1]!);
+  expect(Math.max(...xs)).toBeLessThan(59);
+  expect(Math.min(...xs)).toBeLessThan(50);
+  expect(Math.min(...ys)).toBeLessThan(50);
+  expect(Math.max(...ys)).toBeGreaterThan(50);
+  expect(await page.evaluate(() => (window as unknown as { __segPrepared: number }).__segPrepared)).toBe(1);
+  // Se deshace de una vez
+  await page.evaluate(() => window.editor.undo());
+  await expect.poll(async () => (await local(page, 'Edificios')).length).toBe(0);
+});
+
+test('Recortar de la imagen: sin objeto avisa y no crea nada; no está en capas de líneas', async ({ page }) => {
+  await setup(page, [
+    { name: 'Lindes', kind: 'LineString', features: [] },
+    { name: 'Edificios', kind: 'Polygon', features: [] },
+  ]);
+  await page.evaluate(() => window.editor.setSegmenter({ prepare: async (img) => ({ segment: async () => ({ width: img.width, height: img.height, data: new Uint8Array(img.width * img.height) }) }) }));
+  await openTool(page, 'segment');
+  const msg = page.evaluate(() => new Promise<string>((r) => window.editor.on('message', (m) => /objeto/.test(m.text) && r(m.text))));
+  await clickAt(page, 50, 50);
+  expect(await msg).toBe('No se ha encontrado ningún objeto ahí.');
+  expect(await page.evaluate(() => window.editor.getEditState().sketchVertices)).toBe(0);
+  await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'Lindes')!;
+    window.editor.setActiveLayer(l.id);
+  });
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').click();
+  await expect(page.locator('me-geometry-menu button[data-tool="segment"]')).toBeDisabled();
+});

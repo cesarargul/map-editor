@@ -79,15 +79,35 @@ export function waitIdle(map: MlMap, timeout = 8000): Promise<boolean> {
   });
 }
 
-/**
- * Captura la vista: copia el lienzo de WebGL justo después de pintar (no hace falta
- * `preserveDrawingBuffer`), la reduce a `maxSize` px de lado mayor, dibuja la cuadrícula y codifica en JPEG.
- */
+/** Captura la vista para el asistente: reducida a `maxSize` px de lado mayor, con la cuadrícula y en JPEG. */
 export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?: number; grid?: CaptureGrid } = {}): Promise<MapCapture> {
+  const { out, ctx, view } = await grab(map, opts.maxSize ?? CAPTURE_SIZE);
+  const { width, height } = view;
+  const grid = opts.grid ?? 'pixels';
+  const gridStep = grid === 'normalized' ? 100 : gridStepFor(Math.max(width, height));
+  if (grid === 'normalized') drawNormalizedGrid(ctx, width, height);
+  else drawGrid(ctx, width, height, gridStep);
+  const url = out.toDataURL('image/jpeg', opts.quality ?? 0.85);
+  return { data: url.slice(url.indexOf(',') + 1), mediaType: 'image/jpeg', gridStep, grid, ...view };
+}
+
+/** Geometría de una captura: tamaño, escala, extensión y esquinas (sin la imagen codificada). */
+export type CaptureView = Pick<MapCapture, 'width' | 'height' | 'metresPerPixel' | 'extent' | 'corners'>;
+
+/** Captura la vista como píxeles RGBA (para el recorte de objetos), sin cuadrícula. */
+export async function captureImage(map: MlMap, opts: { maxSize?: number } = {}): Promise<CaptureView & { rgba: Uint8ClampedArray }> {
+  const { ctx, view } = await grab(map, opts.maxSize ?? 1024);
+  return { ...view, rgba: ctx.getImageData(0, 0, view.width, view.height).data };
+}
+
+/**
+ * Copia el lienzo de WebGL justo después de pintar (no hace falta `preserveDrawingBuffer`), reducido
+ * a `maxSize` px de lado mayor, y la correspondencia de sus píxeles con el terreno.
+ */
+async function grab(map: MlMap, maxSize: number): Promise<{ out: HTMLCanvasElement; ctx: CanvasRenderingContext2D; view: CaptureView }> {
   const canvas = map.getCanvas();
   const cssW = canvas.clientWidth || canvas.width;
   const cssH = canvas.clientHeight || canvas.height;
-  const maxSize = opts.maxSize ?? CAPTURE_SIZE;
   // Como mucho el tamaño real del lienzo (en píxeles del dispositivo)
   const scale = Math.min(maxSize / Math.max(cssW, cssH), canvas.width / cssW);
   const width = Math.max(1, Math.round(cssW * scale));
@@ -95,7 +115,7 @@ export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?:
   const out = document.createElement('canvas');
   out.width = width;
   out.height = height;
-  const ctx = out.getContext('2d');
+  const ctx = out.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('No 2D canvas');
   await new Promise<void>((resolve) => {
     map.once('render', () => {
@@ -104,28 +124,13 @@ export async function captureMap(map: MlMap, opts: { maxSize?: number; quality?:
     });
     map.triggerRepaint();
   });
-  const grid = opts.grid ?? 'pixels';
-  const gridStep = grid === 'normalized' ? 100 : gridStepFor(Math.max(width, height));
-  if (grid === 'normalized') drawNormalizedGrid(ctx, width, height);
-  else drawGrid(ctx, width, height, gridStep);
   const corners = [map.unproject([0, 0]), map.unproject([cssW, 0]), map.unproject([0, cssH])].map((p) => toMercator([p.lng, p.lat])) as [Position, Position, Position];
   const b = map.getBounds();
   const centre = map.getCenter();
   // Metros Web Mercator por píxel de la imagen, corregidos con la escala de la latitud
   const mercPerPx = Math.hypot(corners[1][0]! - corners[0][0]!, corners[1][1]! - corners[0][1]!) / width;
   const metresPerPixel = mercPerPx * Math.cos((centre.lat * Math.PI) / 180);
-  const url = out.toDataURL('image/jpeg', opts.quality ?? 0.85);
-  return {
-    data: url.slice(url.indexOf(',') + 1),
-    mediaType: 'image/jpeg',
-    width,
-    height,
-    gridStep,
-    grid,
-    metresPerPixel,
-    extent: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
-    corners,
-  };
+  return { out, ctx, view: { width, height, metresPerPixel, extent: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], corners } };
 }
 
 /** Cuadrícula de la escala 0–1000: una línea cada 100 en cada lado, con su valor en los bordes. */

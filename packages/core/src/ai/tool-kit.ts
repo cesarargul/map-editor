@@ -137,6 +137,7 @@ export type AssistantEditor = Pick<
   | 'pickPoint'
   | 'captureView'
   | 'snapToVertices'
+  | 'segmentAt'
 >;
 
 export interface ToolContext {

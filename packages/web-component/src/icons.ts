@@ -79,6 +79,7 @@ export const icons = {
   fillet: icon(svg`<path d="M4 20V12a8 8 0 0 1 8-8h8"/><path d="M4 4v4M4 4h4" stroke-dasharray="1.5 2"/>`),
   mirror: icon(svg`<path d="M12 2v20" stroke-dasharray="2.5 2"/><path d="M9 6L3 18h6zM15 6l6 12h-6z"/>`),
   rectangle: icon(svg`<rect x="3" y="6" width="18" height="12"/><circle cx="3" cy="6" r="1.5" fill="currentColor"/><circle cx="21" cy="6" r="1.5" fill="currentColor"/>`),
+  segment: icon(svg`<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="2.5 2"/><path d="M7 16l2-7 7-2 1 6-5 4z"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/>`),
   circle: icon(svg`<circle cx="12" cy="12" r="9"/><path d="M12 12h9"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>`),
   orthogonal: icon(svg`<path d="M4 4v16h16"/><rect x="4" y="15" width="5" height="5"/>`),
   orthogonalize: icon(svg`<path d="M4 8l6-4 10 3-2 12-12-2z" stroke-dasharray="2.5 2"/><rect x="5" y="6" width="14" height="13"/>`),

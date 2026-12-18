@@ -30,6 +30,7 @@ export const GEOMETRY_TOOLS: Array<{ id: ToolId; readonly label: string; icon: k
   tool('mirror', 'mirror'),
   tool('draw-rectangle', 'rectangle'),
   tool('draw-circle', 'circle'),
+  tool('segment', 'segment'),
 ];
 
 const COMMAND_ICON: Record<CommandId, keyof typeof icons> = {

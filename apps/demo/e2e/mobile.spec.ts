@@ -2060,3 +2060,54 @@ test('móvil: un solape entre parcelas se arregla eligiendo con toques la parcel
   const areas = await page.evaluate(() => window.editor.store.getFeatures(window.editor.getLayers().find((l) => l.name.startsWith('Parcelas'))!.id).map((f) => Math.round(window.mapEditorCore.areaM2(f.geometry!))));
   expect(areas).toEqual([100, 100]);
 });
+
+test('móvil: Recortar de la imagen con toques, «Quitar zona» y el botón Aplicar', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForSelector('body[data-ready=true]');
+  await page.evaluate(() => {
+    window.editor.createLayer('Edificios', 'Polygon');
+    window.editor.map.jumpTo({ center: [-3.7, 40.4], zoom: 18 });
+    // Recortador falso: cuadrado de 60 px alrededor del primer punto de dentro; lo que queda a la derecha de un punto de fuera se quita
+    window.editor.setSegmenter({
+      prepare: async (img) => ({
+        segment: async (pts) => {
+          const data = new Uint8Array(img.width * img.height);
+          const c = pts.find((p) => p.positive)!;
+          const cut = Math.min(...pts.filter((p) => !p.positive).map((p) => p.x), Infinity);
+          for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (Math.abs(x - c.x) <= 60 && Math.abs(y - c.y) <= 60 && x < cut) data[y * img.width + x] = 1;
+          return { width: img.width, height: img.height, data };
+        },
+      }),
+    });
+    return new Promise((r) => window.editor.map.once('idle', r));
+  });
+  const rect = await page.evaluate(() => document.querySelector('map-editor')!.shadowRoot!.querySelector('#map')!.getBoundingClientRect().toJSON() as DOMRect);
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  await page.locator('me-toolbar button[aria-label="Herramientas de geometría"]').tap();
+  const item = page.locator('me-geometry-menu button[data-tool="segment"]');
+  // Es la última del menú: hay que desplazarlo
+  await item.scrollIntoViewIfNeeded();
+  await expect(item).toBeInViewport();
+  await item.tap();
+  const bar = page.locator('me-edit-actions');
+  await page.touchscreen.tap(cx, cy);
+  await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible();
+  // «Quitar zona» y un toque a la derecha: el contorno se acorta
+  const negative = bar.locator('input[data-input="negative"]');
+  await expect(negative).toBeInViewport();
+  await negative.tap();
+  await page.touchscreen.tap(cx + 20, cy);
+  await expect.poll(() => page.evaluate(() => window.editor.getEditState().sketchVertices)).toBe(2);
+  await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible();
+  await bar.locator('button:has-text("Aplicar")').tap();
+  const width = await page.evaluate(() => {
+    const l = window.editor.getLayers().find((x) => x.name === 'Edificios')!;
+    const f = window.editor.store.getFeatures(l.id)[0]!;
+    const xs = (f.geometry as unknown as { coordinates: number[][][] }).coordinates[0]!.map((p) => window.editor.map.project(p as [number, number]).x);
+    return { min: Math.min(...xs), max: Math.max(...xs) };
+  });
+  // Termina antes del punto de fuera (en píxeles de pantalla, relativos al mapa)
+  expect(width.max).toBeLessThan(rect.width / 2 + 21);
+  expect(width.min).toBeLessThan(rect.width / 2);
+});

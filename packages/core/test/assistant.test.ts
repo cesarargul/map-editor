@@ -305,6 +305,12 @@ function withEditor() {
     pickPoint: rec('pickPoint', async () => picked),
     getSnapConfig: () => ({ tolerancePx: 10 }),
     captureView: rec('captureView', async () => capture),
+    segmentAt: rec('segmentAt', async (pts: Array<{ lngLat: number[]; positive?: boolean }>) => {
+      const [x, y] = pts[0]!.lngLat as [number, number];
+      if (x > 0.015) throw new Error('No se ha encontrado ningún objeto ahí.');
+      const d = 0.0001;
+      return { polygon: { type: 'Polygon', coordinates: [[[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d], [x - d, y - d]]] }, area: 150, touchesEdge: false, squared: true, snapped: 0 };
+    }),
     // Pega a 0,01 / 40,005 lo que quede a menos de `tol` metros (aprox.)
     snapToVertices: (coords: number[][], tol: number) => {
       let snapped = 0;
@@ -593,6 +599,23 @@ describe('herramientas del asistente: ver el mapa', () => {
       expect(g.coordinates[1]).toBeCloseTo(ref.coordinates[1]!, 9);
     }
     await expect(point({}, [500, 1200])).rejects.toThrow(/0–1000/);
+  });
+
+  it('segment_from_image recorta cada objeto desde sus puntos y crea los polígonos; los que fallan se informan', async () => {
+    const { host, store, calls } = withEditor();
+    await call(host, 'look_at_map', {});
+    const out = await call(host, 'segment_from_image', { layer: 'parcelas', objects: [{ points: [[500, 250]], exclude: [[520, 250]], properties: { uso: 'casa' } }, { points: [[900, 250]] }] });
+    expect(out.data).toMatchObject({ created: 1, objects: [{ index: 0, area_m2: 150, squared: true }], failed: [{ index: 1, reason: expect.stringMatching(/objeto/) }] });
+    const args = calls.filter(([n]) => n === 'segmentAt')[0]![1] as [Array<{ lngLat: number[]; positive: boolean }>, { square: boolean }];
+    expect(args[0][0]!.lngLat[0]).toBeCloseTo(0.01, 9);
+    expect(args[0][0]!.positive).toBe(true);
+    expect(args[0][1]!.positive).toBe(false);
+    expect(args[1].square).toBe(true);
+    const f = store.getFeature('parcelas', (out.data as { ids: string[] }).ids[0]!)!;
+    expect(f.properties).toMatchObject({ uso: 'casa' });
+    await expect(call(host, 'segment_from_image', { layer: 'parcelas', objects: [{ points: [[900, 250]] }] })).rejects.toThrow(/Nothing was cut out/);
+    await expect(call(host, 'segment_from_image', { layer: 'parcelas', objects: [{ points: [[5000, 250]] }] })).rejects.toThrow(/outside/);
+    await expect(call(host, 'segment_from_image', { layer: 'bloq', objects: [{ points: [[500, 250]] }] })).rejects.toThrow();
   });
 
   it('sin visión en el modelo no se ofrecen las herramientas de imagen', async () => {

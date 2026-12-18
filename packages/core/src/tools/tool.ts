@@ -5,6 +5,7 @@ import type { VertexPath } from '../geom/coords.js';
 import type { SnapResult } from '../snapping/snapper.js';
 import type { FeatureStore } from '../store/store.js';
 import type { FeatureRef, GeometryKind, Projector, ScreenPoint } from '../types.js';
+import type { SegmentOptions, SegmentResult } from '../segment/types.js';
 
 export type ToolId =
   | 'select'
@@ -26,7 +27,8 @@ export type ToolId =
   | 'fillet'
   | 'mirror'
   | 'draw-rectangle'
-  | 'draw-circle';
+  | 'draw-circle'
+  | 'segment';
 
 /**
  * Dato que pide una herramienta en la barra de acciones (radio del empalme, ancho del rectángulo…):
@@ -110,6 +112,13 @@ export interface ToolContext {
   zTolerance(): number;
   /** Consulta las capas WMS/WMTS visibles en un punto (GetFeatureInfo); el resultado llega por evento. */
   identify(lngLat: Position): void;
+  /**
+   * Recorta el objeto de la imagen de fondo marcado por los puntos (dentro o, `positive: false`, zona
+   * que se quita) y devuelve su contorno: ver `MapEditor.segmentAt`. Rechaza con el motivo si no hay objeto.
+   */
+  segment(points: Array<{ lngLat: Position; positive: boolean }>, opts: SegmentOptions): Promise<SegmentResult>;
+  /** `null` si se puede recortar de la imagen; si no, el motivo (desactivado, vista 3D…). */
+  segmentAvailability(): string | null;
   /** Selecciona la red conectada a una entidad (`add`: la añade a la selección actual). */
   selectNetwork(ref: FeatureRef, add: boolean): Promise<void>;
 }
