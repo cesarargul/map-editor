@@ -332,6 +332,8 @@ async function fakeSegmenter(page: Page, r = 40) {
 }
 
 test('Recortar de la imagen: un toque propone el contorno, Alt quita zona y Aplicar crea el polígono en un paso', async ({ page }) => {
+  // Sin teselas del mapa base: el primer toque espera a que el mapa termine de cargarlas
+  await page.context().route('**/tile.openstreetmap.org/**', (r) => r.abort());
   await setup(page, [{ name: 'Edificios', kind: 'Polygon', features: [] }]);
   await fakeSegmenter(page);
   await openTool(page, 'segment');
@@ -339,7 +341,8 @@ test('Recortar de la imagen: un toque propone el contorno, Alt quita zona y Apli
   await expect(bar).toContainText('Toca un objeto de la imagen');
   await expect(bar.locator('input[data-input="square"]')).toBeChecked();
   await clickAt(page, 50, 50);
-  await expect(bar).toContainText('Toca más para ajustar');
+  // El primer toque espera a que el mapa termine de cargar (hasta 8 s si las teselas del fondo no llegan)
+  await expect(bar).toContainText('Toca más para ajustar', { timeout: 20_000 });
   await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible();
   // Un punto de fuera (con Alt) recorta la parte derecha; la vista no se vuelve a analizar
   const p = await screen(page, 58, 50);

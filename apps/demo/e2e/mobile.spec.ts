@@ -2062,6 +2062,8 @@ test('móvil: un solape entre parcelas se arregla eligiendo con toques la parcel
 });
 
 test('móvil: Recortar de la imagen con toques, «Quitar zona» y el botón Aplicar', async ({ page }) => {
+  // Sin teselas del mapa base: el primer toque espera a que el mapa termine de cargarlas
+  await page.context().route('**/tile.openstreetmap.org/**', (r) => r.abort());
   await page.goto('/');
   await page.waitForSelector('body[data-ready=true]');
   await page.evaluate(() => {
@@ -2092,7 +2094,8 @@ test('móvil: Recortar de la imagen con toques, «Quitar zona» y el botón Apli
   await item.tap();
   const bar = page.locator('me-edit-actions');
   await page.touchscreen.tap(cx, cy);
-  await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible();
+  // El primer toque espera a que el mapa termine de cargar (hasta 8 s si las teselas del fondo no llegan)
+  await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible({ timeout: 20_000 });
   // «Quitar zona» y un toque a la derecha: el contorno se acorta
   const negative = bar.locator('input[data-input="negative"]');
   await expect(negative).toBeInViewport();
