@@ -146,6 +146,8 @@ export interface ToolContext {
   confirmAbove: number;
   /** Avance de una herramienta larga (procesos), de 0 a 1. */
   onProgress?: (fraction: number) => void;
+  /** Modelo que conversa (algunas herramientas se adaptan a él: escala de las posiciones en las imágenes). */
+  model?: string;
 }
 
 /** Fichero que la herramienta deja preparado: el chat muestra un botón para descargarlo. */
