@@ -16,6 +16,9 @@ import { checkKind, create, createTarget, MAX_CREATE, parseGeometry, properties 
 /** Por encima de esto (m/píxel) no se distinguen bien los edificios: se pide acercar el mapa. */
 export const COARSE_CAPTURE = 0.5;
 
+/** Objetos por llamada a `segment_from_image` (cada uno tarda un momento). */
+export const MAX_SEGMENT = 30;
+
 /** Capturas recientes de cada sesión (la más nueva al final). */
 const captures = new WeakMap<AssistantHost, Array<StoredCapture>>();
 
@@ -203,6 +206,89 @@ const tools: AssistantTool[] = [
         return { geometry, properties: properties(layer, f?.['properties']) };
       });
       return create(host, layer, items).then((out) => ({ ...out, data: { ...(out.data as object), capture_id: cap.id, units: coords.units, order: coords.order, vertices_snapped: joined, squared: square, ...(notSquared.length ? { not_squared: notSquared, not_squared_reason: 'Some angles are far from 90°: those features were kept as traced.' } : {}) } }));
+    },
+  },
+  {
+    vision: true,
+    spec: {
+      name: 'segment_from_image',
+      description:
+        'Cuts objects out of the background image (orthophoto) with a segmentation model: give one point inside each object (building, pond, swimming pool, field, wood…) on a capture from look_at_map, in its units and order, and its outline is found automatically and created as a polygon. Far more accurate than tracing outlines with draw_from_image: prefer it for objects that stand out in the image. If an object comes out incomplete add more inside points; if it takes in something else (a neighbouring roof, a shadow, a road) add exclude points there. The model looks at the current view without the vector layers (its first use downloads it, about 15 MB); the objects must still be in view. Capture again to check the result. One undo step; the result is selected.',
+      parameters: {
+        type: 'object',
+        properties: {
+          layer: { ...layerParam, description: 'Polygon layer for the features; the active layer by default.' },
+          capture_id: { type: 'integer', description: 'The capture the positions refer to; the last one by default.' },
+          units: { type: 'string', enum: ['pixels', 'normalized'], description: 'pixels of the image, or normalized = 0–1000 of each side; the capture\'s by default.' },
+          order: { type: 'string', enum: ['xy', 'yx'], description: 'Order of each position: [x, y] or [y, x]; the capture\'s by default.' },
+          objects: {
+            type: 'array',
+            minItems: 1,
+            maxItems: MAX_SEGMENT,
+            items: {
+              type: 'object',
+              properties: {
+                points: { type: 'array', minItems: 1, items: { type: 'array', items: { type: 'number' } }, description: 'Positions inside the object (usually one, near its middle).' },
+                exclude: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'Positions of areas that must not be part of it.' },
+                properties: { type: 'object', description: 'Attribute values by field name.' },
+              },
+              required: ['points'],
+            },
+          },
+          square_corners: { type: 'boolean', description: 'Square the corners (buildings; default true). Set false for natural shapes.' },
+          simplify_m: { type: 'number', description: 'Simplification tolerance in metres; by default a little over one pixel.' },
+        },
+        required: ['objects'],
+      },
+    },
+    confirm: (a, ctx) => {
+      const n = Array.isArray(a['objects']) ? a['objects'].length : 0;
+      return confirmCount(n, ctx) ? tr('core.ai.confirm.create', { count: n, layer: resolveLayer(ctx.host, a['layer'] ?? ctx.host.getActiveLayerId()).name }) : null;
+    },
+    run: async (a, { host, onProgress, signal }) => {
+      const ed = needEditor(host);
+      const layer = createTarget(host, a['layer']);
+      if (layer.geometryKind !== 'Polygon' && layer.geometryKind !== 'Mixed') throw new ToolError(`"${layer.name}" is not a polygon layer: segment_from_image creates polygons.`);
+      const cap = captureFor(host, a['capture_id']);
+      const coords: ImageCoords = {
+        units: a['units'] === 'normalized' || a['units'] === 'pixels' ? a['units'] : cap.coords.units,
+        order: a['order'] === 'yx' || a['order'] === 'xy' ? a['order'] : cap.coords.order,
+      };
+      const raw = Array.isArray(a['objects']) ? (a['objects'] as Array<Record<string, unknown>>) : [];
+      if (!raw.length) throw new ToolError('"objects" is empty.');
+      if (raw.length > MAX_SEGMENT) throw new ToolError(`At most ${MAX_SEGMENT} objects per call.`);
+      const square = a['square_corners'] !== false;
+      const simplify = num(a['simplify_m']);
+      const tolerance = simplify && simplify > 0 ? simplify : null;
+      const positions = (v: unknown, where: string): Position[] => {
+        if (v === undefined || v === null) return [];
+        if (!Array.isArray(v)) throw new ToolError(`${where} must be an array of positions.`);
+        return (fromImage({ type: 'MultiPoint', coordinates: v }, cap, coords, where) as { coordinates: Position[] }).coordinates;
+      };
+      // Primero se comprueban todas las posiciones (un error del modelo no debe dejar la mitad hecha)
+      const asked = raw.map((o, i) => ({ inside: positions(o?.['points'], `objects[${i}].points`), out: positions(o?.['exclude'], `objects[${i}].exclude`) }));
+      asked.forEach((o, i) => {
+        if (!o.inside.length) throw new ToolError(`objects[${i}].points is empty.`);
+      });
+      const items: Array<{ geometry: Geometry; properties: Record<string, unknown> }> = [];
+      const done: Array<Record<string, unknown>> = [];
+      const failed: Array<{ index: number; reason: string }> = [];
+      for (let i = 0; i < asked.length; i++) {
+        if (signal?.aborted) throw new ToolError('Stopped.');
+        onProgress?.(i / asked.length);
+        const o = asked[i]!;
+        try {
+          const r = await ed.segmentAt([...o.inside.map((p) => ({ lngLat: p, positive: true })), ...o.out.map((p) => ({ lngLat: p, positive: false }))], { square, tolerance });
+          items.push({ geometry: r.polygon, properties: properties(layer, raw[i]?.['properties']) });
+          done.push({ index: i, area_m2: Math.round(r.area * 10) / 10, vertices: r.polygon.coordinates[0]!.length - 1, squared: r.squared, ...(r.touchesEdge ? { note: 'reaches the edge of the view: it may continue outside' } : {}) });
+        } catch (err) {
+          failed.push({ index: i, reason: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      onProgress?.(1);
+      if (!items.length) throw new ToolError(`Nothing was cut out: ${failed.map((f) => `objects[${f.index}]: ${f.reason}`).join('; ')}`);
+      const out = await create(host, layer, items);
+      return { ...out, data: { ...(out.data as object), capture_id: cap.id, objects: done, ...(failed.length ? { failed } : {}) } };
     },
   },
 ];

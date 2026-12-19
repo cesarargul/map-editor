@@ -66,7 +66,11 @@ import { tr, type CoreKey } from './messages/index.js';
 import { formatNumber, getLocale, i18nEvents } from './i18n.js';
 import { computeFieldValue, type FieldCalcSource } from './table.js';
 import { buildDrops, buildLayerMesh, buildScene, layersWith3D, minZ, type BinaryDrops, type LayerMesh3D } from './view3d/scene.js';
-import { captureMap, waitIdle, type CaptureGrid, type MapCapture } from './map/capture.js';
+import { captureImage, captureMap, lngLatToPixel, pixelToLngLat, waitIdle, type CaptureGrid, type CaptureView, type MapCapture } from './map/capture.js';
+import { maskToPolygon } from './segment/mask.js';
+import { transformersSegmenter, type PreparedImage, type SegmentConfig, type Segmenter } from './segment/segmenter.js';
+import type { SegmentOptions, SegmentResult } from './segment/types.js';
+import { SegmentTool } from './tools/segment.js';
 import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
 import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
 
@@ -156,6 +160,8 @@ export interface MapEditorOptions {
   glyphs?: string;
   /** Tipografías que se pueden elegir para las etiquetas (por defecto, `LABEL_FONTS`). */
   labelFonts?: LabelFont[];
+  /** Recorte de objetos de la imagen de fondo (modelo tipo SAM que se descarga la primera vez). */
+  segment?: SegmentConfig;
 }
 
 /**
@@ -306,7 +312,7 @@ function nextPaint(): Promise<void> {
  * Angular o propia) usa esta API y sus eventos.
  */
 /** Herramientas que crean nodos en los cruces al editar (con la casilla «Nodos en cruces»). */
-const NODING_TOOLS = new Set<ToolId>(['draw-point', 'draw-line', 'draw-polygon', 'select', 'vertices', 'move', 'rotate', 'scale', 'continue-line', 'extend-line', 'trim-line', 'fillet', 'mirror', 'draw-rectangle', 'draw-circle']);
+const NODING_TOOLS = new Set<ToolId>(['draw-point', 'draw-line', 'draw-polygon', 'select', 'vertices', 'move', 'rotate', 'scale', 'continue-line', 'extend-line', 'trim-line', 'fillet', 'mirror', 'draw-rectangle', 'draw-circle', 'segment']);
 
 export class MapEditor {
   readonly events = new Emitter<EditorEvents>();
@@ -407,6 +413,7 @@ export class MapEditor {
       mirror: new MirrorTool(),
       'draw-rectangle': new RectangleTool(),
       'draw-circle': new CircleTool(),
+      segment: new SegmentTool(),
     };
     this.tool = this.tools.select;
 
@@ -4298,6 +4305,8 @@ export class MapEditor {
       sharedEdges: (r, a, b) => (self.linkShared ? self.sharedEdges(r, a, b) : []),
       isSharedVertex: (r, c) => self.isSharedVertex(r, c),
       zTolerance: () => self.snapper.config.zTolerance,
+      segment: (pts, opts) => self.segmentAt(pts, opts),
+      segmentAvailability: () => self.getSegmentAvailability(),
     };
   }
 
@@ -4524,6 +4533,134 @@ export class MapEditor {
     if (this.map.getPitch() > 0.1) this.map.jumpTo({ pitch: 0 });
     await waitIdle(this.map);
     return captureMap(this.map, opts);
+  }
+
+  // ----- Recorte de objetos de la imagen -----
+
+  private segmenterImpl: Segmenter | null = null;
+  /** Análisis de la vista actual (se rehace cuando cambian la vista o las capas de imagen). */
+  private segView: { key: string; ready: Promise<{ view: CaptureView; prepared: PreparedImage }> } | null = null;
+
+  /** `null` si se puede recortar de la imagen; si no, el motivo. */
+  getSegmentAvailability(): string | null {
+    if (this.options.segment?.enabled === false) return tr('core.segment.disabled');
+    if (this.is3DView()) return tr('core.segment.view3d');
+    return null;
+  }
+
+  /** Cambia el modelo de recorte (pruebas, un servicio propio…); `null` vuelve al de la configuración. */
+  setSegmenter(segmenter: Segmenter | null): void {
+    this.segmenterImpl = segmenter;
+    this.segView = null;
+  }
+
+  /** Hay alguna capa de imagen (ortofoto, WMS/WMTS, mapa base ráster) visible. */
+  hasImageBackground(): boolean {
+    return (this.map.getStyle()?.layers ?? []).some((l) => l.type === 'raster' && this.map.getLayoutProperty(l.id, 'visibility') !== 'none');
+  }
+
+  /**
+   * Recorta el objeto de la imagen de fondo marcado por los puntos (`positive: false`: zona que se
+   * quita) con el modelo de recorte, que analiza la vista una vez (la primera vez se descarga) sin las
+   * capas vectoriales. Devuelve su contorno simplificado (`tolerance` en metros), escuadrado si se pide
+   * y se puede, y con los vértices pegados a los cercanos; falla con el motivo si no hay objeto.
+   */
+  async segmentAt(points: Array<{ lngLat: Position; positive?: boolean }>, opts: SegmentOptions = {}): Promise<SegmentResult> {
+    const why = this.getSegmentAvailability();
+    if (why) throw new Error(why);
+    if (!points.some((p) => p.positive !== false)) throw new Error(tr('core.segment.noPoint'));
+    const { view, prepared } = await this.segmentView();
+    const px = points.map((p) => {
+      const [x, y] = lngLatToPixel(view, p.lngLat);
+      return { x, y, positive: p.positive !== false };
+    });
+    if (px.some((p) => p.x < 0 || p.y < 0 || p.x > view.width || p.y > view.height)) throw new Error(tr('core.segment.outside'));
+    const mask = await prepared.segment(px);
+    // La máscara puede venir a otro tamaño que la imagen
+    const sx = mask.width / view.width;
+    const sy = mask.height / view.height;
+    const seed = px.find((p) => p.positive)!;
+    const tolPx = opts.tolerance ? opts.tolerance / view.metresPerPixel : 1.2;
+    const poly = maskToPolygon(mask, [seed.x * sx, seed.y * sy], { tolerancePx: Math.max(0.5, tolPx * sx) });
+    if (!poly) throw new Error(tr('core.segment.nothing'));
+    let geometry: Polygon = { type: 'Polygon', coordinates: poly.rings.map((r) => r.map(([x, y]) => pixelToLngLat(view, x / sx, y / sy))) };
+    let squared = false;
+    if (opts.square) {
+      try {
+        geometry = orthogonalize(geometry) as Polygon;
+        squared = true;
+      } catch (err) {
+        if (!(err instanceof CadError)) throw err;
+      }
+    }
+    let snapped = 0;
+    if (opts.snap !== false) {
+      // La tolerancia del ajuste (píxeles de pantalla) en metros; al menos píxel y medio de la imagen
+      const screenPx = (view.metresPerPixel * view.width) / (this.map.getCanvas().clientWidth || view.width);
+      const tol = Math.max(view.metresPerPixel * 1.5, this.snapper.config.tolerancePx * screenPx);
+      geometry = {
+        type: 'Polygon',
+        coordinates: geometry.coordinates.map((ring) => {
+          const r = this.snapToVertices(ring, tol);
+          snapped += r.snapped;
+          return r.coords;
+        }),
+      };
+    }
+    // Cada píxel de la máscara mide (mpp/sx) × (mpp/sy) metros
+    const area = (poly.areaPx * view.metresPerPixel ** 2) / (sx * sy);
+    return { polygon: geometry, area, touchesEdge: poly.touchesEdge, squared, snapped };
+  }
+
+  private segmenter(): Segmenter {
+    return (this.segmenterImpl ??= this.options.segment?.segmenter ?? transformersSegmenter(this.options.segment ?? {}));
+  }
+
+  /** Identifica la vista: centro, zoom, giro, tamaño y capas de imagen visibles. */
+  private segmentViewKey(): string {
+    const c = this.map.getCenter();
+    const cv = this.map.getCanvas();
+    const rasters = (this.map.getStyle()?.layers ?? []).filter((l) => l.type === 'raster' && this.map.getLayoutProperty(l.id, 'visibility') !== 'none').map((l) => l.id);
+    return [c.lng.toFixed(9), c.lat.toFixed(9), this.map.getZoom().toFixed(5), this.map.getBearing().toFixed(3), cv.width, cv.height, ...rasters].join('|');
+  }
+
+  private async segmentView(): Promise<{ view: CaptureView; prepared: PreparedImage }> {
+    if (this.map.getPitch() > 0.1) this.map.jumpTo({ pitch: 0 });
+    const key = this.segmentViewKey();
+    if (this.segView?.key === key) return this.segView.ready;
+    const seg = this.segmenter();
+    const ready = (async () => {
+      if (seg.load && !seg.loaded?.()) {
+        await this.withBusy(tr('core.segment.busy.download'), () => seg.load!()).catch((err) => {
+          throw new Error(tr('core.segment.load', { error: err instanceof Error ? err.message : String(err) }));
+        });
+      }
+      return this.withBusy(tr('core.segment.busy.analyse'), async () => {
+        await waitIdle(this.map);
+        if (!this.hasImageBackground()) this.message('warning', tr('core.segment.noImage'));
+        const { rgba, ...view } = await this.captureBackground();
+        const prepared = await seg.prepare({ width: view.width, height: view.height, data: rgba });
+        return { view, prepared };
+      });
+    })();
+    this.segView = { key, ready };
+    ready.catch(() => {
+      if (this.segView?.ready === ready) this.segView = null;
+    });
+    return ready;
+  }
+
+  /** Captura la vista sin las capas vectoriales (ni rótulos ni bocetos): solo las imágenes de fondo. */
+  private async captureBackground(): Promise<CaptureView & { rgba: Uint8ClampedArray }> {
+    const hide = (this.map.getStyle()?.layers ?? [])
+      .filter((l) => l.type !== 'raster' && l.type !== 'background' && l.type !== 'hillshade' && this.map.getLayoutProperty(l.id, 'visibility') !== 'none')
+      .map((l) => l.id);
+    for (const id of hide) this.map.setLayoutProperty(id, 'visibility', 'none');
+    try {
+      return await captureImage(this.map);
+    } finally {
+      for (const id of hide) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', 'visible');
+    }
   }
 
   /**

@@ -57,6 +57,8 @@ export const es = {
   "tool.draw-rectangle.help": "Dibuja un rectángulo con tres toques: dos vértices de un lado y el lado opuesto (o el ancho escrito).",
   "tool.draw-circle.label": "Círculo",
   "tool.draw-circle.help": "Dibuja un círculo con el centro y un punto del borde (o el radio escrito).",
+  "tool.segment.label": "Recortar de la imagen",
+  "tool.segment.help": "Toca un objeto de la ortofoto (edificio, balsa, parcela…) y se recorta su contorno con un modelo que se descarga la primera vez (unos 15 MB).",
   "geometry.title": "Geometría",
   "geometry.close": "Cerrar el menú de geometría",
   "geometry.tools": "Herramientas",

@@ -7,6 +7,7 @@ import {
   MapEditor,
   setLocale,
   type BasemapDef,
+  type SegmentConfig,
   type MapEditorOptions,
   getLocale,
   type MessageLevel,
@@ -49,7 +50,7 @@ type UiPart = (typeof ALL_UI)[number];
  * `wms-proxy-mode` (proxy CORS para WMS), `layer-order` (`geometry` | `load`), `search-sources` (servicios del
  * buscador: `cartociudad`, `ngbe`, `nominatim`), `terrain-url` y `terrain-encoding` (relieve de la vista 3D), `ui` (partes visibles),
  * `theme` (light|dark), `lang` (idioma de la interfaz: `es`, `en`…; por defecto, el del navegador).
- * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `editor` (solo lectura).
+ * Propiedades: `snapping` (SnapConfig parcial), `validation` (ValidationConfig parcial), `basemaps` (BasemapDef[]), `segment` (SegmentConfig), `editor` (solo lectura).
  * Eventos: `editor-ready`, `editor-change`, `selection-change`, `layers-change`, `editor-message`.
  */
 export class MapEditorElement extends LitElement {
@@ -76,6 +77,7 @@ export class MapEditorElement extends LitElement {
     snapping: { attribute: false },
     validation: { attribute: false },
     basemaps: { attribute: false },
+    segment: { attribute: false },
     toasts: { state: true },
     dragging: { state: true },
     dialog: { state: true },
@@ -132,6 +134,8 @@ export class MapEditorElement extends LitElement {
   /** Tolerancias XY/Z y reglas de la validación de geometrías. */
   declare validation: Partial<ValidationConfig> | undefined;
   declare basemaps: BasemapDef[] | undefined;
+  /** Recorte de objetos de la imagen (`SegmentConfig`: desactivarlo, otro modelo o un recortador propio). */
+  declare segment: SegmentConfig | undefined;
   declare toasts: Toast[];
   declare dragging: boolean;
   declare dialog: { kind: 'export'; layerId: string; groupId?: string } | { kind: 'snap' } | { kind: 'validation' } | { kind: 'paste'; plan: PastePlan } | { kind: 'offset' | 'buffer' } | { kind: 'centerline' } | { kind: CadDialogKind } | { kind: 'wms' | 'wmts'; url?: string; layer?: string } | { kind: 'catalog' } | { kind: 'ogc'; url?: string } | { kind: 'postgis' } | { kind: 'processing' } | null;
@@ -777,6 +781,7 @@ export class MapEditorElement extends LitElement {
       basemap: this.basemap,
       ...(this.basemaps ? { basemaps: this.basemaps } : {}),
       ...(this.osmTileUrl ? { osmTileUrl: this.osmTileUrl } : {}),
+      ...(this.segment ? { segment: this.segment } : {}),
       ...(this.glyphs ? { glyphs: this.glyphs } : {}),
       ...(center.length === 2 ? { center: center as [number, number] } : {}),
       ...(Number.isFinite(this.zoom) ? { zoom: this.zoom } : {}),

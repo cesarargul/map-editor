@@ -248,4 +248,7 @@ export { assistantHost } from './ai/host.js';
 export { audioToWav, detectDictationEnv, dictatedValues, fieldExamples, IndexedDbDictationQueue, MemoryDictationQueue, modelHearsAudio, planDictation, runDictation, transcribeModelFor, transcribeSpeech, type DictationContext, type DictationEnv, type DictationMethod, type DictationPlan, type DictationQueue, type DictationResult, type DictationTarget, type PendingDictation } from './ai/dictation.js';
 export { DEFAULT_CONFIRM_ABOVE, PROVIDER_PRESETS, createProvider, defaultAssistantSettings, getPreset, isAssistantConfigured, upgradeAssistantSettings, type ProviderPreset } from './ai/providers.js';
 export { ProviderError, type AssistantSettings, type AssistantTurn, type ChatProvider, type Conversation, type ConversationOptions, type DictationMode, type JsonSchema, type ModelInfo, type ProviderKind, type SendOptions, type StopReason, type ToolCall, type ToolResult, type TokenUsage, type ToolSpec, type TurnInput } from './ai/types.js';
-export { pixelToLngLat, lngLatToPixel, type CaptureGrid, type MapCapture } from './map/capture.js';
+export { pixelToLngLat, lngLatToPixel, type CaptureGrid, type CaptureView, type MapCapture } from './map/capture.js';
+export { maskToPolygon, type MaskPolygon, type MaskPolygonOptions, type SegmentMask } from './segment/mask.js';
+export { transformersSegmenter, SEGMENT_MODEL, TRANSFORMERS_URL, type PreparedImage, type SegmentConfig, type SegmentImage, type SegmentPoint, type Segmenter } from './segment/segmenter.js';
+export type { SegmentOptions, SegmentResult } from './segment/types.js';

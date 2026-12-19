@@ -58,6 +58,8 @@ export const en: Record<keyof typeof es, Message> = {
   "tool.draw-rectangle.help": "Draws a rectangle with three taps: two corners of one side and the opposite side (or a typed width).",
   "tool.draw-circle.label": "Circle",
   "tool.draw-circle.help": "Draws a circle from its centre and a point on the edge (or a typed radius).",
+  "tool.segment.label": "Cut out from image",
+  "tool.segment.help": "Tap an object in the orthophoto (building, pond, field…) and its outline is cut out by a model downloaded on first use (about 15 MB).",
   "geometry.title": "Geometry",
   "geometry.close": "Close the geometry menu",
   "geometry.tools": "Tools",
