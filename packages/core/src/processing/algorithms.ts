@@ -21,7 +21,7 @@ import { ALL_STATS, type StatId } from './stats.js';
 export type ProcessGroup = 'geoprocessing' | 'geometry' | 'analysis' | 'selection' | 'creation' | 'general';
 export const PROCESS_GROUPS: readonly ProcessGroup[] = ['geoprocessing', 'geometry', 'analysis', 'selection', 'creation', 'general'];
 
-export type ParamType = 'layer' | 'layers' | 'field' | 'fields' | 'number' | 'integer' | 'boolean' | 'enum' | 'enums' | 'string' | 'extent' | 'crs';
+export type ParamType = 'layer' | 'layers' | 'field' | 'fields' | 'number' | 'integer' | 'boolean' | 'enum' | 'enums' | 'string' | 'extent' | 'crs' | 'terrainconfig' | 'terrainrows';
 
 export interface ParamDef {
   name: string;
@@ -166,6 +166,26 @@ const defs: AlgorithmDef[] = [
   { id: 'eliminate', group: 'geoprocessing', output: 'edit', keywords: 'eliminate selected polygons', params: [layer('INPUT', POLY, { selectable: false, editable: true }), choice('MODE', ['boundary', 'largest', 'smallest'], { enumKey: 'eliminate' })] },
 
   // Geometría
+  {
+    // «Subir a cota»: lo ejecuta el editor (`elevation/run.ts`)
+    id: 'setzfromsurface',
+    group: 'geometry',
+    output: 'edit',
+    keywords: 'drape set z from surface raster dem mdt tin triangulación terreno cota elevación altura 3d',
+    params: [
+      choice('TARGET', ['selection', 'layers'], { enumKey: 'drapetarget' }),
+      { name: 'INPUT', type: 'layers', showIf: { param: 'TARGET', values: ['layers'] } },
+      choice('SURFACE', ['config', 'rows', 'ign5', 'ign25', 'global'], { enumKey: 'surface' }),
+      { name: 'CONFIG', type: 'terrainconfig', showIf: { param: 'SURFACE', values: ['config'] } },
+      { name: 'ROWS', type: 'terrainrows', showIf: { param: 'SURFACE', values: ['rows'] } },
+      num('MAX_EDGE', 0, { min: 0, unit: 'm', showIf: { param: 'SURFACE', values: ['rows'] } }),
+      choice('FALLBACK', ['none', 'ign5', 'ign25', 'global'], { enumKey: 'surface', showIf: { param: 'SURFACE', values: ['rows'] } }),
+      num('OFFSET', 0, { unit: 'm' }),
+      bool('ONLY_MISSING'),
+      choice('OUTPUT', ['edit', 'copy'], { enumKey: 'drapeoutput' }),
+      bool('TRIANGLES', false, { showIf: { param: 'SURFACE', values: ['config', 'rows'] }, advanced: true }),
+    ],
+  },
   { id: 'centroids', group: 'geometry', output: 'layer', params: [layer(), bool('ALL_PARTS')], run: async (p, ctx) => layerOut(await G.centroids(p['INPUT'], { allParts: !!p['ALL_PARTS'] }, ctx)) },
   { id: 'pointonsurface', group: 'geometry', output: 'layer', params: [layer(), bool('ALL_PARTS')], run: async (p, ctx) => layerOut(await G.pointOnSurface(p['INPUT'], { allParts: !!p['ALL_PARTS'] }, ctx)) },
   { id: 'extractvertices', group: 'geometry', output: 'layer', params: [layer()], run: async (p, ctx) => layerOut(await G.extractVertices(p['INPUT'], {}, ctx)) },

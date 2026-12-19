@@ -32,6 +32,10 @@ import { CircleTool, ExtendLineTool, FilletTool, MirrorTool, RectangleTool, Trim
 import { capabilitiesUrl, parseWmsCapabilities, type WmsCapabilities } from './wms/capabilities.js';
 import { readOgcItems, readOgcService, SaveError, type OgcCollection, type OgcService, type OgcTransaction, type OgcTransactionResult } from './ogc/features.js';
 import { readGeoJsonObject } from './io/index.js';
+import { localTerrainStorage, normalizeTerrainConfig, normalizeTerrainConfigs, normalizeTerrainRow, terrainConfigsToJson, type TerrainConfig, type TerrainConfigStorage, type TerrainFallback, type TerrainRow } from './elevation/configs.js';
+import { IgnMdtSource, TerrainTilesSource, type ElevationSource, type Fetcher, type MdtSource } from './elevation/sources.js';
+import { findLayerByName, matchWhere, runDrape, type DrapeHost, type DrapeRunResult, type DrapeSurface } from './elevation/run.js';
+import { WhereError } from './expr/where.js';
 import { proxiedUrl, rasterTileUrl, type RasterLayerInfo, type WmsRasterInfo, type WmtsRasterInfo } from './wms/source.js';
 import { parseWmtsCapabilities, wmtsCapabilitiesUrl, type WmtsCapabilities } from './wmts/capabilities.js';
 import { clone, uid } from './util/id.js';
@@ -162,6 +166,11 @@ export interface MapEditorOptions {
   labelFonts?: LabelFont[];
   /** Recorte de objetos de la imagen de fondo (modelo tipo SAM que se descarga la primera vez). */
   segment?: SegmentConfig;
+  /**
+   * Dónde se guardan las configuraciones de terreno de «Subir a cota» (por defecto, `localStorage`
+   * con la clave `map-editor:terrain-configs`).
+   */
+  terrainConfigs?: TerrainConfigStorage;
 }
 
 /**
@@ -169,14 +178,15 @@ export interface MapEditorOptions {
  * solo lo seleccionado); una extensión, `'view'` (la vista del mapa), el id de una capa o
  * [oeste, sur, este, norte] en lon/lat; el resto, número, texto, booleano o lista.
  */
-export type ProcessParamValue = string | number | boolean | null | undefined | string[] | { layer: string; selectedOnly?: boolean } | Array<string | { layer: string; selectedOnly?: boolean }> | [number, number, number, number];
+export type ProcessParamValue = string | number | boolean | null | undefined | string[] | TerrainRow[] | { layer: string; selectedOnly?: boolean } | Array<string | { layer: string; selectedOnly?: boolean }> | [number, number, number, number];
 
 /** Resultado de `runProcess`. */
 export type ProcessRunResult =
   | { kind: 'layers'; layers: LayerInfo[]; count: number }
   | { kind: 'selection'; count: number }
   | { kind: 'report'; report: ProcessReport; title: string }
-  | { kind: 'edit'; layer: LayerInfo; count: number; left: number };
+  | { kind: 'edit'; layer: LayerInfo; count: number; left: number }
+  | DrapeRunResult;
 
 /** Configura la URL del worker de MapLibre para todos los mapas de la página. */
 export function setMapLibreWorkerUrl(url: string): void {
@@ -223,6 +233,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'selection-mode-changed': { additive: boolean };
   /** Se espera (o ya no) a que el usuario toque un punto del mapa (`pickPoint`). */
   'pick-point-changed': { active: boolean; prompt: string | null };
+  /** Cambian las configuraciones de terreno guardadas («Subir a cota»). */
+  'terrain-configs-changed': { configs: TerrainConfig[] };
   'pointer-move': { lngLat: Position | null; snap: SnapResult | null };
   message: { level: MessageLevel; text: string };
   'session-recoverable': SessionSummary;
@@ -3113,6 +3125,13 @@ export class MapEditor {
           params[d.name] = [Math.max(-180, b[0]!), Math.max(-85, b[1]!), Math.min(180, b[2]!), Math.min(85, b[3]!)];
           break;
         }
+        case 'terrainconfig':
+          params[d.name] = String(v);
+          break;
+        case 'terrainrows':
+          params[d.name] = (Array.isArray(v) ? v : [v]).map(normalizeTerrainRow).filter(Boolean);
+          if (!(params[d.name] as unknown[]).length) return warn('core.process.missing', { param: label });
+          break;
         case 'crs':
           if (v === 'auto') params[d.name] = 'auto';
           else {
@@ -3126,6 +3145,7 @@ export class MapEditor {
           break;
       }
     }
+    if (id === 'setzfromsurface') return this.drapeProcess(params, ctx);
     if (alg.output === 'edit') {
       const layer = inputs[0]!;
       const res = await this.eliminateSelected(layer, (params['MODE'] as EliminateMode) ?? 'boundary', ctx);
@@ -3184,6 +3204,171 @@ export class MapEditor {
     if (created.length === 1) this.message('info', tr('core.process.done', { layer: created[0]!.name, count }));
     else this.message('info', tr('core.process.doneLayers', { count: created.length }));
     return { kind: 'layers', layers: created, count };
+  }
+
+  // --- Subir a cota ---------------------------------------------------------------------------------
+
+  private terrainStorage: TerrainConfigStorage | null = null;
+  private terrainStore(): TerrainConfigStorage {
+    return (this.terrainStorage ??= this.options.terrainConfigs ?? localTerrainStorage());
+  }
+
+  /** Configuraciones de terreno guardadas (por nombre). */
+  getTerrainConfigs(): TerrainConfig[] {
+    return this.terrainStore().load();
+  }
+
+  /** Configuración guardada por nombre (sin distinguir mayúsculas). */
+  getTerrainConfig(name: string): TerrainConfig | undefined {
+    const n = name.trim().toLowerCase();
+    return this.getTerrainConfigs().find((c) => c.name.toLowerCase() === n);
+  }
+
+  /**
+   * Guarda una configuración (sustituye a la del mismo nombre; con `previousName`, renombra).
+   * Devuelve la configuración guardada, o `null` si no tiene nombre.
+   */
+  saveTerrainConfig(config: TerrainConfig, previousName?: string): TerrainConfig | null {
+    const c = normalizeTerrainConfig(config);
+    if (!c) return null;
+    const drop = new Set([c.name.toLowerCase(), ...(previousName ? [previousName.trim().toLowerCase()] : [])]);
+    this.writeTerrainConfigs([...this.getTerrainConfigs().filter((x) => !drop.has(x.name.toLowerCase())), c]);
+    return c;
+  }
+
+  /** Borra una configuración; devuelve si existía. */
+  deleteTerrainConfig(name: string): boolean {
+    const list = this.getTerrainConfigs();
+    const left = list.filter((c) => c.name.toLowerCase() !== name.trim().toLowerCase());
+    if (left.length === list.length) return false;
+    this.writeTerrainConfigs(left);
+    return true;
+  }
+
+  /** Configuraciones en JSON (para guardar en un fichero). */
+  exportTerrainConfigs(names?: string[]): string {
+    const want = names && new Set(names.map((n) => n.toLowerCase()));
+    return terrainConfigsToJson(this.getTerrainConfigs().filter((c) => !want || want.has(c.name.toLowerCase())));
+  }
+
+  /** Añade las configuraciones de un JSON exportado (las del mismo nombre se sustituyen). Devuelve cuántas. */
+  importTerrainConfigs(json: string): number {
+    let data: unknown;
+    try {
+      data = JSON.parse(json);
+    } catch {
+      throw new Error(tr('core.terrain.badFile'));
+    }
+    const incoming = normalizeTerrainConfigs(data);
+    if (!incoming.length) throw new Error(tr('core.terrain.badFile'));
+    const names = new Set(incoming.map((c) => c.name.toLowerCase()));
+    this.writeTerrainConfigs([...this.getTerrainConfigs().filter((c) => !names.has(c.name.toLowerCase())), ...incoming]);
+    return incoming.length;
+  }
+
+  private writeTerrainConfigs(list: TerrainConfig[]): void {
+    const configs = normalizeTerrainConfigs(list);
+    this.terrainStore().save(configs);
+    this.events.emit('terrain-configs-changed', { configs });
+  }
+
+  /**
+   * Cuántos elementos de una capa cumplen una condición WHERE (para comprobarla antes de guardarla).
+   * `layer`: id o nombre. Devuelve el error de la condición, si lo hay, en `error`.
+   */
+  countWhere(layer: string, where: string): { matched: number; total: number; layer: LayerInfo } | { error: string; layer?: LayerInfo } {
+    const info = findLayerByName(this.store.getLayers(), layer);
+    if (!info) return { error: tr('core.layer.missing') };
+    const total = this.store.getFeatures(info.id).filter((f) => f.geometry).length;
+    try {
+      return { matched: matchWhere(this.store, info, where).length, total, layer: info };
+    } catch (err) {
+      if (err instanceof WhereError) return { error: err.message, layer: info };
+      throw err;
+    }
+  }
+
+  private mdtSources = new Map<string, ElevationSource>();
+  /** Fuente de altura del MDT (con caché de teselas mientras viva el editor). */
+  private mdtSource(kind: MdtSource): ElevationSource {
+    const s3 = this.view3d.getSettings();
+    const key = kind === 'global' ? `global|${s3.terrainUrl}|${s3.terrainEncoding}|${s3.terrainMaxZoom}` : kind;
+    let src = this.mdtSources.get(key);
+    if (!src) {
+      const fetcher: Fetcher = { text: (url, signal) => this.fetchText(url, signal), blob: (url, signal) => this.fetchBlob(url, signal) };
+      src = kind === 'global' ? new TerrainTilesSource(fetcher, { url: s3.terrainUrl, encoding: s3.terrainEncoding, zoom: Math.min(15, s3.terrainMaxZoom) }) : new IgnMdtSource(fetcher, kind === 'ign5' ? 5 : 25);
+      this.mdtSources.set(key, src);
+    }
+    return src;
+  }
+
+  /** Binario de un servicio: directo y, si el navegador lo bloquea, a través del proxy. */
+  private async fetchBlob(url: string, signal?: AbortSignal): Promise<Blob> {
+    const canProxy = !!this.wmsProxy && this.wmsProxyMode !== 'never';
+    const get = async (via: boolean) => {
+      const res = await fetch(via ? proxiedUrl(this.wmsProxy!, url) : url, signal ? { signal } : undefined);
+      if (!res.ok) throw new Error(tr('core.service.status', { status: `${res.status} ${res.statusText}`.trim() }));
+      return res.blob();
+    };
+    if (canProxy && this.wmsProxyMode === 'always') return get(true);
+    try {
+      return await get(false);
+    } catch (err) {
+      if (!(err instanceof TypeError) || !canProxy) throw err;
+      return get(true);
+    }
+  }
+
+  /** «Subir a cota» desde `runProcess` (parámetros ya resueltos). */
+  private async drapeProcess(p: Record<string, unknown>, ctx: ProcessContext & { name?: string }): Promise<DrapeRunResult | null> {
+    const host: DrapeHost = {
+      getLayers: () => this.store.getLayers(),
+      getFeatures: (id) => this.store.getFeatures(id),
+      getSelection: () => this.selection,
+      terrainConfig: (name) => this.getTerrainConfig(name),
+      mdt: (kind) => this.mdtSource(kind),
+      applyEdit: (ops) => this.applyEdit(ops),
+      addLayer: (input) => {
+        const zRule = { hasZ: true, memory: false, defaultZ: 0 };
+        const features = input.features.map((f) => ({ geometry: resolveGeometryZ(f.geometry, zRule).geometry, properties: f.properties }));
+        return this.store.addLayer({
+          name: input.name,
+          source: { format: 'memory', crs: input.crs, ...(input.crsWkt ? { crsWkt: input.crsWkt } : {}), hasZ: true },
+          fields: input.fields,
+          features,
+          geometryKind: inferGeometryKind(features.map((f) => f.geometry)),
+        });
+      },
+      message: (level, text) => this.message(level, text),
+    };
+    const run = () =>
+      runDrape(
+        host,
+        {
+          target: p['TARGET'] === 'layers' ? 'layers' : 'selection',
+          layers: (p['INPUT'] as ProcessLayer[] | null) ?? null,
+          surface: p['SURFACE'] as DrapeSurface,
+          config: (p['CONFIG'] as string | null) ?? null,
+          rows: (p['ROWS'] as TerrainRow[] | null) ?? null,
+          maxEdge: (p['MAX_EDGE'] as number | null) ?? 0,
+          fallback: ((p['FALLBACK'] as TerrainFallback | null) ?? 'none'),
+          offset: (p['OFFSET'] as number | null) ?? 0,
+          onlyMissing: !!p['ONLY_MISSING'],
+          output: p['OUTPUT'] === 'copy' ? 'copy' : 'edit',
+          triangles: !!p['TRIANGLES'],
+          ...(ctx.name ? { name: ctx.name } : {}),
+        },
+        ctx,
+      );
+    try {
+      const res = await run();
+      if (res?.layers.length) this.setActiveLayer(res.layers[0]!.id);
+      return res;
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      this.message('warning', err.message);
+      return null;
+    }
   }
 
   /** «Eliminar polígonos seleccionados»: los funde con el vecino elegido, en la misma capa y en un solo paso. */

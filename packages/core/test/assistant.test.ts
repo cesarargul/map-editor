@@ -18,6 +18,8 @@ import { toMercator } from '../src/geom/coords.js';
 import { gridStepFor, lngLatToPixel, pixelToLngLat } from '../src/map/capture.js';
 import { imageCoordsFor } from '../src/ai/tools-vision.js';
 import '../src/messages/index.js';
+import type { TerrainConfig } from '../src/elevation/configs.js';
+import { findLayerByName, matchWhere } from '../src/elevation/run.js';
 
 const sq = (x: number, y: number, s: number): Polygon => ({ type: 'Polygon', coordinates: [[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]] });
 
@@ -982,5 +984,59 @@ describe('proveedores', () => {
     expect(isAssistantConfigured({ ...s, provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'llama' })).toBe(true);
     expect(createProvider({ ...s, apiKey: 'k' })).toBeInstanceOf(AnthropicProvider);
     expect(createProvider({ ...s, provider: 'openrouter' })).toBeInstanceOf(OpenAiProvider);
+  });
+});
+
+describe('herramientas del asistente: terreno («Subir a cota»)', () => {
+  function withTerrain() {
+    const f = fakeHost();
+    f.store.addLayer({ id: 'edif', name: 'Edificaciones', source: { format: 'memory', crs: 'EPSG:4326', hasZ: true }, fields: [{ name: 'tipo', type: 'string' }], features: [{ geometry: { type: 'Point', coordinates: [0, 40, 5] }, properties: { tipo: 'explanada' } }, { geometry: { type: 'Point', coordinates: [0, 40, 9] }, properties: { tipo: 'edificio' } }] });
+    let list: TerrainConfig[] = [];
+    const editor = {
+      getTerrainConfigs: () => list,
+      getTerrainConfig: (n: string) => list.find((c) => c.name.toLowerCase() === n.toLowerCase()),
+      saveTerrainConfig: (c: TerrainConfig, prev?: string) => {
+        const drop = [c.name, prev ?? ''].map((x) => x.toLowerCase());
+        list = [...list.filter((x) => !drop.includes(x.name.toLowerCase())), c];
+        return c;
+      },
+      deleteTerrainConfig: (n: string) => {
+        const before = list.length;
+        list = list.filter((c) => c.name !== n);
+        return list.length < before;
+      },
+      countWhere: (layer: string, where: string) => {
+        const info = findLayerByName(f.store.getLayers(), layer)!;
+        try {
+          return { matched: matchWhere(f.store, info, where).length, total: f.store.getFeatures(info.id).length, layer: info };
+        } catch (e) {
+          return { error: (e as Error).message, layer: info };
+        }
+      },
+    };
+    f.host.editor = editor as unknown as AssistantEditor;
+    return { ...f, configs: () => list };
+  }
+
+  it('prueba condiciones y guarda, lista y borra configuraciones', async () => {
+    const { host, configs } = withTerrain();
+    expect((await call(host, 'test_where', { layer: 'edificaciones', where: "tipo = 'explanada'" })).data).toEqual({ layer: 'Edificaciones', matched: 1, total: 2 });
+    await expect(call(host, 'test_where', { layer: 'Edificaciones', where: 'nada = 1' })).rejects.toThrow(/nada/);
+    await expect(call(host, 'save_terrain_config', { name: 'Base', rows: [{ layer: 'Parcelas' }] })).rejects.toThrow(/2D/);
+    await expect(call(host, 'save_terrain_config', { name: 'Base', rows: [{ layer: 'Edificaciones', where: 'tipo =' }] })).rejects.toThrow(/Row 1/);
+    await call(host, 'save_terrain_config', { name: 'Base', rows: [{ layer: 'edificaciones', where: "tipo = 'explanada'" }], fallback: 'ign5', max_edge_m: 50 });
+    expect(configs()).toEqual([{ name: 'Base', rows: [{ layer: 'Edificaciones', where: "tipo = 'explanada'", breaklines: true }], maxEdge: 50, fallback: 'ign5' }]);
+    // Sustituir pide confirmación; borrar, siempre
+    expect(getAssistantTool('save_terrain_config')!.confirm!({ name: 'base' }, ctxOf(host))).toMatch(/Base|base/);
+    expect(getAssistantTool('delete_terrain_config')!.confirm!({ name: 'Base' }, ctxOf(host))).toMatch(/Base/);
+    expect((await call(host, 'list_terrain_configs', {})).data).toEqual({ configs: [{ name: 'Base', rows: configs()[0]!.rows, max_edge_m: 50, fallback: 'ign5' }] });
+    await call(host, 'delete_terrain_config', { name: 'Base' });
+    expect(configs()).toEqual([]);
+  });
+
+  it('run_process pasa las filas de terreno resueltas', async () => {
+    const { host, processes } = withTerrain();
+    await call(host, 'run_process', { id: 'setzfromsurface', params: JSON.stringify({ TARGET: 'selection', SURFACE: 'rows', ROWS: [{ layer: 'edificaciones', breaklines: false }] }) });
+    expect(processes[0]!.values['ROWS']).toEqual([{ layer: 'Edificaciones', breaklines: false }]);
   });
 });

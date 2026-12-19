@@ -344,6 +344,8 @@ test('Recortar de la imagen: un toque propone el contorno, Alt quita zona y Apli
   // El primer toque espera a que el mapa termine de cargar (hasta 8 s si las teselas del fondo no llegan)
   await expect(bar).toContainText('Toca más para ajustar', { timeout: 20_000 });
   await expect(bar.locator('button:has-text("Aplicar")')).toBeVisible();
+  // El aviso de «Analizando…» tapa el mapa hasta que se cierra del todo
+  await expect(page.locator('map-editor .busy')).toBeHidden();
   // Un punto de fuera (con Alt) recorta la parte derecha; la vista no se vuelve a analizar
   const p = await screen(page, 58, 50);
   await page.keyboard.down('Alt');
