@@ -35,7 +35,7 @@ It comes as several packages, so it can be used in Angular, React, Vue or any ot
 - **Place search:** addresses, place names and points of interest (CartoCiudad and the Spanish gazetteer NGBE, OpenStreetMap's Nominatim for the rest of the world), coordinates in decimal degrees, degrees-minutes-seconds or UTM, and Spanish cadastral references. A found place can be added as a point to the active layer.
 - **Photos of features:** take them with the phone camera or pick them from the gallery, view them full screen, and export them in a ZIP next to the data (`fotos/` folder, relative paths in a `fotos` field, as used by QGIS), stored as WebP or JPEG at a chosen resolution.
 - **Field capture with the phone's GPS:** your location on the map with its accuracy, points and vertices at your position (optionally averaged), lines and polygons recorded as you walk, and a quick attribute form.
-- **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground.
+- **3D view:** layers with Z drawn at their real elevation over the terrain relief (or above a flat map), with vertical exaggeration and drop lines to the ground. Load your own terrain model (GeoTIFF/COG or ASC, for example the 2 m LiDAR DEM of the Spanish CNIG) for a detailed relief.
 - **Service catalogue:** a search box for thousands of public WMS and WMTS layers (Spanish SDI directory and others).
 - **AI assistant:** ask in plain language and it queries, selects, draws features and parametric shapes, looks at the map and traces what it sees on the orthophoto, edits attributes and geometries, styles and labels layers, validates and fixes topology, adds services from the catalogue, runs the processing tools, prepares exports and undoes, with the AI provider and model of your choice (Anthropic, OpenAI, Gemini, OpenRouter, OpenCode Go and Console, Ollama, LM Studio or any OpenAI-compatible API) and your own key.
 - **Mobile friendly:** touch-sized handles, on-screen buttons instead of keyboard shortcuts, collapsible panels.
@@ -189,6 +189,7 @@ The editor emits typed events (`selection-changed`, `features-changed`, `tool-ch
 | KML / KMZ | ✅ | ✅ | Always WGS84 |
 | GPX | ✅ | ✅ | Points and tracks; no polygons |
 | DXF, GML, CSV, MapInfo, DGN, FileGDB… | ✅ | DXF, GML, CSV | GDAL-WASM (~10 MB, only if needed) |
+| Elevation models: GeoTIFF / COG, ESRI ASCII Grid (`.asc`) | ✅ | | Single band; loaded as a [terrain model](#your-own-terrain-model-dem), not as a layer |
 
 ## Editing
 
@@ -440,7 +441,8 @@ The **3D** button (on the right, under the map controls) tilts the map and draws
 
 - **Terrain on** (default): the relief is shown with hillshading and features are placed at their **absolute** Z, so pipes, wells or cables can be compared with the ground. Features are visible through the terrain, so buried networks are not hidden.
 - **Terrain off:** a flat map where Z is measured from the lowest elevation of the 3D layers, useful when the data has relative heights or no terrain service is available.
-- **Vertical exaggeration** (×1 to ×10) applies to both the terrain and the features.
+- **Vertical exaggeration** (any value from ×0.1 to ×50; type it or pick ×0.5 to ×10 from the suggestions) applies to both the terrain and the features.
+- **Base relief:** *World (AWS)* or *Custom*, your own elevation tiles: a `{z}/{x}/{y}` template, the encoding (Terrarium or Mapbox Terrain-RGB) and the maximum zoom. [Loaded terrain models](#your-own-terrain-model-dem) are placed over it.
 - **Drop lines** join points and the ends of lines to the ground (to the terrain, or to the flat map), so it is easy to see where each one stands. Points come first; with very large layers, only the first 5,000 are drawn.
 
 The gear button next to **3D** opens these settings. With large layers on a phone (thousands of features over steep relief), turning the relief off is the lightest option. Layers without Z keep being drawn on the map as usual. The flat footprint of the 3D layers is dimmed while the view is on and is still the place where features are selected and edited: the 3D drawing follows every change, and the selection is shown in yellow in both. To rotate and tilt, drag with the right mouse button (or Ctrl + drag); on a phone, twist two fingers to rotate and drag two fingers up or down to tilt.
@@ -458,6 +460,30 @@ editor.get3DSettings();                             // current settings
 editor.is3DView();
 editor.on('view3d-changed', ({ enabled, settings }) => { /* ... */ });
 new MapEditor({ container, view3d: { terrainUrl: 'https://tiles.example/{z}/{x}/{y}.png', terrainEncoding: 'mapbox' } });
+```
+
+### Your own terrain model (DEM)
+
+For a relief more detailed than the world tiles, load an elevation model as a file: drag it onto the map or open it with the *Open files* button of the layers panel, like any other file. **GeoTIFF** (also Cloud Optimized GeoTIFF, such as the 2 m PNOA-LiDAR DEM sheets of the Spanish [CNIG download centre](https://centrodedescargas.cnig.es)) and **ESRI ASCII Grid** (`.asc`, with its `.prj` next to it) are read, loose or inside a ZIP. A surface model (DSM, with buildings and trees) works the same way.
+
+- **Coordinate system:** read from the GeoTIFF keys or the `.prj`. An `.asc` without `.prj` is taken as ETRS89 / UTM 30 (REGCAN95 / UTM 28 in the Canary Islands) when its coordinates fit, with a warning. Single-band files only: an orthophoto is rejected.
+- **Layers panel:** loaded models are listed under *Terrain models (DEM)*, with their cell size and elevation range, and are drawn on the map as a soft hillshade under the WMS/WMTS layers. The eye turns off both the hillshade and its use as 3D relief; the slider sets the hillshade opacity; the magnifier zooms to it; the cross removes it.
+- **3D view:** where a model is loaded, the relief is taken from it, and outside it from the base relief, without gaps. With several models, the one on top of the list wins where they overlap. The relief goes up to zoom 16 for a 2 m model (zoom 17 at most).
+- **Set Z from surface:** the *Loaded DEM* surface takes the elevation of the loaded models (all of them, visible or not), also as fallback of a triangulation.
+- **Size:** about 60 million cells in total (some 240 MB of memory). A larger file is read at a lower resolution, using the overviews of a COG when it has them, and a warning says so.
+- **Session:** models are saved with the session in the browser and come back when it is recovered; *Discard* removes them.
+
+Elevations are used as they come in the file (in metres). The Spanish IGN/CNIG models give orthometric heights; the world tiles may differ by a few metres, so a small step can show at the edge of a loaded model.
+
+From code:
+
+```ts
+await editor.loadDems(files);                       // File[] or { name, data }[]: GeoTIFF/COG, .asc (+ .prj)
+editor.getDems();                                   // [{ id, name, crs, bbox, cellSize, min, max, visible, opacity }]
+editor.updateDem(id, { visible: false, opacity: 0.4 });
+editor.removeDem(id);
+editor.demHeightAt([lng, lat]);                     // elevation of the loaded models, or null
+editor.on('dems-changed', ({ dems }) => { /* ... */ });
 ```
 
 ## Photos
@@ -605,7 +631,7 @@ Results are written to a **new layer** (in the CRS of the input layer, keeping Z
 
 **Set Z from surface** (in *Geometry*) gives the vertices of the selected features, or of whole layers, the height of the ground:
 
-- **Surface:** the Spanish IGN elevation model (5 m or 25 m, only in Spain), the world relief tiles of the 3D view, or a **triangulation of your own map data**: the 3D layers you choose (contour lines, spot heights, platforms…), each one optionally limited by a **condition** on its attributes, for example `tipo = 'explanada'` to use only the platforms stored in the buildings layer. Their segments are kept as **breaklines** (triangle edges follow them; a checkbox per layer turns it off, for example for scattered spot heights). Triangles with a side longer than the chosen maximum are dropped, and where the triangulation does not reach you can fall back to one of the elevation models.
+- **Surface:** a [terrain model loaded from a file](#your-own-terrain-model-dem) (GeoTIFF/COG or ASC, such as the 2 m LiDAR DEM), the Spanish IGN elevation model (5 m or 25 m, only in Spain), the world relief tiles of the 3D view, or a **triangulation of your own map data**: the 3D layers you choose (contour lines, spot heights, platforms…), each one optionally limited by a **condition** on its attributes, for example `tipo = 'explanada'` to use only the platforms stored in the buildings layer. Their segments are kept as **breaklines** (triangle edges follow them; a checkbox per layer turns it off, for example for scattered spot heights). Triangles with a side longer than the chosen maximum are dropped, and where the triangulation does not reach you can fall back to one of the elevation models.
 - **Terrain configurations:** the list of layers and conditions is saved by name in the browser (*New*, *Edit*, *Delete*), so next time you just pick it; *Export* and *Import* move them between browsers as a JSON file. You can also triangulate a list of layers just for one run, and save it as a configuration later. While you write a condition, the number of features it matches (or the error) is shown below it. Conditions use SQL syntax: `= <> < > <= >=`, `AND`, `OR`, `NOT`, `IN (…)`, `LIKE`/`ILIKE` with `%` and `_`, `IS [NOT] NULL` and `BETWEEN`.
 - **Options:** a height to add (for example the height of a pipe above the ground), only vertices without elevation (or with the layer's default Z), and the result: **change the layer itself** (3D layers, one undo step) or **create a 3D copy** (also for 2D layers). Under *Advanced options*, the triangulation can be added as a layer of 3D triangles to check it.
 - **Vertices:** by default none are added or removed; only the elevation of the existing ones changes. Vertices outside the surface keep their elevation, and the final message says how many.
@@ -707,6 +733,7 @@ Other languages or custom texts can be added with `registerMessages('fr', { … 
 
 - Editing is done on the flat footprint: the 3D view is for viewing, and vertices cannot be dragged in height (use the vertex table or the Z fields).
 - WMS and WMTS layers can only be shown when the service offers them in Web Mercator.
+- Terrain models are read whole into memory (up to about 60 million cells in total, reduced beyond that); LiDAR point clouds (LAZ) are not read: use the DEM derived from them.
 - ED50 is transformed with approximate parameters (±1–2 m); centimetre accuracy needs the NTv2 grid.
 - Layer autosave serialises every layer on each save (debounced 1.5 s). With layers of hundreds of thousands of features, disable it or provide your own `SessionStorage`.
 - Photos live in the browser where they were taken until the layer is exported with them; another device or browser only sees their paths. Browser storage has a quota (usually a share of the free disk space).

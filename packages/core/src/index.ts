@@ -259,3 +259,7 @@ export { Tin, type TinInput, type TinOptions, type TinStats } from './elevation/
 export { drapeGeometries, type DrapeOptions, type DrapeResult, type DrapeTarget } from './elevation/drape.js';
 export type { DrapeRunResult } from './elevation/run.js';
 export { parseAsc, sampleGrid, type HeightGrid } from './elevation/grid.js';
+export { Dem, buildPyramid, demHeight, demSource, gridBounds, gridRange, cellMeters, type DemInfo } from './elevation/dem.js';
+export { demTileHeights, baseTileHeights, encodeTerrarium, decodeHeight, hillshade, tileBounds, zoomForCell, pixelMeters } from './elevation/dem-tiles.js';
+export { IndexedDbDemStorage, type DemStorage } from './elevation/dem-manager.js';
+export { readDem, isDemFile, DEM_EXTENSIONS, DEM_MAX_CELLS, type DemFile, type ReadDem } from './io/raster.js';

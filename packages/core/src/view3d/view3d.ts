@@ -98,6 +98,8 @@ export class View3D {
   private deck: DeckModules | null = null;
   private active = false;
   private pixelRatio = 0;
+  /** Relieve con los MDT cargados (en lugar de las teselas de los ajustes). */
+  private dem: { tiles: string; maxzoom: number } | null = null;
 
   constructor(
     private readonly map: MlMap,
@@ -148,6 +150,15 @@ export class View3D {
     this.settings = settings;
     if (!this.active) return;
     if (terrainChanged) this.removeTerrain();
+    this.applyTerrain();
+  }
+
+  /** Relieve generado con los MDT cargados (`null`: el de los ajustes). */
+  setDemTerrain(spec: { tiles: string; maxzoom: number } | null): void {
+    if (spec?.tiles === this.dem?.tiles && spec?.maxzoom === this.dem?.maxzoom) return;
+    this.dem = spec;
+    if (!this.active) return;
+    this.removeTerrain();
     this.applyTerrain();
   }
 
@@ -211,12 +222,14 @@ export class View3D {
     // Teselas de 256: MapLibre ya pide el relieve un nivel de zoom por debajo y dibuja el terreno en
     // texturas del doble de la tesela. Con 512 esas texturas serían de 2048×2048 (cuatro veces más
     // memoria gráfica), lo que en un móvil acaba agotando la GPU.
+    // Con MDT cargados, las teselas las genera el editor (MDT encima del relieve base, en Terrarium)
+    const dem = this.dem;
     const spec = (tileSize: number): RasterDEMSourceSpecification => ({
       type: 'raster-dem',
-      tiles: [this.settings.terrainUrl],
+      tiles: [dem ? dem.tiles : this.settings.terrainUrl],
       tileSize,
-      maxzoom: this.settings.terrainMaxZoom,
-      encoding: this.settings.terrainEncoding,
+      maxzoom: dem ? dem.maxzoom : this.settings.terrainMaxZoom,
+      encoding: dem ? 'terrarium' : this.settings.terrainEncoding,
       attribution: this.settings.terrainAttribution,
     });
     if (!map.getSource(TERRAIN_SOURCE)) map.addSource(TERRAIN_SOURCE, spec(256));

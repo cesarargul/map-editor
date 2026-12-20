@@ -175,11 +175,11 @@ const defs: AlgorithmDef[] = [
     params: [
       choice('TARGET', ['selection', 'layers'], { enumKey: 'drapetarget' }),
       { name: 'INPUT', type: 'layers', showIf: { param: 'TARGET', values: ['layers'] } },
-      choice('SURFACE', ['config', 'rows', 'ign5', 'ign25', 'global'], { enumKey: 'surface' }),
+      choice('SURFACE', ['config', 'rows', 'dem', 'ign5', 'ign25', 'global'], { enumKey: 'surface' }),
       { name: 'CONFIG', type: 'terrainconfig', showIf: { param: 'SURFACE', values: ['config'] } },
       { name: 'ROWS', type: 'terrainrows', showIf: { param: 'SURFACE', values: ['rows'] } },
       num('MAX_EDGE', 0, { min: 0, unit: 'm', showIf: { param: 'SURFACE', values: ['rows'] } }),
-      choice('FALLBACK', ['none', 'ign5', 'ign25', 'global'], { enumKey: 'surface', showIf: { param: 'SURFACE', values: ['rows'] } }),
+      choice('FALLBACK', ['none', 'dem', 'ign5', 'ign25', 'global'], { enumKey: 'surface', showIf: { param: 'SURFACE', values: ['rows'] } }),
       num('OFFSET', 0, { unit: 'm' }),
       bool('ONLY_MISSING'),
       choice('OUTPUT', ['edit', 'copy'], { enumKey: 'drapeoutput' }),

@@ -1,5 +1,6 @@
 import type { ValidationConfig } from '../quality/types.js';
 import type { RasterLayerInfo } from '../wms/source.js';
+import type { DemInfo } from '../elevation/dem.js';
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
 import type { HistoryEntry } from '../store/store.js';
 import type { EditorFeature, LayerGroup, LayerInfo } from '../types.js';
@@ -36,6 +37,8 @@ export interface SavedSession {
   layers: Array<{ info: LayerInfo; features: EditorFeature[] }>;
   /** Capas WMS. */
   rasters?: RasterLayerInfo[];
+  /** MDT cargados (las rejillas se guardan aparte, en `IndexedDbDemStorage`). */
+  dems?: DemInfo[];
   /** Grupos de capas (cada capa lleva el suyo en `info.group`). */
   groups?: LayerGroup[];
   history?: { undo: HistoryEntry[]; redo: HistoryEntry[] };
@@ -132,10 +135,10 @@ export function summarize(session: SavedSession): SessionSummary {
   }
   return {
     savedAt: session.savedAt,
-    layerCount: session.layers.length + (session.rasters?.length ?? 0),
+    layerCount: session.layers.length + (session.rasters?.length ?? 0) + (session.dems?.length ?? 0),
     featureCount,
     changeCount,
-    layerNames: [...session.layers.map((l) => l.info.name), ...(session.rasters ?? []).map((r) => r.title)],
+    layerNames: [...session.layers.map((l) => l.info.name), ...(session.rasters ?? []).map((r) => r.title), ...(session.dems ?? []).map((d) => d.name)],
   };
 }
 

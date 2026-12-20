@@ -65,8 +65,11 @@ export function mapStateExtras(host: AssistantHost): Record<string, unknown> {
   const topo = ed.getTopologyConfig();
   const snap = ed.getSnapConfig();
   const lock = ed.getScaleLock();
+  // MDT cargados de fichero (superficie `dem` de setzfromsurface); los dobles de prueba pueden no tenerlos
+  const dems = typeof ed.getDems === 'function' ? ed.getDems() : [];
   return {
     basemap: ed.getBasemap(),
+    ...(dems.length ? { dems: dems.map((d) => ({ name: d.name, cell_m: Math.round(d.cellSize * 10) / 10, min: Math.round(d.min), max: Math.round(d.max), visible: d.visible })) } : {}),
     ...(lock ? { scale_locked: lock } : {}),
     validation: v.ran ? { errors: v.errors, warnings: v.warnings, fixable: v.fixable, ignored: v.ignored } : 'not run',
     topology: topo.enabled ? 'on' : 'off',

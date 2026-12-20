@@ -84,7 +84,7 @@ export const TERRAIN_TOOLS: AssistantTool[] = [
           previous_name: { type: 'string', description: 'To rename an existing configuration.' },
           rows: { type: 'array', items: ROW_SCHEMA },
           max_edge_m: { type: 'number', minimum: 0, description: 'Triangles with a longer side are dropped (metres; 0 = no limit, default).' },
-          fallback: { type: 'string', enum: [...TERRAIN_FALLBACKS], description: 'Surface where the triangulation does not reach: none, ign5 / ign25 (Spanish IGN DEM, 5 m or 25 m) or global (world relief tiles). Default none.' },
+          fallback: { type: 'string', enum: [...TERRAIN_FALLBACKS], description: 'Surface where the triangulation does not reach: none, dem (DEM files loaded by the user), ign5 / ign25 (Spanish IGN DEM, 5 m or 25 m) or global (world relief tiles). Default none.' },
         },
         required: ['name', 'rows'],
       },

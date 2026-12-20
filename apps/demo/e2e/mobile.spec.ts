@@ -1304,7 +1304,9 @@ test('móvil: vista 3D con relieve, ajustes y vuelta al mapa plano', async ({ pa
   const settings = view.getByRole('group', { name: 'Ajustes de la vista 3D' });
   await expect(settings).toBeVisible();
   await inside(settings);
-  await settings.locator('select').selectOption('2');
+  const exaggeration = settings.getByLabel('Exageración vertical');
+  await exaggeration.fill('2');
+  await exaggeration.dispatchEvent('change');
   await page.waitForFunction(() => window.editor.map.getTerrain()?.exaggeration === 2);
   expect(await page.evaluate(() => window.editor.get3DSettings().exaggeration)).toBe(2);
   await settings.getByLabel('Relieve del terreno').tap();
