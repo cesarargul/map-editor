@@ -517,7 +517,7 @@ const tools: AssistantTool[] = [
           return { data: { layer: res.layer.name, merged: res.count, not_merged: res.left }, summary: tr('core.ai.sum.process', { alg: title, count: res.count }) };
         case 'drape':
           return {
-            data: { changed_features: res.features, changed_vertices: res.vertices, vertices_without_height: res.missing, created_layers: res.layers.map((l) => ({ id: l.id, name: l.name })) },
+            data: { changed_features: res.features, changed_vertices: res.vertices, added_vertices: res.added, vertices_without_height: res.missing, created_layers: res.layers.map((l) => ({ id: l.id, name: l.name })) },
             summary: tr('core.ai.sum.process', { alg: title, count: res.features }),
           };
         case 'report':

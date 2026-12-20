@@ -16,6 +16,10 @@ export interface HeightsOptions {
 export interface ElevationSource {
   /** Alturas de puntos (lon, lat); `null` donde la fuente no tiene dato. */
   heights(points: Position[], opts?: HeightsOptions): Promise<(number | null)[]>;
+  /** Metros entre muestras para seguir la superficie a lo largo de un tramo (tamaño de celda del MDT). */
+  resolution?(lat: number): number | null;
+  /** Fracciones (0–1) del tramo a→b donde la superficie cambia de pendiente (aristas de un TIN). */
+  breaks?(a: Position, b: Position): number[];
 }
 
 /** Descarga de texto o binario (el editor la da con la vuelta por el proxy si hace falta). */
@@ -91,6 +95,13 @@ export class IgnMdtSource extends TiledSource<HeightGrid> {
     super();
     this.step = res === 5 ? 0.01 : 0.05;
     this.coverage = `Elevacion4258_${res}`;
+    this.res = res;
+  }
+
+  private readonly res: number;
+
+  resolution(): number {
+    return this.res;
   }
 
   protected keyOf(lon: number, lat: number): string {
@@ -152,6 +163,11 @@ export class TerrainTilesSource extends TiledSource<{ z: number; x: number; y: n
     super();
   }
 
+  /** Tamaño de un píxel de la tesela a esa latitud. */
+  resolution(lat: number): number {
+    return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (2 ** this.opts.zoom * 256);
+  }
+
   private tileXY(lon: number, lat: number): [number, number] {
     const n = 2 ** this.opts.zoom;
     const x = ((lon + 180) / 360) * n;
@@ -196,7 +212,11 @@ export class TerrainTilesSource extends TiledSource<{ z: number; x: number; y: n
 
 /** Primera fuente con dato para cada punto (p. ej. TIN y, donde no llega, el MDT). */
 export function chainSources(...sources: ElevationSource[]): ElevationSource {
+  const res = sources.filter((s) => s.resolution);
+  const brk = sources.filter((s) => s.breaks);
   return {
+    ...(res.length ? { resolution: (lat: number) => Math.min(...res.map((s) => s.resolution!(lat) ?? Infinity)) } : {}),
+    ...(brk.length ? { breaks: (a: Position, b: Position) => brk.flatMap((s) => s.breaks!(a, b)) } : {}),
     async heights(points, opts = {}) {
       const out: (number | null)[] = points.map(() => null);
       let pending = points.map((_, i) => i);

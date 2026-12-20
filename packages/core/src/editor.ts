@@ -3354,6 +3354,7 @@ export class MapEditor {
           fallback: ((p['FALLBACK'] as TerrainFallback | null) ?? 'none'),
           offset: (p['OFFSET'] as number | null) ?? 0,
           onlyMissing: !!p['ONLY_MISSING'],
+          follow: !!p['FOLLOW_TERRAIN'],
           output: p['OUTPUT'] === 'copy' ? 'copy' : 'edit',
           triangles: !!p['TRIANGLES'],
           ...(ctx.name ? { name: ctx.name } : {}),

@@ -183,6 +183,7 @@ const defs: AlgorithmDef[] = [
       num('OFFSET', 0, { unit: 'm' }),
       bool('ONLY_MISSING'),
       choice('OUTPUT', ['edit', 'copy'], { enumKey: 'drapeoutput' }),
+      bool('FOLLOW_TERRAIN', false, { advanced: true }),
       bool('TRIANGLES', false, { showIf: { param: 'SURFACE', values: ['config', 'rows'] }, advanced: true }),
     ],
   },

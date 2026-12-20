@@ -201,6 +201,52 @@ describe('subir a cota', () => {
   });
 });
 
+describe('seguir el terreno entre vértices', () => {
+  const frame = new Frame(40);
+  const d = 0.0001;
+  // Dos planos: de 100 en los bordes a 120 en una cumbrera horizontal (línea de rotura) a media altura
+  const corners = { type: 'MultiPoint' as const, coordinates: [[0, 40, 100], [4 * d, 40, 100], [4 * d, 40 + 4 * d, 100], [0, 40 + 4 * d, 100]] };
+  const ridge: LineString = { type: 'LineString', coordinates: [[0, 40 + 2 * d, 120], [4 * d, 40 + 2 * d, 120]] };
+  const tin = new Tin([{ geometry: corners, breaklines: false }, { geometry: ridge, breaklines: true }], frame);
+  const line: LineString = { type: 'LineString', coordinates: [[2 * d, 40 + d], [2 * d, 40 + 3 * d]] };
+
+  it('con una triangulación añade solo los vértices donde cambia la pendiente', async () => {
+    const off = await drapeGeometries([{ geometry: line }], tin);
+    expect(off.added).toBe(0);
+    expect((off.geometries[0] as LineString).coordinates.map((c) => c[2])).toEqual([110, 110]);
+    const on = await drapeGeometries([{ geometry: line }], tin, { follow: true, offset: 1 });
+    const cs = (on.geometries[0] as LineString).coordinates;
+    expect(on.added).toBe(1); // los cruces con las diagonales de cada plano no cambian nada y se quitan
+    expect(cs.map((c) => c[2])).toEqual([111, 121, 111]);
+    expect(cs[1]![1]).toBeCloseTo(40 + 2 * d, 9);
+    expect(cs[0]).toEqual([2 * d, 40 + d, 111]);
+  });
+
+  it('con un MDT muestrea por celda y conserva los vértices dibujados', async () => {
+    // Una vaguada en V a lo largo de un tramo de unos 111 m; celdas de 10 m
+    const valley = { resolution: () => 10, heights: async (ps: number[][]) => ps.map((p) => 50 + Math.abs(p[0]! - 0.0005) * 1e5) };
+    const seg: LineString = { type: 'LineString', coordinates: [[0, 0, 7], [0.001, 0, 7]] };
+    const r = await drapeGeometries([{ geometry: seg }], valley, { follow: true });
+    const cs = (r.geometries[0] as LineString).coordinates;
+    expect(cs[0]).toEqual([0, 0, 100]);
+    expect(cs.at(-1)).toEqual([0.001, 0, 100]);
+    expect(r.added).toBeGreaterThan(0);
+    expect(r.added).toBeLessThan(4); // en las laderas rectas no hace falta ninguno
+    expect(Math.min(...cs.map((c) => c[2]!))).toBeLessThan(56);
+    // Sin cambios de pendiente no se añade nada; con «solo sin cota» no se tocan tramos con cota
+    const plane = { resolution: () => 10, heights: async (ps: number[][]) => ps.map((p) => 100 + p[0]! * 1e4) };
+    expect((await drapeGeometries([{ geometry: seg }], plane, { follow: true })).added).toBe(0);
+    expect((await drapeGeometries([{ geometry: seg }], valley, { follow: true, onlyMissing: true })).geometries[0]).toBeNull();
+  });
+
+  it('una fuente encadenada junta los cruces del TIN y las celdas del MDT', () => {
+    const mdt = { resolution: () => 25, heights: async (ps: number[][]) => ps.map(() => 0) };
+    const both = chainSources(tin, mdt);
+    expect(both.resolution!(40)).toBe(25);
+    expect(both.breaks!(line.coordinates[0]!, line.coordinates[1]!).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe('configuraciones de terreno', () => {
   it('normaliza, quita repetidas y exporta', () => {
     const list = normalizeTerrainConfigs({

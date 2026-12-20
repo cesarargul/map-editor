@@ -126,6 +126,21 @@ test('Subir a cota: configuración de terreno con condición, MDT de respaldo, d
   await page.keyboard.press('Control+z');
   expect(await zOf(page, 'Viales')).toEqual([0, 0, 0]);
 
+  // «Seguir el terreno entre vértices» (opción avanzada, desactivada): añade vértices donde la calle
+  // sale de la explanada hacia el MDT, y conserva los dibujados
+  const follow = await openDrape(page, false);
+  await follow.locator('details.advanced summary').click();
+  await expect(follow.locator('[data-param="FOLLOW_TERRAIN"]')).not.toBeChecked();
+  await follow.locator('[data-param="FOLLOW_TERRAIN"]').check();
+  await follow.getByRole('button', { name: 'Ejecutar' }).click();
+  await expect(follow).toHaveCount(0);
+  const zs = (await zOf(page, 'Viales'))!;
+  expect(zs.length).toBeGreaterThan(3);
+  expect([zs[0], zs[1], zs.at(-1)]).toEqual([10, 10, 500]);
+  await expect(page.locator('map-editor')).toContainText('para seguir el terreno');
+  await page.keyboard.press('Control+z');
+  expect(await zOf(page, 'Viales')).toEqual([0, 0, 0]);
+
   // Exportar e importar
   const again = await openDrape(page, false);
   await expect(again.locator('select#p-CONFIG')).toHaveValue('Base');
@@ -170,6 +185,7 @@ test.describe('móvil', () => {
     await expect(rows.locator('.info')).toHaveText('1 de 2 elementos');
     await dialog.locator('details.advanced summary').tap();
     await dialog.locator('[data-param="TRIANGLES"]').check();
+    await expect(dialog.locator('[data-param="FOLLOW_TERRAIN"]')).not.toBeChecked();
     // Nada se sale por la derecha
     const overflow = await dialog.locator('.dialog').evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);

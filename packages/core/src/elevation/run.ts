@@ -41,6 +41,8 @@ export interface DrapeParams {
   fallback?: TerrainFallback;
   offset?: number;
   onlyMissing?: boolean;
+  /** Añadir vértices en los tramos para seguir el terreno. */
+  follow?: boolean;
   output: 'edit' | 'copy';
   triangles?: boolean;
   /** Nombre de la capa copia (si es una sola). */
@@ -55,6 +57,8 @@ export interface DrapeRunResult {
   vertices: number;
   /** Vértices sin altura en la superficie (se quedan como estaban). */
   missing: number;
+  /** Vértices añadidos para seguir el terreno. */
+  added: number;
   /** Capas creadas (copias 3D y triangulación). */
   layers: LayerInfo[];
 }
@@ -161,7 +165,7 @@ export async function runDrape(host: DrapeHost, p: DrapeParams, ctx: ProcessCont
     res = await drapeGeometries(
       items.map(({ layer, feature }) => ({ geometry: feature.geometry!, ...(layer.defaultZ !== undefined ? { defaultZ: layer.defaultZ } : {}) })),
       source,
-      { offset: p.offset ?? 0, onlyMissing: !!p.onlyMissing, ...(ctx.signal ? { signal: ctx.signal } : {}), ...(ctx.onProgress ? { onProgress: ctx.onProgress } : {}) },
+      { offset: p.offset ?? 0, onlyMissing: !!p.onlyMissing, follow: !!p.follow, ...(ctx.signal ? { signal: ctx.signal } : {}), ...(ctx.onProgress ? { onProgress: ctx.onProgress } : {}) },
     );
   } catch (err) {
     if ((err as Error)?.name === 'AbortError' || ctx.signal?.aborted) {
@@ -203,6 +207,7 @@ export async function runDrape(host: DrapeHost, p: DrapeParams, ctx: ProcessCont
     );
   }
   ctx.onProgress?.(1);
-  host.message(changedCount ? 'info' : 'warning', tr(res.missing ? 'core.drape.donePartial' : 'core.drape.done', { count: changedCount, vertices: res.changed, missing: res.missing }));
-  return { kind: 'drape', features: changedCount, vertices: res.changed, missing: res.missing, layers: created };
+  const text = tr(res.missing ? 'core.drape.donePartial' : 'core.drape.done', { count: changedCount, vertices: res.changed, missing: res.missing });
+  host.message(changedCount ? 'info' : 'warning', res.added ? `${text} ${tr('core.drape.added', { count: res.added })}` : text);
+  return { kind: 'drape', features: changedCount, vertices: res.changed, missing: res.missing, added: res.added, layers: created };
 }

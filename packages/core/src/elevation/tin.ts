@@ -222,6 +222,41 @@ export class Tin implements ElevationSource {
     return null;
   }
 
+  /** Fracciones (0–1) del tramo a→b donde cruza aristas de la red (donde cambia la pendiente). */
+  breaks(a: Position, b: Position): number[] {
+    if (!this.tris.length) return [];
+    const [ax0, ay0] = this.frame.fwd(a);
+    const [bx0, by0] = this.frame.fwd(b);
+    const ax = ax0 - this.originX;
+    const ay = ay0 - this.originY;
+    const bx = bx0 - this.originX;
+    const by = by0 - this.originY;
+    const seen = new Set<number>();
+    const out: number[] = [];
+    const dx = bx - ax;
+    const dy = by - ay;
+    for (let r = this.row(Math.min(ay, by)); r <= this.row(Math.max(ay, by)); r++)
+      for (let c = this.col(Math.min(ax, bx)); c <= this.col(Math.max(ax, bx)); c++)
+        for (const t of this.buckets.get(r * this.cols + c) ?? []) {
+          if (seen.has(t)) continue;
+          seen.add(t);
+          for (let e = 0; e < 3; e++) {
+            const i = this.tris[3 * t + e]!;
+            const j = this.tris[3 * t + ((e + 1) % 3)]!;
+            const ex = this.xs[j]! - this.xs[i]!;
+            const ey = this.ys[j]! - this.ys[i]!;
+            const den = dx * ey - dy * ex;
+            if (Math.abs(den) < 1e-12) continue;
+            const qx = this.xs[i]! - ax;
+            const qy = this.ys[i]! - ay;
+            const s = (qx * ey - qy * ex) / den;
+            const u = (qx * dy - qy * dx) / den;
+            if (s > 0 && s < 1 && u >= 0 && u <= 1) out.push(s);
+          }
+        }
+    return out;
+  }
+
   async heights(points: Position[]): Promise<(number | null)[]> {
     return points.map((p) => this.heightAt(p));
   }
