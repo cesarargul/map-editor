@@ -252,3 +252,10 @@ export { pixelToLngLat, lngLatToPixel, type CaptureGrid, type CaptureView, type 
 export { maskToPolygon, type MaskPolygon, type MaskPolygonOptions, type SegmentMask } from './segment/mask.js';
 export { transformersSegmenter, SEGMENT_MODEL, TRANSFORMERS_URL, type PreparedImage, type SegmentConfig, type SegmentImage, type SegmentPoint, type Segmenter } from './segment/segmenter.js';
 export type { SegmentOptions, SegmentResult } from './segment/types.js';
+export { compileWhere, WhereError } from './expr/where.js';
+export { localTerrainStorage, memoryTerrainStorage, normalizeTerrainConfig, normalizeTerrainConfigs, TERRAIN_CONFIGS_KEY, TERRAIN_FALLBACKS, type TerrainConfig, type TerrainConfigStorage, type TerrainFallback, type TerrainRow } from './elevation/configs.js';
+export { IgnMdtSource, TerrainTilesSource, chainSources, IGN_WCS, type ElevationSource, type Fetcher, type MdtSource, type RgbaImage } from './elevation/sources.js';
+export { Tin, type TinInput, type TinOptions, type TinStats } from './elevation/tin.js';
+export { drapeGeometries, type DrapeOptions, type DrapeResult, type DrapeTarget } from './elevation/drape.js';
+export type { DrapeRunResult } from './elevation/run.js';
+export { parseAsc, sampleGrid, type HeightGrid } from './elevation/grid.js';

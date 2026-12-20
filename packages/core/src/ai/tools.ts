@@ -40,6 +40,7 @@ import { SERVICE_TOOLS } from './tools-services.js';
 import { EDITING_TOOLS } from './tools-editing.js';
 import { DRAWING_TOOLS } from './tools-drawing.js';
 import { VISION_TOOLS } from './tools-vision.js';
+import { TERRAIN_TOOLS, terrainRowsArg } from './tools-terrain.js';
 
 /**
  * Herramientas del asistente: lo que la IA puede consultar y hacer en el editor. Cada una tiene su
@@ -70,7 +71,7 @@ function describeParam(algId: string, d: ParamDef): Record<string, unknown> {
 }
 
 const PARAM_FORMATS =
-  'Value formats: layer → layer id or name, or {"layer": "<id or name>", "selected_only": true} to use only its selected features; layers → array of those; field → field name; fields → array of names; enum → one of "options"; enums → array; extent → "view", a layer id/name, or [west, south, east, north] in degrees; crs → "EPSG:xxxx" or "auto".';
+  'Value formats: layer → layer id or name, or {"layer": "<id or name>", "selected_only": true} to use only its selected features; layers → array of those; field → field name; fields → array of names; enum → one of "options"; enums → array; extent → "view", a layer id/name, or [west, south, east, north] in degrees; crs → "EPSG:xxxx" or "auto"; terrainconfig → the name of a saved terrain configuration (list_terrain_configs); terrainrows → array of {"layer": "<name>", "where": "<SQL condition, optional>", "breaklines": true|false}.';
 
 function processValues(host: AssistantHost, algId: string, raw: unknown): Record<string, ProcessParamValue> {
   let obj = raw;
@@ -100,6 +101,7 @@ function processValues(host: AssistantHost, algId: string, raw: unknown): Record
     if (d.type === 'layer') out[d.name] = layerRef(v);
     else if (d.type === 'layers') out[d.name] = (Array.isArray(v) ? v : [v]).map(layerRef);
     else if (d.type === 'extent' && typeof v === 'string' && v !== 'view') out[d.name] = resolveLayer(host, v).id;
+    else if (d.type === 'terrainrows') out[d.name] = terrainRowsArg(host, v);
     else out[d.name] = v as ProcessParamValue;
   }
   return out;
@@ -513,6 +515,11 @@ const tools: AssistantTool[] = [
           return { data: { selected: res.count }, summary: tr('core.ai.sum.processSelection', { alg: title, count: res.count }) };
         case 'edit':
           return { data: { layer: res.layer.name, merged: res.count, not_merged: res.left }, summary: tr('core.ai.sum.process', { alg: title, count: res.count }) };
+        case 'drape':
+          return {
+            data: { changed_features: res.features, changed_vertices: res.vertices, added_vertices: res.added, vertices_without_height: res.missing, created_layers: res.layers.map((l) => ({ id: l.id, name: l.name })) },
+            summary: tr('core.ai.sum.process', { alg: title, count: res.features }),
+          };
         case 'report':
           return {
             data: { report: res.title, columns: res.report.columns, rows: res.report.rows.slice(0, MAX_REPORT_ROWS), total_rows: res.report.rows.length },
@@ -548,6 +555,6 @@ const tools: AssistantTool[] = [
 ];
 
 /** Herramientas del asistente, en el orden en que se describen al modelo. */
-export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...tools, ...LAYER_TOOLS, ...QUALITY_TOOLS, ...SERVICE_TOOLS, ...EDITING_TOOLS, ...DRAWING_TOOLS, ...VISION_TOOLS];
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...tools, ...LAYER_TOOLS, ...QUALITY_TOOLS, ...SERVICE_TOOLS, ...EDITING_TOOLS, ...DRAWING_TOOLS, ...VISION_TOOLS, ...TERRAIN_TOOLS];
 
 export const getAssistantTool = (name: string): AssistantTool | undefined => ASSISTANT_TOOLS.find((t) => t.spec.name === name);

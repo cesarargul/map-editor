@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": ".",
-    "types": ["vitest/globals"]
+    "types": ["vitest/globals"],
+    "paths": { "@kninnug/constrainautor": ["./src/types/constrainautor.d.ts"] }
   },
   "include": ["src", "test"]
 }

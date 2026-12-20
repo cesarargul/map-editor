@@ -138,6 +138,11 @@ export type AssistantEditor = Pick<
   | 'captureView'
   | 'snapToVertices'
   | 'segmentAt'
+  | 'getTerrainConfigs'
+  | 'getTerrainConfig'
+  | 'saveTerrainConfig'
+  | 'deleteTerrainConfig'
+  | 'countWhere'
 >;
 
 export interface ToolContext {

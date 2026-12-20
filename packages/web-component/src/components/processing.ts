@@ -1,6 +1,6 @@
 import { css, html, nothing, svg, type TemplateResult } from 'lit';
-import type { AlgorithmDef, EditorEvents, Family, LayerInfo, ParamDef, ProcessGroup, ProcessParamValue, ProcessReport } from '@map-editor/core';
-import { ALGORITHMS, KNOWN_CRS, PROCESS_GROUPS, algorithmDescription, algorithmTitle, downloadBlob, getLocale, groupTitle, optionLabel, paramLabel } from '@map-editor/core';
+import type { AlgorithmDef, EditorEvents, Family, LayerInfo, ParamDef, ProcessGroup, ProcessParamValue, ProcessReport, TerrainFallback, TerrainRow } from '@map-editor/core';
+import { ALGORITHMS, KNOWN_CRS, PROCESS_GROUPS, TERRAIN_FALLBACKS, algorithmDescription, algorithmTitle, downloadBlob, getLocale, groupTitle, optionLabel, paramLabel } from '@map-editor/core';
 import { EditorConsumer } from '../base.js';
 import { icons } from '../icons.js';
 import { controls, theme } from '../styles.js';
@@ -59,6 +59,7 @@ const PICTO: Record<string, () => unknown> = {
   mergevectorlayers: () => icons.layers,
   splitvectorlayer: () => icons.layers,
   reprojectlayer: () => icons.globe,
+  setzfromsurface: () => pictoSvg(svg`<path d="M2 19l5-7 4 4 5-8 6 11z" class="fill" /><path d="M5 6l3 1 4-3 4 2 3-1" stroke-dasharray="2 2" /><path d="M12 7v6" />`),
 };
 
 const GROUP_PICTO: Record<ProcessGroup, () => unknown> = {
@@ -77,6 +78,16 @@ const UNIT: Record<NonNullable<ParamDef['unit']>, string> = { m: 'm', m2: 'm²',
 
 type FormValue = string | boolean | string[];
 
+/** Configuración de terreno que se está creando o editando. */
+interface TerrainDraft {
+  /** Nombre con el que estaba guardada (`null` = nueva). */
+  prev: string | null;
+  name: string;
+  rows: TerrainRow[];
+  maxEdge: string;
+  fallback: TerrainFallback;
+}
+
 /**
  * Caja de herramientas de procesos (como la de QGIS): lista por grupos con buscador y, al elegir
  * un algoritmo, su formulario hecho a partir de los parámetros del registro (`ALGORITHMS`). Se
@@ -90,6 +101,8 @@ export class MeProcessingDialog extends EditorConsumer {
     values: { state: true },
     progress: { state: true },
     report: { state: true },
+    rows: { state: true },
+    terrainEdit: { state: true },
   };
   declare query: string;
   declare current: AlgorithmDef | null;
@@ -98,10 +111,14 @@ export class MeProcessingDialog extends EditorConsumer {
   /** Fracción hecha mientras se ejecuta (`null` = parado). */
   declare progress: number | null;
   declare report: { title: string; report: ProcessReport } | null;
+  /** Filas de terreno del parámetro `terrainrows` («Triangular capas (solo esta vez)»). */
+  declare rows: TerrainRow[];
+  /** Configuración de terreno abierta en el editor (sustituye al formulario mientras tanto). */
+  declare terrainEdit: TerrainDraft | null;
   private abort: AbortController | null = null;
   private name = '';
 
-  protected override watch: Array<keyof EditorEvents> = ['layers-changed', 'selection-changed', 'features-changed'];
+  protected override watch: Array<keyof EditorEvents> = ['layers-changed', 'selection-changed', 'features-changed', 'terrain-configs-changed'];
 
   static override styles = [
     theme,
@@ -294,6 +311,29 @@ export class MeProcessingDialog extends EditorConsumer {
         top: 0;
         background: var(--me-bg);
       }
+      .terrain-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .terrain-actions input[type='file'] {
+        display: none;
+      }
+      .terrain-summary {
+        margin: 0;
+        font-size: 12px;
+        color: var(--me-fg-muted);
+      }
+      .terrain-editor {
+        display: grid;
+        gap: 10px;
+      }
+      .terrain-editor input[type='text'],
+      .terrain-editor select {
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+      }
       @media (max-width: 480px) {
         .grid {
           grid-template-columns: 1fr;
@@ -312,6 +352,8 @@ export class MeProcessingDialog extends EditorConsumer {
     this.values = {};
     this.progress = null;
     this.report = null;
+    this.rows = [];
+    this.terrainEdit = null;
   }
 
   override disconnectedCallback(): void {
@@ -367,7 +409,11 @@ export class MeProcessingDialog extends EditorConsumer {
           break;
         }
         case 'layers':
-          values[p.name] = this.layersFor(p).map((l) => l.id);
+          // En los procesos que cambian las capas, ninguna marcada de entrada
+          values[p.name] = alg.output === 'edit' ? [] : this.layersFor(p).map((l) => l.id);
+          break;
+        case 'terrainconfig':
+          values[p.name] = ed.getTerrainConfigs()[0]?.name ?? '';
           break;
         case 'field':
           values[p.name] = p.optional ? '' : (this.fieldsFor(p, values)[0]?.name ?? '');
@@ -386,6 +432,8 @@ export class MeProcessingDialog extends EditorConsumer {
     this.values = values;
     this.name = '';
     this.report = null;
+    this.rows = [];
+    this.terrainEdit = null;
     this.current = alg;
   }
 
@@ -404,7 +452,7 @@ export class MeProcessingDialog extends EditorConsumer {
     const ed = this.editor;
     if (!ed) return nothing;
     const alg = this.current;
-    const title = this.report ? this.report.title : alg ? algorithmTitle(alg.id) : t('process.title');
+    const title = this.report ? this.report.title : this.terrainEdit ? t(this.terrainEdit.prev === null ? 'terrain.newTitle' : 'terrain.editTitle') : alg ? algorithmTitle(alg.id) : t('process.title');
     return html`<div class="dialog panel" role="dialog" aria-modal="true" aria-label=${title} @keydown=${(e: KeyboardEvent) => e.key === 'Escape' && this.close()}>
       <header>
         <h2>
@@ -414,12 +462,13 @@ export class MeProcessingDialog extends EditorConsumer {
         </h2>
         <button class="icon" aria-label=${t('common.close')} @click=${this.close}>${icons.close}</button>
       </header>
-      ${this.report ? this.renderReport(this.report.report) : alg ? this.renderForm(alg) : this.renderList()}
+      ${this.report ? this.renderReport(this.report.report) : this.terrainEdit ? this.renderTerrainEditor(this.terrainEdit) : alg ? this.renderForm(alg) : this.renderList()}
     </div>`;
   }
 
   private back = () => {
     if (this.report) this.report = null;
+    else if (this.terrainEdit) this.terrainEdit = null;
     else this.current = null;
   };
 
@@ -511,7 +560,20 @@ export class MeProcessingDialog extends EditorConsumer {
         return html`<label for=${id}>${label}</label>
           <select id=${id} data-param=${p.name} ?disabled=${running} @change=${(e: Event) => this.set(p.name, value(e))}>
             ${(p.options ?? []).map((o) => html`<option value=${o} ?selected=${o === v}>${optionLabel(p, o)}</option>`)}
-          </select>`;
+          </select>
+          ${alg.id === 'setzfromsurface' && p.name === 'TARGET' && v === 'selection'
+            ? html`<span></span><p class="hint muted" data-hint="selection">${t('process.drape.selected', { count: this.editor!.getSelection().length })}</p>`
+            : nothing}`;
+      case 'terrainconfig':
+        return this.renderTerrainConfig(alg, p, id, label, running);
+      case 'terrainrows':
+        return html`<span class="full" id=${id}>${label}</span>
+          <me-terrain-rows class="full" aria-labelledby=${id} data-param=${p.name} .editor=${this.editor} .rows=${this.rows} ?disabled=${running} @me-rows-change=${(e: CustomEvent<TerrainRow[]>) => (this.rows = e.detail)}></me-terrain-rows>
+          <div class="full terrain-actions">
+            <button type="button" class="outline" data-action="save-rows" ?disabled=${running || !this.rows.length} @click=${() => this.editTerrain(null, { rows: this.rows, maxEdge: String(this.values['MAX_EDGE'] ?? '0'), fallback: (this.values['FALLBACK'] as TerrainFallback) || 'none' })}>
+              ${icons.save} ${t('terrain.saveAs')}
+            </button>
+          </div>`;
       case 'boolean':
         return html`<label class="check"><input type="checkbox" data-param=${p.name} .checked=${!!v} ?disabled=${running} @change=${(e: Event) => this.set(p.name, checked(e))} /> ${label}</label>`;
       case 'number':
@@ -552,6 +614,8 @@ export class MeProcessingDialog extends EditorConsumer {
     return alg.params.every((p) => {
       if (!this.visible(p) || p.optional || p.type === 'boolean') return true;
       const v = this.values[p.name];
+      if (p.type === 'terrainrows') return this.rowsOk(this.rows);
+      if (alg.id === 'setzfromsurface' && p.name === 'TARGET' && v === 'selection') return this.editor!.getSelection().length > 0;
       if (p.type === 'layer' && alg.output === 'edit') return !!v && this.selectedIn(String(v)) > 0;
       return Array.isArray(v) ? v.length > 0 : v !== '' && v !== undefined;
     });
@@ -634,6 +698,7 @@ export class MeProcessingDialog extends EditorConsumer {
     for (const p of alg.params) {
       const v = this.values[p.name];
       if (p.type === 'layer') out[p.name] = v ? { layer: String(v), selectedOnly: !!this.values[`${p.name}:sel`] && this.selectedIn(String(v)) > 0 } : null;
+      else if (p.type === 'terrainrows') out[p.name] = this.rows;
       else if (Array.isArray(v) || typeof v === 'boolean') out[p.name] = v;
       else out[p.name] = v === '' ? null : v;
     }
@@ -655,6 +720,120 @@ export class MeProcessingDialog extends EditorConsumer {
       this.progress = null;
       this.abort = null;
     }
+  }
+
+  // --- Configuraciones de terreno («Subir a cota») -------------------------------------------------
+
+  private renderTerrainConfig(alg: AlgorithmDef, p: ParamDef, id: string, label: string, running: boolean) {
+    const ed = this.editor!;
+    const configs = ed.getTerrainConfigs();
+    const v = String(this.values[p.name] ?? '');
+    const current = configs.find((c) => c.name === v);
+    const fallback = alg.params.find((x) => x.name === 'FALLBACK');
+    return html`<label for=${id}>${label}</label>
+      <select id=${id} data-param=${p.name} ?disabled=${running || !configs.length} @change=${(e: Event) => this.set(p.name, (e.target as HTMLSelectElement).value)}>
+        ${configs.length ? configs.map((c) => html`<option value=${c.name} ?selected=${c.name === v}>${c.name}</option>`) : html`<option value="">${t('terrain.none')}</option>`}
+      </select>
+      ${current
+        ? html`<p class="full terrain-summary">
+            ${t('terrain.summary', { layers: current.rows.map((r) => (r.where ? `${r.layer} (${r.where})` : r.layer)).join(' · ') || '—' })}
+            ${current.fallback !== 'none' && fallback ? html`<br />${t('terrain.summaryFallback', { fallback: optionLabel(fallback, current.fallback) })}` : nothing}
+          </p>`
+        : nothing}
+      <div class="full terrain-actions">
+        <button type="button" class="outline" data-action="new-config" ?disabled=${running} @click=${() => this.editTerrain(null)}>${icons.plus} ${t('terrain.new')}</button>
+        <button type="button" class="outline" data-action="edit-config" ?disabled=${running || !current} @click=${() => current && this.editTerrain(current.name, current)}>${t('terrain.edit')}</button>
+        <button type="button" class="outline" data-action="delete-config" ?disabled=${running || !current} @click=${() => current && this.deleteTerrain(current.name)}>${icons.trash} ${t('terrain.delete')}</button>
+        <button type="button" class="outline" data-action="import-config" ?disabled=${running} @click=${() => this.renderRoot.querySelector<HTMLInputElement>('input.terrain-file')!.click()}>${icons.upload} ${t('terrain.import')}</button>
+        <button type="button" class="outline" data-action="export-config" ?disabled=${running || !configs.length} @click=${this.exportTerrain}>${icons.download} ${t('terrain.export')}</button>
+        <input class="terrain-file" type="file" accept=".json,application/json" @change=${this.importTerrain} />
+      </div>`;
+  }
+
+  /** Alguna fila y ninguna condición con error (en las capas cargadas). */
+  private rowsOk(rows: TerrainRow[]): boolean {
+    const ed = this.editor!;
+    const valid = (r: TerrainRow) => {
+      if (!r.where?.trim()) return true;
+      const c = ed.countWhere(r.layer, r.where);
+      // Capa que no está cargada: no se puede comprobar (se ignora al ejecutar)
+      return !('error' in c) || !c.layer;
+    };
+    return rows.some((r) => r.layer) && rows.every(valid);
+  }
+
+  private editTerrain(prev: string | null, from: { name?: string; rows: TerrainRow[]; maxEdge: number | string; fallback: TerrainFallback } | null = null) {
+    this.terrainEdit = {
+      prev,
+      name: prev ?? '',
+      rows: (from?.rows ?? []).map((r) => ({ ...r })),
+      maxEdge: String(from?.maxEdge ?? 0),
+      fallback: from?.fallback ?? 'none',
+    };
+  }
+
+  private deleteTerrain(name: string) {
+    if (!confirm(t('terrain.confirmDelete', { name }))) return;
+    this.editor!.deleteTerrainConfig(name);
+    this.values = { ...this.values, CONFIG: this.editor!.getTerrainConfigs()[0]?.name ?? '' };
+  }
+
+  private exportTerrain = () => {
+    downloadBlob(new Blob([this.editor!.exportTerrainConfigs()], { type: 'application/json' }), `${t('terrain.fileName')}.json`);
+  };
+
+  private importTerrain = async (e: Event) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const n = this.editor!.importTerrainConfigs(await file.text());
+      this.editor!.message('info', t('terrain.imported', { count: n }));
+      if (!this.values['CONFIG']) this.values = { ...this.values, CONFIG: this.editor!.getTerrainConfigs()[0]?.name ?? '' };
+    } catch (err) {
+      this.editor!.message('error', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  private renderTerrainEditor(d: TerrainDraft) {
+    const alg = this.current;
+    const fallback = alg?.params.find((x) => x.name === 'FALLBACK');
+    const patch = (p: Partial<TerrainDraft>) => (this.terrainEdit = { ...d, ...p });
+    const maxEdge = Number(d.maxEdge.replace(',', '.'));
+    const ok = !!d.name.trim() && this.rowsOk(d.rows) && Number.isFinite(maxEdge) && maxEdge >= 0;
+    return html`<div class="terrain-editor" data-terrain-editor>
+        <label for="t-name">${t('terrain.name')}</label>
+        <input id="t-name" type="text" autocomplete="off" .value=${d.name} @input=${(e: Event) => patch({ name: (e.target as HTMLInputElement).value })} />
+        <span>${t('terrain.rows')}</span>
+        <me-terrain-rows .editor=${this.editor} .rows=${d.rows} @me-rows-change=${(e: CustomEvent<TerrainRow[]>) => patch({ rows: e.detail })}></me-terrain-rows>
+        <label for="t-maxedge">${t('terrain.maxEdge')}</label>
+        <span class="num"
+          ><input id="t-maxedge" type="text" inputmode="decimal" autocomplete="off" .value=${d.maxEdge} @input=${(e: Event) => patch({ maxEdge: (e.target as HTMLInputElement).value })} /><span class="muted"
+            >m</span
+          ></span
+        >
+        <label for="t-fallback">${t('terrain.fallback')}</label>
+        <select id="t-fallback" @change=${(e: Event) => patch({ fallback: (e.target as HTMLSelectElement).value as TerrainFallback })}>
+          ${TERRAIN_FALLBACKS.map((o) => html`<option value=${o} ?selected=${o === d.fallback}>${fallback ? optionLabel(fallback, o) : o}</option>`)}
+        </select>
+      </div>
+      <footer>
+        <button class="outline" @click=${this.back}>${t('common.cancel')}</button>
+        <button class="primary" data-action="save-config" ?disabled=${!ok} @click=${() => this.saveTerrain(d, maxEdge)}>${t('terrain.save')}</button>
+      </footer>`;
+  }
+
+  private saveTerrain(d: TerrainDraft, maxEdge: number) {
+    const ed = this.editor!;
+    const name = d.name.trim();
+    const clash = ed.getTerrainConfig(name);
+    if (clash && clash.name.toLowerCase() !== (d.prev ?? '').toLowerCase() && !confirm(t('terrain.confirmReplace', { name: clash.name }))) return;
+    const saved = ed.saveTerrainConfig({ name, rows: d.rows, maxEdge, fallback: d.fallback }, d.prev ?? undefined);
+    if (!saved) return;
+    this.terrainEdit = null;
+    this.values = { ...this.values, SURFACE: 'config', CONFIG: saved.name };
+    ed.message('info', t('terrain.saved', { name: saved.name }));
   }
 
   private close = () => {
