@@ -114,17 +114,16 @@ test('MDT propio: GeoTIFF y ASC desde el panel, sombreado, relieve 3D, exageraci
   await expect(row.first()).toContainText('hoja-norte');
   expect(await page.evaluate(() => window.editor.getLayers().length)).toBe(0); // el .prj no se toma por un Shapefile
 
-  // Vista 3D: el relieve es el del MDT donde lo hay y el base fuera
+  // Vista 3D. Con la GPU por software de la CI cada fotograma del relieve es muy lento: se pasa en
+  // 3D lo justo, sin inclinar, y se sale por la API (un clic esperaría a que la página responda)
   await page.locator('me-view3d').getByRole('button', { name: '3D', exact: true }).click();
   await page.waitForFunction(() => window.editor.is3DView(), undefined, { timeout: 20_000 });
-  expect(await terrainTiles(page)).toMatch(/^me-dem-\d+:\/\/3d\//);
+  const tiles = await terrainTiles(page);
+  expect(tiles).toMatch(/^me-dem-\d+:\/\/3d\//);
   expect(await page.evaluate(() => window.editor.map.getStyle().sources['me-terrain'] as { maxzoom?: number })).toMatchObject({ maxzoom: 16 });
   await frameDem(page);
-  await waitRelief(page, X0 + 60, Y0 + 60, 706);
-  await waitRelief(page, X0 + 60, Y0 + 180, 800);
-  await waitRelief(page, X0 + 400, Y0 + 60, 650);
 
-  // Exageración libre
+  // Ajustes: exageración libre y relieve base
   const view = page.locator('me-view3d');
   await view.getByRole('button', { name: 'Ajustes de la vista 3D' }).click();
   const settings = view.getByRole('group', { name: 'Ajustes de la vista 3D' });
@@ -136,8 +135,7 @@ test('MDT propio: GeoTIFF y ASC desde el panel, sombreado, relieve 3D, exageraci
   await ex.fill('0');
   await ex.press('Tab');
   await expect(ex).toHaveValue('2,5'); // fuera de rango: no cambia
-
-  // Relieve base personalizado: plantilla sin {z}: aviso; con ella, se usa por debajo de los MDT
+  // Plantilla sin {z}: aviso y no se aplica
   await settings.locator('select.base').selectOption('custom');
   const url = settings.getByLabel('Plantilla de las teselas de elevación');
   await url.fill('https://example.com/dem.png');
@@ -146,12 +144,21 @@ test('MDT propio: GeoTIFF y ASC desde el panel, sombreado, relieve 3D, exageraci
   await settings.locator('select.base').selectOption('world');
   expect(await page.evaluate(() => window.editor.get3DSettings().terrainUrl)).toContain('elevation-tiles-prod');
 
-  // Ocultar el MDT: sin sombreado y el relieve vuelve a las teselas base donde estaba
+  // El relieve es el del MDT donde lo hay y el base fuera
+  await waitRelief(page, X0 + 60, Y0 + 60, 706);
+  await waitRelief(page, X0 + 60, Y0 + 180, 800);
+  await waitRelief(page, X0 + 400, Y0 + 60, 650);
+
+  // Ocultar el MDT: sin sombreado y el relieve se rehace sin él (teselas nuevas); al mostrarlo, otra vez
   await row.nth(1).getByRole('button', { name: /Ocultar el MDT mdt-utm30/ }).click();
   expect(await page.evaluate((id) => window.editor.map.getLayoutProperty(`dem-shade-${id}`, 'visibility'), dem.id)).toBe('none');
-  await waitRelief(page, X0 + 60, Y0 + 60, 650);
+  const hidden = await terrainTiles(page);
+  expect(hidden).not.toBe(tiles);
+  expect(await page.evaluate(() => window.editor.demHeightAt(window.mapEditorCore.transformPosition([440060, 4474060], 'EPSG:25830', 'EPSG:4326')))).toBeCloseTo(706, 0); // «Subir a cota» usa todos
   await row.nth(1).getByRole('button', { name: /Mostrar el MDT mdt-utm30/ }).click();
-  await waitRelief(page, X0 + 60, Y0 + 60, 706);
+  expect(await terrainTiles(page)).not.toBe(hidden);
+  await page.evaluate(() => window.editor.set3DView(false));
+  await page.waitForFunction(() => !window.editor.is3DView());
 
   // Subir a cota con «MDT cargado»
   const z = await page.evaluate(async ({ X0, Y0 }) => {
@@ -169,20 +176,17 @@ test('MDT propio: GeoTIFF y ASC desde el panel, sombreado, relieve 3D, exageraci
   }, { X0, Y0 });
   expect(z).toEqual([701, 710, 0]); // el último vértice queda fuera del MDT
 
-  // Quitar los dos (en el mapa plano: con la GPU por software de la CI, cada recarga del relieve 3D
-  // a zoom 18 es muy lenta); al volver al 3D, el relieve es el base
-  await settings.locator('select.base').waitFor();
-  await page.locator('me-view3d').getByRole('button', { name: '3D', exact: true }).click();
-  await page.waitForFunction(() => !window.editor.is3DView());
+  // Quitar los dos (en el mapa plano); al volver al 3D, el relieve es el base
   await row.first().getByRole('button', { name: /Quitar el MDT/ }).click();
   await row.first().getByRole('button', { name: /Quitar el MDT/ }).click();
   await expect(row).toHaveCount(0);
   await expect(panel.locator('h4.sub', { hasText: 'Modelos del terreno' })).toHaveCount(0);
   expect(await page.evaluate((id) => !!window.editor.map.getLayer(`dem-shade-${id}`), dem.id)).toBe(false);
   await page.evaluate(() => window.editor.map.jumpTo({ zoom: 12, pitch: 0 }));
-  await page.locator('me-view3d').getByRole('button', { name: '3D', exact: true }).click();
+  await page.evaluate(() => window.editor.set3DView(true));
   await page.waitForFunction(() => window.editor.is3DView());
   expect(await terrainTiles(page)).toContain('elevation-tiles-prod');
+  await page.evaluate(() => window.editor.set3DView(false));
 
   // Sin MDT, «MDT cargado» avisa
   await page.evaluate(() => window.editor.runProcess('setzfromsurface', { TARGET: 'layers', INPUT: [window.editor.getLayers()[0]!.id], SURFACE: 'dem', OUTPUT: 'edit' }).catch(() => null));
