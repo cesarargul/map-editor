@@ -4,7 +4,7 @@ import { type Map as MlMap, type MapMouseEvent, type MapOptions, type MapTouchEv
 import { transformPosition } from './crs/crs.js';
 import { bbox, getSegments, linearParts, getVertex, getVertices, inferGeometryKind, insertVertex, removeVertex, resolveGeometryZ, setVertex, translateMercator } from './geom/coords.js';
 import JSZip from 'jszip';
-import { memorySource, readFiles, sanitizeFileName, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
+import { memorySource, prjFor, readFiles, sanitizeFileName, writeLayer, type ExportOptions, type ExportResult, type InputFile, type IoConfig } from './io/index.js';
 import { BASEMAP_PREFIX, defaultBasemaps, rasterStyle, type BasemapDef } from './map/basemaps.js';
 import { FID, OVERLAY_SOURCE, Renderer, SELECTED_COLOR, sourceId, toRenderFeature } from './map/renderer.js';
 import { Autosaver, IndexedDbSessionStorage, isValidView, summarize, type AutosaveOptions, type SavedSession, type SavedView, type SessionSummary } from './persistence/autosave.js';
@@ -76,6 +76,9 @@ import { transformersSegmenter, type PreparedImage, type SegmentConfig, type Seg
 import type { SegmentOptions, SegmentResult } from './segment/types.js';
 import { SegmentTool } from './tools/segment.js';
 import { normalizeView3DSettings, TERRAIN_SOURCE, View3D, type View3DSettings } from './view3d/view3d.js';
+import { DemManager, IndexedDbDemStorage, type DemStorage } from './elevation/dem-manager.js';
+import { cellMeters, demSource, gridBounds, gridRange, type DemInfo } from './elevation/dem.js';
+import { DEM_MAX_CELLS, isDemFile, readDem, type DemFile } from './io/raster.js';
 import { CARTOCIUDAD_URL, cartociudadCandidatesUrl, cartociudadFindUrl, geometryBbox, NOMINATIM_URL, parseCadastralReference, parseCartociudadCandidates, parseCartociudadFind, parseCoordinates, parseNominatim, nominatimSearchUrl, representativePoint, SEARCH_PROVIDERS, type SearchProvider, type SearchResult } from './search/search.js';
 
 /** Colocación de las capas cargadas: por tipo de geometría o en el orden de carga. */
@@ -270,6 +273,8 @@ export interface EditorEvents extends Record<string, unknown> {
   'search-result-changed': { result: SearchResult | null };
   /** Vista 3D activada o desactivada, o cambiado su ajuste. */
   'view3d-changed': { enabled: boolean; settings: View3DSettings };
+  /** Cambió la lista de MDT cargados o alguno de ellos (visibilidad, opacidad, nombre). */
+  'dems-changed': { dems: DemInfo[] };
   /** Ha cambiado la posición, el estado o los ajustes del GPS. */
   'gps-changed': GpsState;
   /** Se ha dibujado una entidad (`gps`: tomada con el GPS, para pedir sus atributos). */
@@ -300,6 +305,14 @@ function parseJson(text: string): unknown {
     throw new Error(tr('core.service.notJson'));
   }
 }
+
+/** Extensión que abarca varias. */
+function unionBbox(boxes: Array<[number, number, number, number]>): [number, number, number, number] {
+  return boxes.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+}
+
+/** Tamaño de celda para los mensajes: «2 m», «0,5 m». */
+const formatCell = (m: number) => `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10} m`;
 
 const toolName = (id: ToolId) => tr(`core.tool.${id}` as CoreKey);
 const kindName = (k: Exclude<GeometryKind, 'Mixed'>) => tr(`core.kind.${k}` as CoreKey);
@@ -431,6 +444,15 @@ export class MapEditor {
 
     this.bindStore();
     this.view3d = new View3D(this.map, normalizeView3DSettings(options.view3d));
+    this.demManager = new DemManager(this.map, {
+      base: () => {
+        const s3 = this.view3d.getSettings();
+        return { url: s3.terrainUrl, encoding: s3.terrainEncoding, maxzoom: s3.terrainMaxZoom };
+      },
+      fetchBlob: (url, signal) => this.fetchBlob(url, signal),
+      storage: this.demStorageFor(options),
+    });
+    this.disposers.push(() => this.demManager.dispose());
     this.gpsSettings = normalizeGpsSettings(options.gps ?? {});
     // Vista 3D: se redibuja con los cambios de entidades, capas y selección
     // (cada capa se rehace solo cuando cambian sus entidades: contador de cambios por capa)
@@ -486,6 +508,7 @@ export class MapEditor {
         this.ensureGlyphs();
         this.renderer.ensureAll();
         this.syncRasters();
+        this.demManager.sync();
         this.renderIssues();
         this.bindMap();
         this.bindScale();
@@ -809,6 +832,7 @@ export class MapEditor {
       this.rasters = this.rasters.map((r) => ({ ...r, visible }));
       this.rastersChanged();
     }
+    for (const d of this.getDems()) if (d.visible !== visible) this.updateDem(d.id, { visible });
   }
 
   /** Invierte la visibilidad de todas las capas, vectoriales y de imagen. */
@@ -818,6 +842,7 @@ export class MapEditor {
       this.rasters = this.rasters.map((r) => ({ ...r, visible: !r.visible }));
       this.rastersChanged();
     }
+    for (const d of this.getDems()) this.updateDem(d.id, { visible: !d.visible });
   }
 
   /** Coloca las capas recién cargadas según el modo de orden. */
@@ -901,10 +926,18 @@ export class MapEditor {
   }
 
   private async loadFilesNow(files: Array<File | InputFile>, opts: { zoom?: boolean }): Promise<LayerInfo[]> {
+    // Los MDT sueltos (GeoTIFF/COG, ASC) se leen del propio File: un COG grande no se copia entero en memoria
+    const fileName = (f: File | InputFile) => ('data' in f ? f.name : (f as File).webkitRelativePath || f.name);
+    const demFiles = files.filter((f) => !('data' in f) && isDemFile(f.name)) as File[];
     const inputs: InputFile[] = await Promise.all(
-      files.map(async (f) => ('data' in f ? f : { name: (f as File).webkitRelativePath || f.name, data: await (f as File).arrayBuffer() })),
+      files.filter((f) => !demFiles.includes(f as File)).map(async (f) => ('data' in f ? f : { name: fileName(f), data: await (f as File).arrayBuffer() })),
     );
-    const { layers, errors, images } = await readFiles(inputs, this.options.io);
+    const { layers, errors, images, dems } = await readFiles(inputs, this.options.io);
+    const demInputs: Array<DemFile & { prj?: string }> = [...demFiles.map((f) => ({ name: fileName(f), data: f as Blob, ...prjFor(f.name, inputs) })), ...dems];
+    if (demInputs.length) {
+      const loaded = await this.loadDemsNow(demInputs, errors);
+      if (loaded.length && opts.zoom !== false && !layers.length) this.fitBounds(unionBbox(loaded.map((d) => d.bbox)));
+    }
     if (images.length) {
       const n = await this.storeLoadedImages(images);
       if (n) this.message('info', tr('core.photo.loaded', { count: n }));
@@ -1562,6 +1595,112 @@ export class MapEditor {
     if (b) this.fitBounds(b);
   }
 
+  // --- MDT propios (GeoTIFF/COG, ASC) -----------------------------------------------------------
+
+  private readonly demManager: DemManager;
+
+  private demStorageFor(options: MapEditorOptions): DemStorage | null {
+    const autosave = options.autosave;
+    return autosave !== false && typeof indexedDB !== 'undefined' ? new IndexedDbDemStorage(autosave?.key ?? 'default') : null;
+  }
+
+  /** MDT cargados (el último, encima: manda donde se solapan). */
+  getDems(): DemInfo[] {
+    return this.demManager.infos();
+  }
+
+  /**
+   * Carga MDT de ficheros GeoTIFF/COG o ESRI ASCII Grid (también dentro de un ZIP, con el `.prj`
+   * del ASC al lado). Sirven de relieve en la vista 3D, se ven sombreados en el mapa y son la
+   * superficie «MDT cargado» de «Subir a cota». `loadFiles` también los acepta.
+   */
+  loadDems(files: Array<File | InputFile>, opts: { zoom?: boolean } = {}): Promise<DemInfo[]> {
+    return this.withBusy(tr('core.busy.dem'), async () => {
+      const errors: Array<{ file: string; message: string }> = [];
+      const inputs = files.map((f) => ('data' in f ? f : { name: f.name, data: f as Blob }));
+      const loaded = await this.loadDemsNow(inputs, errors);
+      for (const e of errors) this.message('error', `${e.file}: ${e.message}`);
+      if (loaded.length && opts.zoom !== false) this.fitBounds(unionBbox(loaded.map((d) => d.bbox)));
+      return loaded;
+    });
+  }
+
+  private async loadDemsNow(files: Array<DemFile & { prj?: string }>, errors: Array<{ file: string; message: string }>): Promise<DemInfo[]> {
+    const out: DemInfo[] = [];
+    for (const f of files) {
+      try {
+        const used = this.demManager.list().reduce((n, d) => n + d.grid.ncols * d.grid.nrows, 0);
+        const r = await readDem(f, { ...(f.prj ? { prj: f.prj } : {}), maxCells: DEM_MAX_CELLS - used });
+        const range = gridRange(r.grid);
+        if (!range.count) throw new Error(tr('core.dem.empty'));
+        const info: DemInfo = {
+          id: uid('dem'),
+          name: f.name.replace(/^.*\//, '').replace(/\.[^.]+$/, ''),
+          crs: r.crs,
+          bbox: gridBounds(r.grid, r.crs),
+          cellSize: cellMeters(r.grid, r.crs),
+          ncols: r.grid.ncols,
+          nrows: r.grid.nrows,
+          min: range.min,
+          max: range.max,
+          visible: true,
+          opacity: 0.6,
+          ...(r.reduced ? { reduced: true } : {}),
+        };
+        await this.demManager.add(info, r.grid);
+        out.push(info);
+        if (r.reduced) this.message('warning', tr('core.dem.reduced', { name: info.name, cell: formatCell(info.cellSize) }));
+        if (r.crsGuessed) this.message('warning', tr('core.dem.crsGuessed', { name: info.name, crs: r.crs }));
+      } catch (err) {
+        errors.push({ file: f.name, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (out.length) {
+      this.demsChanged();
+      this.message('info', out.length === 1 ? tr('core.dem.loadedOne', { name: out[0]!.name, cell: formatCell(out[0]!.cellSize) }) : tr('core.dem.loaded', { count: out.length }));
+    }
+    return out;
+  }
+
+  private async restoreDems(infos: DemInfo[]): Promise<void> {
+    const n = await this.demManager.restore(infos);
+    if (n) this.demsChanged();
+    if (n < infos.length) this.message('warning', tr('core.dem.notRestored', { count: infos.length - n }));
+  }
+
+  /** Cambia el nombre, la visibilidad (sombreado y relieve 3D) o la opacidad del sombreado de un MDT. */
+  updateDem(id: string, patch: Partial<Pick<DemInfo, 'name' | 'visible' | 'opacity'>>): void {
+    if (!this.demManager.get(id)) return;
+    this.demManager.update(id, patch);
+    this.demsChanged();
+  }
+
+  removeDem(id: string): void {
+    if (!this.demManager.get(id)) return;
+    this.demManager.remove(id);
+    this.demsChanged();
+  }
+
+  zoomToDem(id: string): void {
+    const d = this.demManager.get(id);
+    if (d) this.fitBounds(d.info.bbox);
+  }
+
+  /** Altura de los MDT cargados en un punto (`null` fuera o sin dato). */
+  demHeightAt(lngLat: Position): number | null {
+    for (const d of [...this.demManager.list()].reverse()) {
+      const h = d.heightAt(lngLat[0]!, lngLat[1]!);
+      if (h !== null) return h;
+    }
+    return null;
+  }
+
+  private demsChanged(): void {
+    this.view3d.setDemTerrain(this.demManager.terrainSpec());
+    this.events.emit('dems-changed', { dems: this.getDems() });
+    this.autosaver?.schedule();
+  }
+
   private rastersChanged(): void {
     this.syncRasters();
     this.events.emit('raster-layers-changed', { layers: this.getRasterLayers() });
@@ -1755,7 +1894,13 @@ export class MapEditor {
 
   /** Cambia el ajuste de la vista 3D (relieve, exageración, líneas verticales, teselas de elevación). */
   set3DSettings(settings: Partial<View3DSettings>): void {
-    this.view3d.update(normalizeView3DSettings(settings, this.view3d.getSettings()));
+    const prev = this.view3d.getSettings();
+    const next = normalizeView3DSettings(settings, prev);
+    if (next.terrainUrl !== prev.terrainUrl || next.terrainEncoding !== prev.terrainEncoding || next.terrainMaxZoom !== prev.terrainMaxZoom) {
+      this.demManager.baseChanged();
+      this.view3d.setDemTerrain(this.demManager.terrainSpec());
+    }
+    this.view3d.update(next);
     this.refresh3D();
     this.events.emit('view3d-changed', { enabled: this.view3d.isActive(), settings: this.view3d.getSettings() });
   }
@@ -3291,6 +3436,10 @@ export class MapEditor {
   private mdtSources = new Map<string, ElevationSource>();
   /** Fuente de altura del MDT (con caché de teselas mientras viva el editor). */
   private mdtSource(kind: MdtSource): ElevationSource {
+    if (kind === 'dem') {
+      if (!this.demManager.list().length) throw new Error(tr('core.dem.none'));
+      return demSource(this.demManager.list());
+    }
     const s3 = this.view3d.getSettings();
     const key = kind === 'global' ? `global|${s3.terrainUrl}|${s3.terrainEncoding}|${s3.terrainMaxZoom}` : kind;
     let src = this.mdtSources.get(key);
@@ -4329,6 +4478,7 @@ export class MapEditor {
       this.renderer.ensureAll();
       this.renderer.forgetRasters();
       this.syncRasters();
+      this.demManager.styleChanged();
       for (const l of this.store.getLayers()) this.renderer.reload(l.id);
       for (const r of this.selection) this.setFeatureState(r, { selected: true });
       this.renderIssues();
@@ -4383,6 +4533,7 @@ export class MapEditor {
       this.rasters = s.rasters.map((r) => ({ ...r }));
       this.rastersChanged();
     }
+    if (s.dems?.length) void this.restoreDems(s.dems);
     if (s.validation) {
       this.validator.config = normalizeValidationConfig(s.validation.config);
       this.validator.ignored.clear();
@@ -4407,6 +4558,7 @@ export class MapEditor {
     await this.autosaver.clear();
     // Las fotos guardadas eran de la sesión descartada
     await this.photos().clear().catch(() => undefined);
+    await this.demManager.resetStorage();
     this.autosaver.paused = false;
     this.autosaver.schedule();
   }
@@ -5167,6 +5319,7 @@ export class MapEditor {
         view: this.currentView(),
         layers: this.store.getLayers().map((info) => ({ info, features: this.store.getFeatures(info.id, { includeDeleted: true }).map((f) => structuredClone(f)) })),
         ...(this.rasters.length ? { rasters: this.getRasterLayers() } : {}),
+        ...(this.demManager.list().length ? { dems: this.getDems() } : {}),
         ...(this.store.getGroups().length ? { groups: this.store.getGroups() } : {}),
         ...(historyEntries > 0 ? { history: this.store.exportHistory(historyEntries) } : {}),
         validation: { config: this.getValidationConfig(), ignored: [...this.validator.ignored] },
@@ -5189,7 +5342,7 @@ export class MapEditor {
       document.removeEventListener('visibilitychange', onVisibility);
     });
     const saved = await this.autosaver.load();
-    if (saved && (saved.layers.length || saved.rasters?.length)) {
+    if (saved && (saved.layers.length || saved.rasters?.length || saved.dems?.length)) {
       const view = await this.autosaver.loadView(saved);
       if (view) saved.view = view;
       this.recoverable = saved;

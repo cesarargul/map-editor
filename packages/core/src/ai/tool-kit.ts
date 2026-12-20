@@ -95,6 +95,7 @@ export type AssistantEditor = Pick<
   | 'addWmsLayer'
   | 'addWmtsLayer'
   | 'getRasterLayers'
+  | 'getDems'
   | 'updateRasterLayer'
   | 'removeRasterLayer'
   | 'moveRasterLayer'

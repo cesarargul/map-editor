@@ -1,6 +1,7 @@
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import JSZip from 'jszip';
 import { isImageFile } from '../photos/photos.js';
+import { isDemFile, DEM_EXTENSIONS } from './raster.js';
 import { geojson as fgb } from 'flatgeobuf';
 import { forEachCoord, hasZ as geomHasZ, mapCoords } from '../geom/coords.js';
 import { crsFromWkt, epsgNumber, guessCrs, normalizeCrsCode, resolveCrs, transformGeometry, wktForCrs } from '../crs/crs.js';
@@ -31,7 +32,7 @@ export { configureSqlJs } from './gpkg.js';
 
 const SHP_PARTS = ['shp', 'dbf', 'shx', 'prj', 'cpg', 'qpj', 'sbn', 'sbx', 'xml'];
 
-export const SUPPORTED_EXTENSIONS = ['geojson', 'json', 'shp', 'zip', 'kml', 'kmz', 'gpx', 'gpkg', 'fgb', ...GDAL_EXTENSIONS];
+export const SUPPORTED_EXTENSIONS = ['geojson', 'json', 'shp', 'zip', 'kml', 'kmz', 'gpx', 'gpkg', 'fgb', ...GDAL_EXTENSIONS, ...DEM_EXTENSIONS];
 
 export const EXPORT_FORMATS: Array<{ id: ExportFormat | 'dxf' | 'gml' | 'csv'; name: string; supportsCrs: boolean }> = [
   { id: 'geojson', name: 'GeoJSON', supportsCrs: true },
@@ -52,6 +53,15 @@ export interface ReadResult {
   errors: Array<{ file: string; message: string }>;
   /** Imágenes encontradas entre los ficheros (sueltas o dentro de un ZIP): las fotos de las entidades. */
   images: InputFile[];
+  /** MDT (GeoTIFF/COG, ASC) con el `.prj` que los acompaña: no son capas, los carga el editor aparte. */
+  dems: Array<InputFile & { prj?: string }>;
+}
+
+/** El `.prj` con el mismo nombre que un MDT, si está entre los ficheros. */
+export function prjFor(name: string, files: readonly InputFile[]): { prj?: string } {
+  const key = name.replace(/\.[^.]+$/, '').toLowerCase() + '.prj';
+  const f = files.find((x) => x.name.toLowerCase() === key);
+  return f ? { prj: text(f) } : {};
 }
 
 /**
@@ -62,7 +72,12 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
   const origins = new Map<InputFile, string>();
   const all = await expandArchives(input, 0, origins);
   const images = all.filter((f) => isImageFile(f.name));
-  const files = all.filter((f) => !isImageFile(f.name));
+  // Los MDT y sus .prj, aparte (el .prj si no, se tomaría por parte de un Shapefile)
+  const demFiles = all.filter((f) => isDemFile(f.name));
+  const demBases = new Set(demFiles.map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase()));
+  const isDemPrj = (f: InputFile) => extension(f.name) === 'prj' && demBases.has(f.name.replace(/\.[^.]+$/, '').toLowerCase());
+  const dems = demFiles.map((f) => ({ ...f, ...prjFor(f.name, all) }));
+  const files = all.filter((f) => !isImageFile(f.name) && !isDemFile(f.name) && !isDemPrj(f));
   const layers: ImportedLayer[] = [];
   const errors: ReadResult['errors'] = [];
 
@@ -100,7 +115,7 @@ export async function readFiles(input: InputFile[], config?: IoConfig): Promise<
       errors.push({ file: f.name, message: msg(err) });
     }
   }
-  return { layers, errors, images };
+  return { layers, errors, images, dems };
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));

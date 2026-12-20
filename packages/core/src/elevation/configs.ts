@@ -24,7 +24,7 @@ export interface TerrainConfig {
   fallback: TerrainFallback;
 }
 
-export const TERRAIN_FALLBACKS: readonly TerrainFallback[] = ['none', 'ign5', 'ign25', 'global'];
+export const TERRAIN_FALLBACKS: readonly TerrainFallback[] = ['none', 'dem', 'ign5', 'ign25', 'global'];
 
 /** Dónde se guardan las configuraciones (por defecto, `localStorage`). */
 export interface TerrainConfigStorage {

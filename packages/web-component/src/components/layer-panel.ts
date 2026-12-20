@@ -648,7 +648,7 @@ export class MeLayerPanel extends EditorConsumer {
     this.styleTab = 'style';
     this.creating = false;
     this.filter = '';
-    this.watch = ['raster-layers-changed', 'layers-changed', 'layer-groups-changed', 'active-layer-changed', 'features-changed', 'scale-changed'];
+    this.watch = ['raster-layers-changed', 'dems-changed', 'layers-changed', 'layer-groups-changed', 'active-layer-changed', 'features-changed', 'scale-changed'];
   }
 
   override render() {
@@ -687,15 +687,56 @@ export class MeLayerPanel extends EditorConsumer {
       ${layers.length ? this.renderFilter() : nothing}
       <div class="scroll">
         <!-- Dentro del scroll: en pantallas bajas no quitan sitio a la lista -->
-        ${layers.length || ed.getRasterLayers().length ? this.renderVisibility() : nothing}
+        ${layers.length || ed.getRasterLayers().length || ed.getDems().length ? this.renderVisibility() : nothing}
         ${layers.length && !shown.length ? html`<p class="empty muted">${t('layers.noMatch', { filter: this.filter.trim() })}</p>` : nothing}
       ${shown.length ? html`<ul>${this.renderList(layers, shown, groups, active, !!q)}</ul>`
         : layers.length
           ? nothing
           : html`<p class="empty muted">${t('layers.empty')}</p>`}
-        ${this.renderDefaultZ(layers.find((l) => l.id === active))} ${this.renderRasters(q)}
+        ${this.renderDefaultZ(layers.find((l) => l.id === active))} ${this.renderDems(q)} ${this.renderRasters(q)}
       </div>
     `;
+  }
+
+  /**
+   * MDT cargados (GeoTIFF/COG, ASC): el ojo apaga su sombreado y su relieve en la vista 3D; la
+   * opacidad es la del sombreado. El de arriba de la lista manda donde se solapan.
+   */
+  private renderDems(q: string) {
+    const ed = this.editor!;
+    const all = ed.getDems().slice().reverse();
+    const dems = q ? all.filter((d) => fold(d.name).includes(q)) : all;
+    if (!dems.length) return nothing;
+    const m = (v: number) => formatNumber(v, { maximumFractionDigits: Math.abs(v) >= 100 ? 0 : 1 });
+    return html`<h4 class="sub">${t('layers.dems')}</h4>
+      <ul class="rasters dems">
+        ${dems.map(
+          (d) => html`<li data-dem=${d.id}>
+            <button class="icon" title=${t(d.visible ? 'layers.hide' : 'layers.show')} aria-label=${t(d.visible ? 'layers.dem.hide' : 'layers.dem.show', { name: d.name })} @click=${() => ed.updateDem(d.id, { visible: !d.visible })}>
+              ${d.visible ? icons.eye : icons.eyeOff}
+            </button>
+            <span class="wms-icon" aria-hidden="true">${icons.terrain}</span>
+            <div class="name" title=${`${d.name} · ${d.crs}`}>
+              ${d.name}
+              <small>${t('layers.dem.info', { cell: m(d.cellSize), min: m(d.min), max: m(d.max) })}${d.reduced ? ` · ${t('layers.dem.reduced')}` : ''}</small>
+            </div>
+            <div class="actions">
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                .value=${String(d.opacity)}
+                title=${t('layers.raster.opacityValue', { value: Math.round(d.opacity * 100) })}
+                aria-label=${t('layers.dem.opacity', { name: d.name })}
+                @input=${(e: Event) => ed.updateDem(d.id, { opacity: Number((e.target as HTMLInputElement).value) })}
+              />
+              <button title=${t('layers.zoom')} aria-label=${t('layers.dem.zoom', { name: d.name })} @click=${() => ed.zoomToDem(d.id)}>${icons.zoom}</button>
+              <button title=${t('layers.remove')} aria-label=${t('layers.dem.remove', { name: d.name })} @click=${() => ed.removeDem(d.id)}>${icons.close}</button>
+            </div>
+          </li>`,
+        )}
+      </ul>`;
   }
 
   /** Servicios WMS y WMTS: imágenes por debajo de las capas vectoriales (la de arriba de la lista, encima). */

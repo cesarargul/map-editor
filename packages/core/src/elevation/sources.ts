@@ -4,8 +4,10 @@
  */
 import type { Position } from 'geojson';
 import { parseAsc, sampleGrid, type HeightGrid } from './grid.js';
+import { decodeHeight } from './dem-tiles.js';
 
-export type MdtSource = 'ign5' | 'ign25' | 'global';
+/** `dem`: los MDT cargados de fichero. */
+export type MdtSource = 'ign5' | 'ign25' | 'global' | 'dem';
 
 export interface HeightsOptions {
   signal?: AbortSignal;
@@ -150,9 +152,6 @@ export interface TerrainTilesOptions {
   zoom: number;
   decode?: (blob: Blob) => Promise<RgbaImage>;
 }
-
-const decodeHeight = (enc: 'terrarium' | 'mapbox', r: number, g: number, b: number) =>
-  enc === 'terrarium' ? r * 256 + g + b / 256 - 32768 : -10000 + (r * 65536 + g * 256 + b) * 0.1;
 
 /** Teselas de relieve XYZ (las de la vista 3D). */
 export class TerrainTilesSource extends TiledSource<{ z: number; x: number; y: number; img: RgbaImage }> {
